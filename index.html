@@ -2,16 +2,16 @@
 <html lang="it">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 
-  <!-- Configurazione Full Screen / PWA per iPadOS -->
+  <!-- Configurazione Full Screen / PWA per iPadOS (barra di stato piatta senza sfumatura) -->
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" id="meta-status-bar-style" />
   <meta name="apple-mobile-web-app-title" content="Leggio PDF" />
-  <meta name="theme-color" content="#FFFFFF" id="meta-theme-color" />
+  <meta name="theme-color" content="#FAFAFA" id="meta-theme-color" />
 
   <title>Leggio PDF — Spartiti per Chitarra Classica</title>
-  <link rel="manifest" id="pwa-manifest" />
+  <link rel="manifest" id="pwa-manifest" href='data:application/manifest+json,{"name":"Leggio%20PDF","short_name":"Leggio%20PDF","start_url":".","display":"standalone","background_color":"#FAFAFA","theme_color":"#FAFAFA"}' />
 
   <!-- Font Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -775,34 +775,11 @@
       'use strict';
 
       // =====================================================================
-      // INIZIALIZZAZIONE SICURA PDF.JS & MANIFEST PWA
+      // INIZIALIZZAZIONE SICURA PDF.JS
       // =====================================================================
       if (window.pdfjsLib) {
         window.pdfjsLib.GlobalWorkerOptions.workerSrc =
           'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-      }
-
-      try {
-        const manifest = {
-          name: 'Leggio PDF',
-          short_name: 'Leggio PDF',
-          start_url: '.',
-          display: 'standalone',
-          background_color: '#FFFFFF',
-          theme_color: '#0A0A0A',
-          icons: [{
-            src: 'data:image/svg+xml;utf8,' + encodeURIComponent(
-              '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" rx="36" fill="#0A0A0A"/><text x="96" y="122" font-family="sans-serif" font-size="76" font-weight="bold" fill="#FFFFFF" text-anchor="middle">LP</text></svg>'
-            ),
-            sizes: '192x192',
-            type: 'image/svg+xml'
-          }]
-        };
-        const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
-        const manifestEl = document.getElementById('pwa-manifest');
-        if (manifestEl) manifestEl.href = URL.createObjectURL(blob);
-      } catch (err) {
-        console.warn('Manifest inline non registrato:', err);
       }
 
       // =====================================================================
@@ -922,9 +899,10 @@
       // =====================================================================
       function applyTheme(isDark) {
         document.documentElement.classList.toggle('dark', isDark);
+        document.documentElement.style.backgroundColor = isDark ? '#0A0A0A' : '#FAFAFA';
         localStorage.setItem('leggio_theme', isDark ? 'dark' : 'light');
         const metaTheme = document.getElementById('meta-theme-color');
-        if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0A0A0A' : '#FFFFFF');
+        if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0A0A0A' : '#FAFAFA');
         const metaStatus = document.getElementById('meta-status-bar-style');
         if (metaStatus) metaStatus.setAttribute('content', isDark ? 'black' : 'default');
 
