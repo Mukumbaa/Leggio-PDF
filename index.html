@@ -138,35 +138,39 @@
       transform: scale(0.97);
     }
 
+    #ios-statusbar-strip {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 12px;
+      z-index: 45;
+      pointer-events: none;
+      background-color: var(--bg-surface);
+    }
     /* Barre lettore & Modalità Palco Full Screen */
+    body.stage-mode #ios-statusbar-strip {
+      background-color: var(--stage-bg);
+    }
+
     .reader-bar {
       background-color: var(--bg-surface);
       border-color: var(--border-line);
-      transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
     }
 
-    body.stage-mode .top-reader-bar {
-      transform: translateY(-110%);
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    body.stage-mode .bottom-reader-bar {
-      transform: translateY(110%);
-      opacity: 0;
-      pointer-events: none;
-    }
-
+    body.stage-mode .top-reader-bar,
+    body.stage-mode .bottom-reader-bar,
     body.stage-mode .annotation-palette {
-      transform: translateX(-125%);
-      opacity: 0;
-      pointer-events: none;
+      display: none !important;
     }
 
     /* Area Foglio Spartito (sempre su foglio bianco originale anche in dark mode) */
     #stage-viewport {
       background-color: var(--stage-bg);
-      padding-top: var(--safe-top);
+    }
+
+    body.stage-mode #stage-viewport {
+      margin-top: max(12px, var(--safe-top));
       padding-bottom: var(--safe-bottom);
     }
 
@@ -228,6 +232,8 @@
   </style>
 </head>
 <body class="h-[100dvh] w-screen overflow-hidden flex flex-col">
+  <div id="ios-statusbar-strip" aria-hidden="true"></div>
+
   <!-- Input file nascosti -->
   <input type="file" id="input-import-files" accept=".pdf,application/pdf" multiple style="display: none;" />
   <input type="file" id="input-import-folder" webkitdirectory directory multiple style="display: none;" />
@@ -439,10 +445,10 @@
   <!-- ===================================================================== -->
   <!-- VISTA 2: LETTORE SPARTITI FULL SCREEN & MODALITÀ PALCO                -->
   <!-- ===================================================================== -->
-  <section id="view-reader" style="display: none;" class="fixed inset-0 z-40 flex-col h-[100dvh] w-screen overflow-hidden">
+  <section id="view-reader" style="display: none; background-color: var(--stage-bg);" class="flex-1 flex-col h-full w-full overflow-hidden">
 
     <!-- Barra Superiore Lettore -->
-    <header class="top-reader-bar reader-bar fixed top-0 left-0 right-0 z-30 border-b px-3 sm:px-5 pt-[calc(0.5rem+var(--safe-top))] pb-2.5 flex items-center justify-between gap-2">
+    <header class="top-reader-bar reader-bar relative shrink-0 z-30 border-b px-3 sm:px-5 pt-[calc(0.75rem+var(--safe-top))] pb-2.5 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2">
         <button type="button" id="btn-back-library" class="mono-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Torna alla Libreria">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
@@ -629,7 +635,7 @@
     </aside>
 
     <!-- Area Centrale Rendering Spartito -->
-    <main id="stage-viewport" class="flex-1 w-full h-full overflow-auto flex items-center justify-center relative">
+    <main id="stage-viewport" class="flex-1 w-full min-h-0 overflow-auto flex items-center justify-center relative">
       <div id="sheet-wrapper">
         <canvas id="pdf-canvas"></canvas>
         <canvas id="draw-canvas"></canvas>
@@ -659,7 +665,7 @@
     </main>
 
     <!-- Barra Inferiore Lettore -->
-    <footer class="bottom-reader-bar reader-bar fixed bottom-0 left-0 right-0 z-30 border-t px-3 sm:px-5 pt-2 pb-[calc(0.5rem+var(--safe-bottom))] flex items-center justify-between gap-2">
+    <footer class="bottom-reader-bar reader-bar relative shrink-0 z-30 border-t px-3 sm:px-5 pt-2 pb-[calc(0.5rem+var(--safe-bottom))] flex items-center justify-between gap-2">
       <button type="button" id="btn-prev-page" class="mono-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
@@ -2278,7 +2284,7 @@
 
       function getCurrentLayoutSignature() {
         const availW = Math.max(280, stageViewport.clientWidth - (state.stageMode ? 12 : 32));
-        const availH = Math.max(320, stageViewport.clientHeight - (state.stageMode ? 16 : 118));
+        const availH = Math.max(320, stageViewport.clientHeight - 16);
         const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
         const scaleKey = state.zoomMode === 'custom' ? state.customScale.toFixed(3) : state.zoomMode;
         return `${availW}x${availH}_${scaleKey}_dpr${dpr}`;
@@ -2373,7 +2379,7 @@
         const baseViewport = page.getViewport({ scale: 1 });
 
         const availW = Math.max(280, stageViewport.clientWidth - (state.stageMode ? 12 : 32));
-        const availH = Math.max(320, stageViewport.clientHeight - (state.stageMode ? 16 : 118));
+        const availH = Math.max(320, stageViewport.clientHeight - 16);
 
         let scale = state.customScale;
         if (state.zoomMode === 'fit-page') {
