@@ -232,9 +232,9 @@
   </style>
 </head>
 <body class="h-[100dvh] w-screen overflow-hidden flex flex-col">
-  <!-- Input file nascosti per caricamento PDF, intere Cartelle e Ripristino Backup -->
+  <!-- Input file nascosti per caricamento PDF, intere Cartelle (incluso leggio-db.json) e Ripristino Backup -->
   <input type="file" id="input-import-files" accept=".pdf,application/pdf" multiple style="display: none;" />
-  <input type="file" id="input-import-folder" webkitdirectory directory multiple accept=".pdf,application/pdf" style="display: none;" />
+  <input type="file" id="input-import-folder" webkitdirectory directory multiple style="display: none;" />
   <input type="file" id="input-restore-backup" accept=".zip,.json,application/zip,application/json" style="display: none;" />
 
   <!-- ===================================================================== -->
@@ -708,53 +708,69 @@
       <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-md text-xs font-bold">&times;</button>
     </div>
     <p class="text-xs mt-1.5 leading-relaxed" style="color: var(--text-secondary)">
-      Premi un pulsante sul pedale Bluetooth collegato all'iPad (AirTurn, iRig BlueTurn, PageFlip, Donner) per verificare il segnale ricevuto:
+      Premi un pedale (AirTurn, iRig BlueTurn, PageFlip, Donner) per verificare quale segnale invia all'iPad.
     </p>
-    <div class="mt-4 p-4 rounded-lg border text-center mono-subtle">
-      <div class="text-[10px] uppercase tracking-wider font-semibold" style="color: var(--text-muted)">Ultimo segnale rilevato</div>
-      <div id="pedal-test-key" class="text-lg font-mono font-bold mt-1">In attesa di pressione...</div>
-      <div id="pedal-test-result" class="text-xs mt-1 h-4" style="color: var(--text-secondary)"></div>
+    <div class="mt-4 p-4 rounded-xl border text-center mono-subtle">
+      <div id="pedal-test-key" class="text-sm font-bold">In attesa di pressione...</div>
+      <div id="pedal-test-result" class="text-xs mt-1" style="color: var(--text-muted)"></div>
     </div>
-    <div class="mt-4 grid grid-cols-2 gap-2 text-xs">
-      <div class="p-2.5 rounded-lg border mono-subtle">
-        <span class="font-bold block">Pagina Avanti:</span>
-        <span style="color: var(--text-secondary)">Freccia Destra / Giù, PageDown, Spazio, Invio</span>
-      </div>
-      <div class="p-2.5 rounded-lg border mono-subtle">
-        <span class="font-bold block">Pagina Indietro:</span>
-        <span style="color: var(--text-secondary)">Freccia Sinistra / Su, PageUp, Backspace</span>
-      </div>
+    <div class="mt-4 flex justify-end">
+      <button type="button" class="close-modals mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Chiudi</button>
     </div>
   </div>
 
-  <!-- Modale Backup & Ripristino Completo Database -->
+  <!-- Modale Backup & Ripristino Database (Leggero solo Note / Completo ZIP) -->
   <div id="modal-backup" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[92%] max-w-md rounded-xl border p-5 z-50 shadow-2xl mono-surface">
     <div class="flex items-center justify-between">
-      <h3 class="text-base font-bold">Backup e Ripristino Archivio</h3>
+      <h3 class="text-base font-bold">Database, Sincronizzazione e Backup</h3>
       <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-md text-xs font-bold">&times;</button>
     </div>
     <p class="text-xs mt-1.5 leading-relaxed" style="color: var(--text-secondary)">
-      I tuoi PDF, le cartelle, le pagine preferite e le annotazioni sono salvati localmente nel browser dell'iPad. Salva un file di backup su iCloud Drive per metterli al sicuro o trasferirli.
+      <strong>Convenzione Cartella:</strong> salva il file leggero <code class="px-1 py-0.5 rounded mono-subtle">leggio-db.json</code> dentro la stessa cartella dei tuoi PDF. Quando importi la cartella o ripristini il file, le note vengono riagganciate ai PDF trovati e gli altri vengono ignorati.
     </p>
 
     <div class="mt-4 space-y-2.5">
-      <button type="button" id="btn-export-backup" class="w-full mono-btn-solid p-3 rounded-xl text-left flex items-center justify-between gap-3">
+      <!-- Opzione Desktop: Collegamento diretto cartella con auto-salvataggio -->
+      <button type="button" id="btn-connect-local-dir" style="display: none;" class="w-full mono-btn p-3 rounded-xl text-left flex items-center justify-between gap-3">
         <div>
-          <div class="text-xs sm:text-sm font-bold">Esporta Backup Completo</div>
-          <div class="text-[11px] opacity-80 mt-0.5">Scarica un archivio (.zip o .json) con tutti i PDF e le note</div>
+          <div id="local-dir-title" class="text-xs sm:text-sm font-bold">Collega Cartella Locale (Auto-Sync)</div>
+          <div id="local-dir-desc" class="text-[11px] mt-0.5" style="color: var(--text-muted)">Scrive automaticamente leggio-db.json nella cartella ad ogni modifica</div>
         </div>
         <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" />
         </svg>
       </button>
 
+      <!-- Backup Leggero: Solo Note, Preferiti e Struttura (leggio-db.json) -->
+      <button type="button" id="btn-export-notes-db" class="w-full mono-btn-solid p-3 rounded-xl text-left flex items-center justify-between gap-3">
+        <div>
+          <div class="text-xs sm:text-sm font-bold">Salva Solo Note e Preferiti (leggio-db.json)</div>
+          <div class="text-[11px] opacity-80 mt-0.5">File leggerissimo (pochi KB) da mettere nella cartella dei tuoi PDF</div>
+        </div>
+        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+        </svg>
+      </button>
+
+      <!-- Ripristina da leggio-db.json oppure da backup completo .zip -->
       <button type="button" id="btn-trigger-restore-backup" class="w-full mono-btn p-3 rounded-xl text-left flex items-center justify-between gap-3">
         <div>
-          <div class="text-xs sm:text-sm font-bold">Ripristina da Backup</div>
-          <div class="text-[11px] mt-0.5" style="color: var(--text-muted)">Carica un file leggio-backup (.zip o .json) salvato in precedenza</div>
+          <div class="text-xs sm:text-sm font-bold">Ripristina da leggio-db.json o Backup ZIP</div>
+          <div class="text-[11px] mt-0.5" style="color: var(--text-muted)">Applica note/preferiti ai PDF presenti (ignora quelli mancanti)</div>
         </div>
         <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+        </svg>
+      </button>
+
+      <!-- Opzionale: Backup Completo Pesante con tutti i PDF dentro -->
+      <button type="button" id="btn-export-backup" class="w-full mono-btn p-3 rounded-xl text-left flex items-center justify-between gap-3">
+        <div>
+          <div class="text-xs sm:text-sm font-bold">Esporta Backup Completo con PDF (.zip)</div>
+          <div class="text-[11px] mt-0.5" style="color: var(--text-muted)">Opzionale: include anche tutti i file PDF binari nell'archivio</div>
+        </div>
+        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
         </svg>
       </button>
     </div>
@@ -884,27 +900,31 @@
         dragMoved: false,
         placingStampIndex: -1,
         currentStroke: null,
-        isDrawing: false
+        isDrawing: false,
+
+        // Handle cartella locale (File System Access API su browser compatibili)
+        dirHandle: null
       };
 
+      // Riferimenti Canvas e Foglio Spartito
+      const sheetWrapper = document.getElementById('sheet-wrapper');
       const pdfCanvas = document.getElementById('pdf-canvas');
       const pdfCtx = pdfCanvas.getContext('2d');
       const drawCanvas = document.getElementById('draw-canvas');
       const drawCtx = drawCanvas.getContext('2d');
-      const sheetWrapper = document.getElementById('sheet-wrapper');
       const selectionBar = document.getElementById('selection-floating-bar');
 
       // =====================================================================
-      // TEMA MONOCROMATICO (BIANCO / NERO / GRIGI)
+      // GESTIONE TEMA MONOCROMATICO (CHIARO / SCURO)
       // =====================================================================
       function applyTheme(isDark) {
         document.documentElement.classList.toggle('dark', isDark);
-        document.documentElement.style.backgroundColor = isDark ? '#0A0A0A' : '#FAFAFA';
         localStorage.setItem('leggio_theme', isDark ? 'dark' : 'light');
-        const metaTheme = document.getElementById('meta-theme-color');
-        if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0A0A0A' : '#FAFAFA');
-        const metaStatus = document.getElementById('meta-status-bar-style');
-        if (metaStatus) metaStatus.setAttribute('content', isDark ? 'black' : 'default');
+
+        const statusMeta = document.getElementById('meta-status-bar-style');
+        const themeMeta = document.getElementById('meta-theme-color');
+        if (statusMeta) statusMeta.setAttribute('content', isDark ? 'black' : 'default');
+        if (themeMeta) themeMeta.setAttribute('content', isDark ? '#0A0A0A' : '#FAFAFA');
 
         document.querySelectorAll('.icon-sun').forEach((el) => {
           el.classList.toggle('hidden', !isDark);
@@ -991,26 +1011,48 @@
           : null;
 
         let importedCount = 0;
+        let updatedCount = 0;
+
         for (const file of files) {
           const buffer = await file.arrayBuffer();
-          const score = {
-            id: 'score_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-            title: file.name.replace(/\.pdf$/i, ''),
-            folderId: targetFolderId,
-            data: buffer,
-            lastPage: 1,
-            bookmarks: [],
-            updatedAt: Date.now()
-          };
-          await dbPut('scores', score);
-          importedCount++;
+          const cleanTitle = file.name.replace(/\.pdf$/i, '');
+          const existing = state.scores.find(
+            (s) =>
+              normalizeText(s.fileName || s.title + '.pdf') === normalizeText(file.name) &&
+              (s.folderId || null) === targetFolderId
+          );
+
+          if (existing) {
+            existing.data = buffer;
+            existing.fileName = file.name;
+            existing.updatedAt = Date.now();
+            await dbPut('scores', existing);
+            updatedCount++;
+          } else {
+            const score = {
+              id: 'score_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+              title: cleanTitle,
+              fileName: file.name,
+              relativePath: file.name,
+              folderId: targetFolderId,
+              data: buffer,
+              lastPage: 1,
+              bookmarks: [],
+              updatedAt: Date.now()
+            };
+            await dbPut('scores', score);
+            importedCount++;
+          }
         }
 
         await refreshLibraryData();
-        showToast(`Caricati ${importedCount} spartit${importedCount === 1 ? 'o' : 'i'}`);
+        const partsMsg = [];
+        if (importedCount > 0) partsMsg.push(`caricati ${importedCount}`);
+        if (updatedCount > 0) partsMsg.push(`aggiornati ${updatedCount}`);
+        showToast(`Spartiti: ${partsMsg.join(', ')}`);
       });
 
-      // Importazione intera Cartella (rileva struttura cartelle tramite webkitRelativePath)
+      // Importazione / Sincronizzazione intera Cartella (legge PDF + eventuale leggio-db.json)
       inputImportFolder.addEventListener('change', async (e) => {
         const allFiles = Array.from(e.target.files || []);
         e.target.value = '';
@@ -1018,18 +1060,22 @@
         const pdfFiles = allFiles.filter(
           (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
         );
+        const dbJsonFile = allFiles.find(
+          (f) => f.name.toLowerCase() === 'leggio-db.json' || f.name.toLowerCase().startsWith('leggio-note-')
+        );
 
-        if (pdfFiles.length === 0) {
-          showToast('Nessun file PDF trovato nella cartella');
+        if (pdfFiles.length === 0 && !dbJsonFile) {
+          showToast('Nessun file PDF o leggio-db.json trovato nella cartella');
           return;
         }
 
-        showToast('Importazione cartella in corso...');
+        showToast('Sincronizzazione cartella in corso...');
         let importedCount = 0;
+        let updatedCount = 0;
         let firstCreatedFolderId = null;
 
         for (const file of pdfFiles) {
-          const relPath = file.webkitRelativePath || '';
+          const relPath = file.webkitRelativePath || file.name;
           const parts = relPath.split('/').filter(Boolean);
           let folderName = null;
 
@@ -1043,24 +1089,61 @@
           }
 
           const buffer = await file.arrayBuffer();
-          const score = {
-            id: 'score_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-            title: file.name.replace(/\.pdf$/i, ''),
-            folderId,
-            data: buffer,
-            lastPage: 1,
-            bookmarks: [],
-            updatedAt: Date.now()
-          };
-          await dbPut('scores', score);
-          importedCount++;
+          const cleanTitle = file.name.replace(/\.pdf$/i, '');
+
+          // Evita duplicati se il PDF è già in archivio (preservando note e preferiti)
+          const existing = state.scores.find(
+            (s) =>
+              (s.relativePath && normalizeText(s.relativePath) === normalizeText(relPath)) ||
+              normalizeText(s.fileName || s.title + '.pdf') === normalizeText(file.name)
+          );
+
+          if (existing) {
+            existing.data = buffer;
+            existing.fileName = file.name;
+            existing.relativePath = relPath;
+            if (folderId) existing.folderId = folderId;
+            existing.updatedAt = Date.now();
+            await dbPut('scores', existing);
+            updatedCount++;
+          } else {
+            const score = {
+              id: 'score_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+              title: cleanTitle,
+              fileName: file.name,
+              relativePath: relPath,
+              folderId,
+              data: buffer,
+              lastPage: 1,
+              bookmarks: [],
+              updatedAt: Date.now()
+            };
+            await dbPut('scores', score);
+            state.scores.push(score);
+            importedCount++;
+          }
+        }
+
+        await refreshLibraryData();
+
+        // Se nella cartella è presente leggio-db.json, applica subito note e preferiti
+        let dbSummary = '';
+        if (dbJsonFile) {
+          try {
+            const parsed = JSON.parse(await dbJsonFile.text());
+            const res = await applyLightweightDatabasePayload(parsed);
+            await refreshLibraryData();
+            dbSummary = ` • Note ripristinate su ${res.matchedCount} PDF`;
+          } catch (err) {
+            console.error('Errore lettura leggio-db.json nella cartella:', err);
+          }
         }
 
         if (firstCreatedFolderId) {
           state.activeFilter = firstCreatedFolderId;
+          renderLibraryUI();
         }
-        await refreshLibraryData();
-        showToast(`Importati ${importedCount} PDF dalla cartella`);
+        showToast(`Cartella: ${importedCount} nuovi, ${updatedCount} aggiornati${dbSummary}`);
       });
 
       // Crea Nuova Cartella
@@ -1652,6 +1735,122 @@
         showToast('Schermo intero attivo — tocca il centro per mostrare i controlli');
       });
 
+      // Pulsanti Barra Inferiore & Slider Pagina
+      document.getElementById('btn-prev-page').addEventListener('click', prevPage);
+      document.getElementById('btn-next-page').addEventListener('click', nextPage);
+
+      const pageSlider = document.getElementById('reader-page-slider');
+      pageSlider.addEventListener('input', () => {
+        document.getElementById('reader-page-info').textContent = `Pagina ${pageSlider.value} / ${state.totalPages}`;
+      });
+      pageSlider.addEventListener('change', () => {
+        goToPage(Number(pageSlider.value));
+      });
+
+      // =====================================================================
+      // SWIPE NATURALE CON IL DITO & TOCCO PER MODALITÀ PALCO
+      // =====================================================================
+      const stageViewport = document.getElementById('stage-viewport');
+      let touchSwipeStartX = 0;
+      let touchSwipeStartY = 0;
+      let touchSwipeStartTime = 0;
+      let isTouchSwiping = false;
+      let swipeCancelled = false;
+
+      stageViewport.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1) {
+          swipeCancelled = true;
+          isTouchSwiping = false;
+          sheetWrapper.classList.remove('swipe-dragging');
+          sheetWrapper.style.transform = '';
+          return;
+        }
+        // Se la modalità disegno è attiva e "Solo Pencil" è disattivato, lascia scrivere con il dito
+        if (state.drawMode && !state.pencilOnly) {
+          swipeCancelled = true;
+          return;
+        }
+        if (e.target.closest('#selection-floating-bar')) {
+          swipeCancelled = true;
+          return;
+        }
+
+        swipeCancelled = false;
+        isTouchSwiping = false;
+        touchSwipeStartX = e.touches[0].clientX;
+        touchSwipeStartY = e.touches[0].clientY;
+        touchSwipeStartTime = Date.now();
+      }, { passive: true });
+
+      stageViewport.addEventListener('touchmove', (e) => {
+        if (swipeCancelled || e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - touchSwipeStartX;
+        const dy = e.touches[0].clientY - touchSwipeStartY;
+
+        if (!isTouchSwiping) {
+          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+            isTouchSwiping = true;
+            sheetWrapper.classList.add('swipe-dragging');
+          } else if (Math.abs(dy) > 14) {
+            swipeCancelled = true;
+            return;
+          }
+        }
+
+        if (isTouchSwiping) {
+          const dampened = dx * 0.35;
+          sheetWrapper.style.transform = `translateX(${dampened}px)`;
+        }
+      }, { passive: true });
+
+      stageViewport.addEventListener('touchend', (e) => {
+        sheetWrapper.classList.remove('swipe-dragging');
+        sheetWrapper.style.transform = '';
+
+        if (swipeCancelled) {
+          swipeCancelled = false;
+          isTouchSwiping = false;
+          return;
+        }
+
+        const changed = e.changedTouches && e.changedTouches[0];
+        if (!changed) return;
+
+        const dx = changed.clientX - touchSwipeStartX;
+        const dy = changed.clientY - touchSwipeStartY;
+        const elapsed = Date.now() - touchSwipeStartTime;
+
+        if (isTouchSwiping) {
+          isTouchSwiping = false;
+          if (dx < -48) {
+            nextPage();
+          } else if (dx > 48) {
+            prevPage();
+          }
+          return;
+        }
+
+        // Tocco singolo rapido (tap): centro = attiva/disattiva Full Screen Palco, bordi = cambia pagina
+        if (elapsed < 320 && Math.abs(dx) < 12 && Math.abs(dy) < 12) {
+          const rect = stageViewport.getBoundingClientRect();
+          const relX = (changed.clientX - rect.left) / rect.width;
+          if (relX < 0.16) {
+            prevPage();
+          } else if (relX > 0.84) {
+            nextPage();
+          } else {
+            toggleStageMode();
+          }
+        }
+      });
+
+      // Click con mouse / trackpad al centro del foglio per attivare/disattivare Full Screen
+      stageViewport.addEventListener('click', (e) => {
+        if (e.pointerType === 'touch' || state.drawMode) return;
+        if (e.target.closest('#selection-floating-bar')) return;
+        toggleStageMode();
+      });
+
       // =====================================================================
       // PAGINE PREFERITE NEL LETTORE
       // =====================================================================
@@ -1684,6 +1883,7 @@
         state.currentScore.bookmarks = bms;
         await dbPut('scores', state.currentScore);
         updateStarButtonUI();
+        autoSyncDirectoryIfConnected();
       });
 
       document.getElementById('btn-reader-bookmarks').addEventListener('click', (e) => {
@@ -1816,6 +2016,7 @@
           page: state.pageNum,
           strokes: state.strokes
         });
+        autoSyncDirectoryIfConnected();
       }
 
       function getStrokeBounds(stroke) {
@@ -2260,151 +2461,7 @@
       });
 
       // =====================================================================
-      // NAVIGAZIONE TOUCH NATURALE (SWIPE ORIZZONTALE + TAP BORDI/CENTRO)
-      // =====================================================================
-      let gestureStartX = 0;
-      let gestureStartY = 0;
-      let gestureStartTime = 0;
-      let gestureValid = false;
-      let isHorizontalSwipe = false;
-      const stageViewport = document.getElementById('stage-viewport');
-
-      function canTouchNavigate(e) {
-        if (e.target && e.target.closest('#selection-floating-bar')) return false;
-        if (state.isDrawing || state.isDraggingSelection || state.placingStampIndex >= 0) return false;
-        if (!state.drawMode) return true;
-        if (state.tool === 'select') return false;
-        return state.pencilOnly && e.pointerType === 'touch';
-      }
-
-      function animateSwipePageTurn(direction) {
-        sheetWrapper.classList.remove('swipe-dragging');
-        sheetWrapper.style.transform = `translateX(${direction * 42}px)`;
-        sheetWrapper.style.opacity = '0.35';
-
-        setTimeout(() => {
-          if (direction < 0) nextPage();
-          else prevPage();
-          sheetWrapper.style.transition = 'none';
-          sheetWrapper.style.transform = `translateX(${-direction * 30}px)`;
-          void sheetWrapper.offsetWidth;
-          sheetWrapper.style.transition = '';
-          sheetWrapper.style.transform = 'translateX(0)';
-          sheetWrapper.style.opacity = '1';
-        }, 110);
-      }
-
-      stageViewport.addEventListener('touchstart', (e) => {
-        if (e.touches && e.touches.length > 1) {
-          gestureValid = false;
-          isHorizontalSwipe = false;
-          sheetWrapper.classList.remove('swipe-dragging');
-          sheetWrapper.style.transform = 'translateX(0)';
-          sheetWrapper.style.opacity = '1';
-        }
-      }, { passive: true });
-
-      stageViewport.addEventListener('pointerdown', (e) => {
-        if (!canTouchNavigate(e)) {
-          gestureValid = false;
-          return;
-        }
-        gestureStartX = e.clientX;
-        gestureStartY = e.clientY;
-        gestureStartTime = Date.now();
-        gestureValid = true;
-        isHorizontalSwipe = false;
-      });
-
-      stageViewport.addEventListener('pointermove', (e) => {
-        if (!gestureValid) return;
-        const dx = e.clientX - gestureStartX;
-        const dy = e.clientY - gestureStartY;
-
-        if (!isHorizontalSwipe) {
-          if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.35) {
-            isHorizontalSwipe = true;
-            sheetWrapper.classList.add('swipe-dragging');
-          } else if (Math.abs(dy) > 16) {
-            gestureValid = false;
-            return;
-          }
-        }
-
-        if (isHorizontalSwipe) {
-          const dampedX = Math.max(-90, Math.min(90, dx * 0.35));
-          sheetWrapper.style.transform = `translateX(${dampedX}px)`;
-        }
-      });
-
-      stageViewport.addEventListener('pointerup', (e) => {
-        if (!gestureValid) return;
-        gestureValid = false;
-        sheetWrapper.classList.remove('swipe-dragging');
-
-        const dx = e.clientX - gestureStartX;
-        const dy = e.clientY - gestureStartY;
-        const dt = Date.now() - gestureStartTime;
-
-        if (isHorizontalSwipe || (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.3 && dt < 700)) {
-          isHorizontalSwipe = false;
-          if (dx < -50 && state.pageNum < state.totalPages) {
-            animateSwipePageTurn(-1);
-          } else if (dx > 50 && state.pageNum > 1) {
-            animateSwipePageTurn(1);
-          } else {
-            sheetWrapper.style.transform = 'translateX(0)';
-            sheetWrapper.style.opacity = '1';
-          }
-          return;
-        }
-
-        sheetWrapper.style.transform = 'translateX(0)';
-        sheetWrapper.style.opacity = '1';
-
-        if (Math.abs(dx) < 14 && Math.abs(dy) < 14 && dt < 320) {
-          const ratio = e.clientX / window.innerWidth;
-          if (ratio < 0.2) prevPage();
-          else if (ratio > 0.8) nextPage();
-          else toggleStageMode();
-        }
-      });
-
-      stageViewport.addEventListener('pointercancel', () => {
-        gestureValid = false;
-        isHorizontalSwipe = false;
-        sheetWrapper.classList.remove('swipe-dragging');
-        sheetWrapper.style.transform = 'translateX(0)';
-        sheetWrapper.style.opacity = '1';
-      });
-
-      document.getElementById('btn-prev-page').addEventListener('click', prevPage);
-      document.getElementById('btn-next-page').addEventListener('click', nextPage);
-      document.getElementById('reader-page-slider').addEventListener('input', (e) => {
-        goToPage(Number(e.target.value));
-      });
-
-      // =====================================================================
-      // MODALI & SPARTITO DEMO
-      // =====================================================================
-      let promptCallback = null;
-      let confirmCallback = null;
-
-      function openModal(id) {
-        closeAllModals();
-        document.getElementById('modal-backdrop').style.display = 'block';
-        document.getElementById(id).style.display = 'block';
-      }
-
-      function closeAllModals() {
-        document.getElementById('modal-backdrop').style.display = 'none';
-        ['modal-prompt', 'modal-confirm', 'modal-pedal', 'modal-backup'].forEach((id) => {
-          document.getElementById(id).style.display = 'none';
-        });
-      }
-
-      // =====================================================================
-      // BACKUP & RIPRISTINO COMPLETO DATABASE (JSZip + Fallback JSON)
+      // DATABASE CONVENZIONALE LEGGERO (leggio-db.json) + BACKUP ZIP
       // =====================================================================
       function arrayBufferToBase64(buffer) {
         const bytes = new Uint8Array(buffer);
@@ -2439,15 +2496,230 @@
         }, 1500);
       }
 
+      // Costruisce il JSON leggero con sole cartelle, riferimenti PDF, preferiti e annotazioni
+      async function buildLightweightDatabasePayload() {
+        const folders = await dbGetAll('folders');
+        const scores = await dbGetAll('scores');
+        const allAnnotations = await dbGetAll('annotations');
+        const folderMap = new Map(folders.map((f) => [f.id, f.name]));
+
+        const annotationsByScoreId = new Map();
+        for (const ann of allAnnotations) {
+          if (!ann.strokes || ann.strokes.length === 0) continue;
+          if (!annotationsByScoreId.has(ann.scoreId)) {
+            annotationsByScoreId.set(ann.scoreId, []);
+          }
+          annotationsByScoreId.get(ann.scoreId).push({
+            page: ann.page,
+            strokes: ann.strokes
+          });
+        }
+
+        const lightweightScores = scores.map((sc) => ({
+          title: sc.title,
+          fileName: sc.fileName || `${sc.title}.pdf`,
+          relativePath: sc.relativePath || sc.fileName || `${sc.title}.pdf`,
+          folderName: sc.folderId ? (folderMap.get(sc.folderId) || null) : null,
+          lastPage: sc.lastPage || 1,
+          bookmarks: sc.bookmarks || [],
+          pagesAnnotations: annotationsByScoreId.get(sc.id) || []
+        }));
+
+        return {
+          format: 'leggio-pdf-lightweight-db',
+          version: 2,
+          exportedAt: new Date().toISOString(),
+          folders: folders.map((f) => ({ name: f.name })),
+          scores: lightweightScores
+        };
+      }
+
+      // Applica il JSON leggero ai PDF esistenti in libreria e ignora quelli mancanti
+      async function applyLightweightDatabasePayload(payload) {
+        const currentScores = await dbGetAll('scores');
+        const entries = payload.scores || [];
+        let matchedCount = 0;
+        let ignoredCount = 0;
+
+        for (const entry of entries) {
+          const entryRel = normalizeText(entry.relativePath || '');
+          const entryFile = normalizeText(entry.fileName || '');
+          const entryTitle = normalizeText(entry.title || '');
+
+          // Cerca corrispondenza per percorso relativo, poi nome file, poi titolo
+          const localScore = currentScores.find((sc) => {
+            const scRel = normalizeText(sc.relativePath || '');
+            const scFile = normalizeText(sc.fileName || `${sc.title}.pdf`);
+            const scTitle = normalizeText(sc.title || '');
+            if (entryRel && scRel && entryRel === scRel) return true;
+            if (entryFile && scFile && entryFile === scFile) return true;
+            if (entryTitle && scTitle && entryTitle === scTitle) return true;
+            return false;
+          });
+
+          if (!localScore) {
+            ignoredCount++;
+            continue;
+          }
+
+          matchedCount++;
+
+          // Ripristina pagine preferite (unione senza duplicati) e ultima pagina
+          const mergedBookmarks = Array.from(
+            new Set([...(localScore.bookmarks || []), ...(entry.bookmarks || [])])
+          ).sort((a, b) => a - b);
+          localScore.bookmarks = mergedBookmarks;
+          if (entry.lastPage) localScore.lastPage = entry.lastPage;
+
+          // Se lo spartito non aveva cartella ma nel backup ce l'aveva, assegnala
+          if (!localScore.folderId && entry.folderName) {
+            localScore.folderId = await ensureFolderByName(entry.folderName);
+          }
+
+          await dbPut('scores', localScore);
+
+          // Ripristina le annotazioni per pagina legate all'ID locale del PDF
+          for (const pageAnn of (entry.pagesAnnotations || [])) {
+            if (!pageAnn.strokes || pageAnn.strokes.length === 0) continue;
+            await dbPut('annotations', {
+              key: `${localScore.id}_p${pageAnn.page}`,
+              scoreId: localScore.id,
+              page: pageAnn.page,
+              strokes: pageAnn.strokes
+            });
+          }
+        }
+
+        // Se lo spartito attualmente aperto nel lettore è stato aggiornato, ricarica note e stella
+        if (state.currentScore) {
+          const refreshedCurrent = await dbGet('scores', state.currentScore.id);
+          if (refreshedCurrent) {
+            state.currentScore = refreshedCurrent;
+            await loadPageAnnotations();
+            redrawAnnotations();
+            updateStarButtonUI();
+          }
+        }
+
+        return { matchedCount, ignoredCount };
+      }
+
+      // Auto-salvataggio diretto su cartella locale collegata (Chrome/Edge Desktop)
+      async function autoSyncDirectoryIfConnected() {
+        if (!state.dirHandle) return;
+        try {
+          const fileHandle = await state.dirHandle.getFileHandle('leggio-db.json', { create: true });
+          const writable = await fileHandle.createWritable();
+          const payload = await buildLightweightDatabasePayload();
+          await writable.write(JSON.stringify(payload, null, 2));
+          await writable.close();
+        } catch (err) {
+          console.warn('Auto-sync su cartella locale non riuscito:', err);
+        }
+      }
+
+      // Mostra il pulsante "Collega Cartella Locale" se il browser supporta showDirectoryPicker
+      const btnConnectLocalDir = document.getElementById('btn-connect-local-dir');
+      if (typeof window.showDirectoryPicker === 'function') {
+        btnConnectLocalDir.style.display = 'flex';
+        btnConnectLocalDir.addEventListener('click', async () => {
+          const statusEl = document.getElementById('backup-status-msg');
+          try {
+            const dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+            state.dirHandle = dirHandle;
+            document.getElementById('local-dir-title').textContent = `Cartella Collegata: ${dirHandle.name}`;
+            document.getElementById('local-dir-desc').textContent = 'Auto-sync attivo su leggio-db.json';
+            statusEl.textContent = 'Sincronizzazione cartella in corso...';
+
+            // Scansiona PDF e leggio-db.json nella cartella collegata
+            let importedCount = 0;
+            let dbPayload = null;
+
+            async function scanDir(handle, pathPrefix) {
+              for await (const [name, entry] of handle.entries()) {
+                const relPath = pathPrefix ? `${pathPrefix}/${name}` : name;
+                if (entry.kind === 'directory') {
+                  await scanDir(entry, relPath);
+                } else if (entry.kind === 'file') {
+                  if (name.toLowerCase() === 'leggio-db.json') {
+                    const f = await entry.getFile();
+                    dbPayload = JSON.parse(await f.text());
+                  } else if (name.toLowerCase().endsWith('.pdf')) {
+                    const f = await entry.getFile();
+                    const folderName = pathPrefix ? pathPrefix.split('/').pop() : null;
+                    const folderId = folderName ? await ensureFolderByName(folderName) : null;
+                    const existing = state.scores.find(
+                      (s) => normalizeText(s.relativePath || '') === normalizeText(relPath) ||
+                             normalizeText(s.fileName || '') === normalizeText(name)
+                    );
+                    if (!existing) {
+                      const sc = {
+                        id: 'score_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+                        title: name.replace(/\.pdf$/i, ''),
+                        fileName: name,
+                        relativePath: relPath,
+                        folderId,
+                        data: await f.arrayBuffer(),
+                        lastPage: 1,
+                        bookmarks: [],
+                        updatedAt: Date.now()
+                      };
+                      await dbPut('scores', sc);
+                      state.scores.push(sc);
+                      importedCount++;
+                    }
+                  }
+                }
+              }
+            }
+
+            await scanDir(dirHandle, dirHandle.name);
+            await refreshLibraryData();
+
+            let matchInfo = '';
+            if (dbPayload) {
+              const res = await applyLightweightDatabasePayload(dbPayload);
+              await refreshLibraryData();
+              matchInfo = `, ${res.matchedCount} PDF con note ripristinate`;
+            }
+            await autoSyncDirectoryIfConnected();
+            statusEl.textContent = `Cartella collegata (${importedCount} nuovi PDF${matchInfo}).`;
+            showToast(`Cartella "${dirHandle.name}" collegata`);
+          } catch (err) {
+            if (err && err.name !== 'AbortError') {
+              console.error('Errore collegamento cartella:', err);
+              statusEl.textContent = 'Impossibile collegare la cartella.';
+            }
+          }
+        });
+      }
+
       document.getElementById('btn-open-backup-modal').addEventListener('click', () => {
         document.getElementById('backup-status-msg').textContent = '';
         openModal('modal-backup');
       });
 
+      // Esporta Backup Leggero (leggio-db.json con sole note, preferiti e struttura)
+      document.getElementById('btn-export-notes-db').addEventListener('click', async () => {
+        const statusEl = document.getElementById('backup-status-msg');
+        try {
+          statusEl.textContent = 'Generazione leggio-db.json...';
+          const payload = await buildLightweightDatabasePayload();
+          const jsonBlob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+          triggerDownloadBlob(jsonBlob, 'leggio-db.json');
+          statusEl.textContent = `Salvato leggio-db.json (${payload.scores.length} riferimenti spartiti). Mettilo nella cartella dei tuoi PDF!`;
+          showToast('File leggio-db.json scaricato');
+        } catch (err) {
+          console.error('Errore esportazione leggio-db.json:', err);
+          statusEl.textContent = 'Errore durante la creazione di leggio-db.json.';
+        }
+      });
+
+      // Esporta Backup Completo Opzionale (.zip con tutti i PDF binari + note)
       document.getElementById('btn-export-backup').addEventListener('click', async () => {
         const statusEl = document.getElementById('backup-status-msg');
         try {
-          statusEl.textContent = 'Preparazione backup in corso...';
+          statusEl.textContent = 'Preparazione backup completo in corso...';
           const folders = await dbGetAll('folders');
           const scores = await dbGetAll('scores');
           const annotations = await dbGetAll('annotations');
@@ -2470,11 +2742,10 @@
             }));
 
             const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-            triggerDownloadBlob(zipBlob, `leggio-backup-${dateStr}.zip`);
-            statusEl.textContent = `Backup ZIP completato (${scores.length} spartiti)!`;
-            showToast('Backup ZIP scaricato');
+            triggerDownloadBlob(zipBlob, `leggio-backup-completo-${dateStr}.zip`);
+            statusEl.textContent = `Backup ZIP completo creato (${scores.length} PDF)!`;
+            showToast('Backup ZIP completo scaricato');
           } else {
-            // Fallback JSON offline se JSZip non è disponibile in cache
             const serializedScores = scores.map((sc) => ({
               ...sc,
               dataBase64: arrayBufferToBase64(sc.data)
@@ -2489,9 +2760,9 @@
               annotations
             })], { type: 'application/json' });
 
-            triggerDownloadBlob(jsonBlob, `leggio-backup-${dateStr}.json`);
-            statusEl.textContent = `Backup JSON completato (${scores.length} spartiti)!`;
-            showToast('Backup JSON scaricato');
+            triggerDownloadBlob(jsonBlob, `leggio-backup-completo-${dateStr}.json`);
+            statusEl.textContent = `Backup completo JSON creato (${scores.length} PDF)!`;
+            showToast('Backup completo scaricato');
           }
         } catch (err) {
           console.error('Errore esportazione backup:', err);
@@ -2512,10 +2783,7 @@
 
         const statusEl = document.getElementById('backup-status-msg');
         try {
-          statusEl.textContent = 'Lettura file di backup...';
-          let folders = [];
-          let scoresToRestore = [];
-          let annotations = [];
+          statusEl.textContent = 'Lettura file in corso...';
 
           if (file.name.toLowerCase().endsWith('.zip')) {
             if (!window.JSZip) {
@@ -2526,8 +2794,9 @@
             if (!metaFile) throw new Error('File backup-data.json mancante nello ZIP');
 
             const parsed = JSON.parse(await metaFile.async('string'));
-            folders = parsed.folders || [];
-            annotations = parsed.annotations || [];
+            const folders = parsed.folders || [];
+            const annotations = parsed.annotations || [];
+            const scoresToRestore = [];
 
             for (const meta of (parsed.scores || [])) {
               const pdfEntry = zip.file(`pdfs/${meta.id}.pdf`);
@@ -2536,28 +2805,45 @@
                 scoresToRestore.push({ ...meta, data: buffer });
               }
             }
+
+            for (const f of folders) await dbPut('folders', f);
+            for (const sc of scoresToRestore) await dbPut('scores', sc);
+            for (const ann of annotations) await dbPut('annotations', ann);
+
+            await refreshLibraryData();
+            closeAllModals();
+            showToast(`Ripristinati ${scoresToRestore.length} spartiti completi`);
           } else {
             const parsed = JSON.parse(await file.text());
-            folders = parsed.folders || [];
-            annotations = parsed.annotations || [];
-            for (const item of (parsed.scores || [])) {
-              if (item.dataBase64) {
-                const { dataBase64, ...meta } = item;
-                scoresToRestore.push({ ...meta, data: base64ToArrayBuffer(dataBase64) });
+
+            // Riconosce se è un database leggero (leggio-db.json) oppure un vecchio backup completo JSON
+            if (parsed.format === 'leggio-pdf-lightweight-db' || (!parsed.annotations && parsed.scores)) {
+              const res = await applyLightweightDatabasePayload(parsed);
+              await refreshLibraryData();
+              statusEl.textContent = `Completato: ${res.matchedCount} PDF aggiornati, ${res.ignoredCount} PDF non presenti ignorati.`;
+              showToast(`Note ripristinate su ${res.matchedCount} PDF (${res.ignoredCount} ignorati)`);
+            } else {
+              const folders = parsed.folders || [];
+              const annotations = parsed.annotations || [];
+              const scoresToRestore = [];
+              for (const item of (parsed.scores || [])) {
+                if (item.dataBase64) {
+                  const { dataBase64, ...meta } = item;
+                  scoresToRestore.push({ ...meta, data: base64ToArrayBuffer(dataBase64) });
+                }
               }
+              for (const f of folders) await dbPut('folders', f);
+              for (const sc of scoresToRestore) await dbPut('scores', sc);
+              for (const ann of annotations) await dbPut('annotations', ann);
+
+              await refreshLibraryData();
+              closeAllModals();
+              showToast(`Ripristinati ${scoresToRestore.length} spartiti`);
             }
           }
-
-          for (const f of folders) await dbPut('folders', f);
-          for (const sc of scoresToRestore) await dbPut('scores', sc);
-          for (const ann of annotations) await dbPut('annotations', ann);
-
-          await refreshLibraryData();
-          closeAllModals();
-          showToast(`Ripristinati ${scoresToRestore.length} spartiti e ${folders.length} cartelle`);
         } catch (err) {
           console.error('Errore ripristino backup:', err);
-          statusEl.textContent = 'File di backup non valido o danneggiato.';
+          statusEl.textContent = 'File non valido o danneggiato.';
           showToast('Errore durante il ripristino');
         }
       });
@@ -2685,6 +2971,27 @@
         setTimeout(() => inp.focus(), 50);
       }
 
+      // =====================================================================
+      // GESTIONE APERTURA / CHIUSURA MODALI
+      // =====================================================================
+      let promptCallback = null;
+      let confirmCallback = null;
+
+      function openModal(modalId) {
+        closeAllModals();
+        document.getElementById('modal-backdrop').style.display = 'block';
+        const m = document.getElementById(modalId);
+        if (m) m.style.display = 'block';
+      }
+
+      function closeAllModals() {
+        document.getElementById('modal-backdrop').style.display = 'none';
+        ['modal-prompt', 'modal-confirm', 'modal-pedal', 'modal-backup'].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.style.display = 'none';
+        });
+      }
+
       document.getElementById('btn-prompt-confirm').addEventListener('click', async () => {
         const val = document.getElementById('prompt-input').value.trim();
         const cb = promptCallback;
@@ -2797,6 +3104,10 @@
       // =====================================================================
       (async function init() {
         try {
+          // Richiede al browser di proteggere l'archivio locale dalla pulizia automatica
+          if (navigator.storage && navigator.storage.persist) {
+            navigator.storage.persist().catch(() => {});
+          }
           const savedTheme = localStorage.getItem('leggio_theme');
           applyTheme(savedTheme === 'dark');
           await initDB();
