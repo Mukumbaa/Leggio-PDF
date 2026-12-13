@@ -317,11 +317,11 @@
 
         <button type="button" id="btn-theme-toggle-lib" class="mono-btn p-2.5 rounded-lg" title="Cambia Tema Chiaro / Scuro">
           <svg class="icon-sun hidden w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-        <button type="button" id="btn-reader-fullscreen" class="mono-btn-solid px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Schermo Intero reale del browser">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" />
           </svg>
-          <span id="label-reader-fullscreen" class="hidden sm:inline">Schermo Intero</span>
+          <svg class="icon-moon w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
+          </svg>
         </button>
       </div>
     </header>
@@ -515,11 +515,11 @@
           </svg>
         </button>
 
-        <button type="button" id="btn-reader-fullscreen" class="mono-btn-solid px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Schermo Intero (Modalità Palco)">
+        <button type="button" id="btn-reader-fullscreen" class="mono-btn-solid px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Schermo Intero reale del browser">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
           </svg>
-          <span class="hidden sm:inline">Schermo Intero</span>
+          <span id="label-reader-fullscreen" class="hidden sm:inline">Schermo Intero</span>
         </button>
       </div>
     </header>
@@ -1032,15 +1032,14 @@
           .replace(/&/g, '&amp;')
           .replace(/</g, '&lt;')
           .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;');
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
       }
 
       function markBackupDirty(dirty) {
         state.backupDirty = dirty;
         const dot = document.getElementById('backup-unsaved-dot');
-        if (dot) {
-          dot.style.display = dirty ? 'inline-block' : 'none';
-        }
+        if (dot) dot.style.display = dirty ? 'inline-block' : 'none';
       }
 
       // =====================================================================
@@ -2606,10 +2605,72 @@
         state.customScale = Math.max(0.3, state.customScale - 0.2);
         renderCurrentPage();
       });
+
+      document.getElementById('btn-zoom-100').addEventListener('click', () => {
+        state.zoomMode = 'custom';
+        state.customScale = 1.0;
+        renderCurrentPage();
+      });
+
+      document.getElementById('btn-zoom-fit').addEventListener('click', () => {
+        state.zoomMode = state.zoomMode === 'fit-page' ? 'fit-width' : 'fit-page';
+        renderCurrentPage();
+        showToast(state.zoomMode === 'fit-width' ? 'Adattato alla larghezza' : 'Adattato alla pagina');
+      });
+
+      // Stella pagina preferita & Popover preferite
+      document.getElementById('btn-reader-star').addEventListener('click', async () => {
+        const ctx = getCurrentPageContext();
+        if (!ctx) return;
+        const bms = new Set(ctx.score.bookmarks || []);
+        if (bms.has(ctx.realPage)) {
+          bms.delete(ctx.realPage);
+          showToast(`Pagina ${ctx.realPage} rimossa dalle preferite`);
+        } else {
+          bms.add(ctx.realPage);
+          showToast(`Pagina ${ctx.realPage} aggiunta alle preferite`);
+        }
+        ctx.score.bookmarks = Array.from(bms).sort((a, b) => a - b);
+        ctx.score.updatedAt = Date.now();
+        await dbPut('scores', ctx.score);
+        markBackupDirty(true);
+        await autoSyncDirectoryIfConnected();
+        updateReaderHeaderAndControls(ctx);
+      });
+
+      const popoverBookmarks = document.getElementById('popover-bookmarks');
+      document.getElementById('btn-reader-bookmarks').addEventListener('click', (e) => {
+        e.stopPropagation();
+        popoverBookmarks.style.display = popoverBookmarks.style.display === 'block' ? 'none' : 'block';
+      });
+
+      document.addEventListener('click', (e) => {
+        if (
+          popoverBookmarks.style.display === 'block' &&
+          !popoverBookmarks.contains(e.target) &&
+          !e.target.closest('#btn-reader-bookmarks')
+        ) {
+          popoverBookmarks.style.display = 'none';
+        }
+      });
+
+      let resizeTimer = null;
+      window.addEventListener('resize', () => {
+        if (viewReader.style.display === 'none') return;
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          renderCurrentPage();
+        }, 120);
+      });
+
       // Modalità Palco (nasconde/mostra solo le barre dell'app) & Full Screen Browser Reale
       function setStageMode(enabled) {
         state.stageMode = enabled;
         document.body.classList.toggle('stage-mode', enabled);
+        const labelEl = document.getElementById('label-reader-fullscreen');
+        if (labelEl) {
+          labelEl.textContent = enabled || isBrowserFullscreen() ? 'Esci Full Screen' : 'Schermo Intero';
+        }
         if (viewReader.style.display !== 'none') {
           setTimeout(() => renderCurrentPage(), 60);
         }
@@ -2627,27 +2688,30 @@
         } catch (err) {}
       }
 
-      async function toggleBrowserFullscreen() {
+      function toggleBrowserFullscreen() {
         const docEl = document.documentElement;
-        try {
-          if (!isBrowserFullscreen()) {
+        if (!isBrowserFullscreen() && !state.stageMode) {
+          let reqPromise = null;
+          try {
             if (docEl.requestFullscreen) {
-              await docEl.requestFullscreen();
+              reqPromise = docEl.requestFullscreen();
             } else if (docEl.webkitRequestFullscreen) {
-              docEl.webkitRequestFullscreen();
-            } else {
-              // Fallback per browser che non espongono Fullscreen API
-              setStageMode(!state.stageMode);
-              return;
+              reqPromise = docEl.webkitRequestFullscreen();
             }
-            setStageMode(true);
-          } else {
-            exitBrowserFullscreenIfActive();
-            setStageMode(false);
+          } catch (err) {
+            reqPromise = null;
           }
-        } catch (err) {
-          console.warn('Fullscreen API non disponibile, uso modalità palco:', err);
-          setStageMode(!state.stageMode);
+
+          if (reqPromise && typeof reqPromise.then === 'function') {
+            reqPromise
+              .then(() => setStageMode(true))
+              .catch(() => setStageMode(true));
+          } else {
+            setStageMode(true);
+          }
+        } else {
+          exitBrowserFullscreenIfActive();
+          setStageMode(false);
         }
       }
 
