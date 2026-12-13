@@ -6,11 +6,11 @@
 
   <!-- Configurazione Full Screen / PWA per iPadOS -->
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" id="meta-status-bar-style" />
   <meta name="apple-mobile-web-app-title" content="Leggio PDF" />
   <meta name="theme-color" content="#FFFFFF" id="meta-theme-color" />
 
-  <title>Leggio PDF</title>
+  <title>Leggio PDF — Spartiti per Chitarra Classica</title>
   <link rel="manifest" id="pwa-manifest" />
 
   <!-- Font Inter -->
@@ -23,6 +23,12 @@
 
   <!-- PDF.js 3.11.174 -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <!-- JSZip 3.10.1 (Backup/Ripristino completo) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+  <!-- pdf-lib 1.17.1 (Esportazione PDF reale con annotazioni fuse) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 
   <style>
     /* ===================================================================== */
@@ -41,7 +47,6 @@
       --accent-solid: #0A0A0A;
       --accent-solid-text: #FFFFFF;
       --stage-bg: #EAEAEA;
-      --sheet-filter: none;
       --safe-top: env(safe-area-inset-top, 0px);
       --safe-bottom: env(safe-area-inset-bottom, 0px);
     }
@@ -59,12 +64,10 @@
       --accent-solid: #FAFAFA;
       --accent-solid-text: #0A0A0A;
       --stage-bg: #050505;
-      --sheet-filter: invert(0.93) contrast(1.06);
     }
 
     * {
       box-sizing: border-box;
-      -webkit-tap-highlight-color: transparent;
       user-select: none;
       -webkit-user-select: none;
     }
@@ -161,23 +164,24 @@
       pointer-events: none;
     }
 
-    /* Area Foglio Spartito */
+    /* Area Foglio Spartito (sempre su foglio bianco originale anche in dark mode) */
     #stage-viewport {
       background-color: var(--stage-bg);
+      padding-top: var(--safe-top);
+      padding-bottom: var(--safe-bottom);
     }
 
     #sheet-wrapper {
       position: relative;
       background-color: #FFFFFF;
       border: 1px solid var(--border-line);
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.14);
-      filter: var(--sheet-filter);
-      transition: filter 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
       will-change: transform, opacity;
     }
 
     #sheet-wrapper.swipe-dragging {
-      transition: filter 0.2s ease;
+      transition: none;
     }
 
     #pdf-canvas {
@@ -228,10 +232,10 @@
   </style>
 </head>
 <body class="h-[100dvh] w-screen overflow-hidden flex flex-col">
-
-  <!-- Input file nascosti per caricamento PDF e intere Cartelle -->
+  <!-- Input file nascosti per caricamento PDF, intere Cartelle e Ripristino Backup -->
   <input type="file" id="input-import-files" accept=".pdf,application/pdf" multiple style="display: none;" />
   <input type="file" id="input-import-folder" webkitdirectory directory multiple accept=".pdf,application/pdf" style="display: none;" />
+  <input type="file" id="input-restore-backup" accept=".zip,.json,application/zip,application/json" style="display: none;" />
 
   <!-- ===================================================================== -->
   <!-- VISTA 1: LIBRERIA SPARTITI ORGANIZZATA A CARTELLE                     -->
@@ -274,13 +278,20 @@
           class="w-full pl-10 pr-9 py-2.5 rounded-lg text-sm border focus:outline-none transition"
           style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);"
         />
-        <button type="button" id="btn-clear-search" style="display: none; color: var(--text-secondary);" class="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md items-center justify-center text-base font-bold hover:opacity-75" title="Svuota ricerca">
+        <button type="button" id="btn-clear-search" style="display: none; color: var(--text-muted);" class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded hover:opacity-75 items-center justify-center" title="Cancella ricerca">
           &times;
         </button>
       </div>
 
-      <!-- Pulsanti Importa Cartella, Carica PDF, Tema Chiaro/Scuro -->
-      <div class="order-2 md:order-3 flex items-center gap-2">
+      <!-- Pulsanti Backup, Importa Cartella, Carica PDF, Tema Chiaro/Scuro -->
+      <div class="order-2 md:order-3 flex items-center gap-1.5 sm:gap-2">
+        <button type="button" id="btn-open-backup-modal" class="mono-btn px-3 py-2.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5" title="Esporta o Ripristina Backup completo">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125" />
+          </svg>
+          <span>Backup</span>
+        </button>
+
         <button type="button" id="btn-trigger-import-folder" class="mono-btn px-3 py-2.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5" title="Importa un'intera cartella di PDF dal dispositivo">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" />
@@ -464,6 +475,14 @@
           <span class="hidden md:inline">Annota</span>
         </button>
 
+        <!-- Esporta PDF Reale con annotazioni fuse dentro -->
+        <button type="button" id="btn-reader-export-pdf" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Scarica PDF reale con tutte le annotazioni fuse dentro">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+          </svg>
+          <span class="hidden lg:inline">Esporta PDF</span>
+        </button>
+
         <!-- Test Pedale Bluetooth -->
         <button type="button" id="btn-reader-pedal" class="mono-btn p-2 rounded-lg" title="Stato e Test Pedale Bluetooth">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -641,6 +660,7 @@
 
         <div class="hidden sm:flex items-center gap-1 border-l pl-3" style="border-color: var(--border-line)">
           <button type="button" id="btn-zoom-out" class="mono-btn w-7 h-7 rounded text-xs font-bold" title="Riduci Zoom">-</button>
+          <button type="button" id="btn-zoom-100" class="mono-btn px-2 h-7 rounded text-[11px] font-semibold" title="Zoom 100%">100%</button>
           <button type="button" id="btn-zoom-fit" class="mono-btn px-2 h-7 rounded text-[11px] font-semibold" title="Adatta a pagina / larghezza">Adatta</button>
           <button type="button" id="btn-zoom-in" class="mono-btn w-7 h-7 rounded text-xs font-bold" title="Aumenta Zoom">+</button>
         </div>
@@ -705,6 +725,41 @@
         <span style="color: var(--text-secondary)">Freccia Sinistra / Su, PageUp, Backspace</span>
       </div>
     </div>
+  </div>
+
+  <!-- Modale Backup & Ripristino Completo Database -->
+  <div id="modal-backup" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[92%] max-w-md rounded-xl border p-5 z-50 shadow-2xl mono-surface">
+    <div class="flex items-center justify-between">
+      <h3 class="text-base font-bold">Backup e Ripristino Archivio</h3>
+      <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-md text-xs font-bold">&times;</button>
+    </div>
+    <p class="text-xs mt-1.5 leading-relaxed" style="color: var(--text-secondary)">
+      I tuoi PDF, le cartelle, le pagine preferite e le annotazioni sono salvati localmente nel browser dell'iPad. Salva un file di backup su iCloud Drive per metterli al sicuro o trasferirli.
+    </p>
+
+    <div class="mt-4 space-y-2.5">
+      <button type="button" id="btn-export-backup" class="w-full mono-btn-solid p-3 rounded-xl text-left flex items-center justify-between gap-3">
+        <div>
+          <div class="text-xs sm:text-sm font-bold">Esporta Backup Completo</div>
+          <div class="text-[11px] opacity-80 mt-0.5">Scarica un archivio (.zip o .json) con tutti i PDF e le note</div>
+        </div>
+        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+        </svg>
+      </button>
+
+      <button type="button" id="btn-trigger-restore-backup" class="w-full mono-btn p-3 rounded-xl text-left flex items-center justify-between gap-3">
+        <div>
+          <div class="text-xs sm:text-sm font-bold">Ripristina da Backup</div>
+          <div class="text-[11px] mt-0.5" style="color: var(--text-muted)">Carica un file leggio-backup (.zip o .json) salvato in precedenza</div>
+        </div>
+        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+        </svg>
+      </button>
+    </div>
+
+    <div id="backup-status-msg" class="mt-3 text-xs font-medium text-center min-h-[18px]" style="color: var(--text-secondary)"></div>
   </div>
 
   <!-- Toast Notifica Discreta -->
@@ -870,6 +925,8 @@
         localStorage.setItem('leggio_theme', isDark ? 'dark' : 'light');
         const metaTheme = document.getElementById('meta-theme-color');
         if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0A0A0A' : '#FFFFFF');
+        const metaStatus = document.getElementById('meta-status-bar-style');
+        if (metaStatus) metaStatus.setAttribute('content', isDark ? 'black' : 'default');
 
         document.querySelectorAll('.icon-sun').forEach((el) => {
           el.classList.toggle('hidden', !isDark);
@@ -1589,6 +1646,13 @@
         state.zoomMode = state.zoomMode === 'fit-page' ? 'fit-width' : 'fit-page';
         renderPage(state.pageNum);
         showToast(state.zoomMode === 'fit-width' ? 'Adattato alla larghezza' : 'Adattato a pagina intera');
+      });
+
+      document.getElementById('btn-zoom-100').addEventListener('click', () => {
+        state.zoomMode = 'custom';
+        state.customScale = 1.0;
+        renderPage(state.pageNum);
+        showToast('Zoom 100%');
       });
 
       // Modalità Palco & Full Screen
@@ -2356,10 +2420,282 @@
 
       function closeAllModals() {
         document.getElementById('modal-backdrop').style.display = 'none';
-        ['modal-prompt', 'modal-confirm', 'modal-pedal'].forEach((id) => {
+        ['modal-prompt', 'modal-confirm', 'modal-pedal', 'modal-backup'].forEach((id) => {
           document.getElementById(id).style.display = 'none';
         });
       }
+
+      // =====================================================================
+      // BACKUP & RIPRISTINO COMPLETO DATABASE (JSZip + Fallback JSON)
+      // =====================================================================
+      function arrayBufferToBase64(buffer) {
+        const bytes = new Uint8Array(buffer);
+        const chunkSize = 0x8000;
+        const chunks = [];
+        for (let i = 0; i < bytes.length; i += chunkSize) {
+          chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+        }
+        return btoa(chunks.join(''));
+      }
+
+      function base64ToArrayBuffer(base64) {
+        const binary = atob(base64);
+        const len = binary.length;
+        const bytes = new Uint8Array(len);
+        for (let i = 0; i < len; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        return bytes.buffer;
+      }
+
+      function triggerDownloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        }, 1500);
+      }
+
+      document.getElementById('btn-open-backup-modal').addEventListener('click', () => {
+        document.getElementById('backup-status-msg').textContent = '';
+        openModal('modal-backup');
+      });
+
+      document.getElementById('btn-export-backup').addEventListener('click', async () => {
+        const statusEl = document.getElementById('backup-status-msg');
+        try {
+          statusEl.textContent = 'Preparazione backup in corso...';
+          const folders = await dbGetAll('folders');
+          const scores = await dbGetAll('scores');
+          const annotations = await dbGetAll('annotations');
+          const dateStr = new Date().toISOString().slice(0, 10);
+
+          if (window.JSZip) {
+            const zip = new window.JSZip();
+            const metadataScores = scores.map((sc) => {
+              const { data, ...meta } = sc;
+              zip.file(`pdfs/${sc.id}.pdf`, data);
+              return meta;
+            });
+
+            zip.file('backup-data.json', JSON.stringify({
+              version: 1,
+              exportedAt: new Date().toISOString(),
+              folders,
+              scores: metadataScores,
+              annotations
+            }));
+
+            const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+            triggerDownloadBlob(zipBlob, `leggio-backup-${dateStr}.zip`);
+            statusEl.textContent = `Backup ZIP completato (${scores.length} spartiti)!`;
+            showToast('Backup ZIP scaricato');
+          } else {
+            // Fallback JSON offline se JSZip non è disponibile in cache
+            const serializedScores = scores.map((sc) => ({
+              ...sc,
+              dataBase64: arrayBufferToBase64(sc.data)
+            }));
+            serializedScores.forEach((s) => delete s.data);
+
+            const jsonBlob = new Blob([JSON.stringify({
+              version: 1,
+              exportedAt: new Date().toISOString(),
+              folders,
+              scores: serializedScores,
+              annotations
+            })], { type: 'application/json' });
+
+            triggerDownloadBlob(jsonBlob, `leggio-backup-${dateStr}.json`);
+            statusEl.textContent = `Backup JSON completato (${scores.length} spartiti)!`;
+            showToast('Backup JSON scaricato');
+          }
+        } catch (err) {
+          console.error('Errore esportazione backup:', err);
+          statusEl.textContent = 'Errore durante la creazione del backup.';
+          showToast('Errore esportazione backup');
+        }
+      });
+
+      const inputRestoreBackup = document.getElementById('input-restore-backup');
+      document.getElementById('btn-trigger-restore-backup').addEventListener('click', () => {
+        inputRestoreBackup.click();
+      });
+
+      inputRestoreBackup.addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+
+        const statusEl = document.getElementById('backup-status-msg');
+        try {
+          statusEl.textContent = 'Lettura file di backup...';
+          let folders = [];
+          let scoresToRestore = [];
+          let annotations = [];
+
+          if (file.name.toLowerCase().endsWith('.zip')) {
+            if (!window.JSZip) {
+              throw new Error('Libreria ZIP non disponibile offline');
+            }
+            const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
+            const metaFile = zip.file('backup-data.json');
+            if (!metaFile) throw new Error('File backup-data.json mancante nello ZIP');
+
+            const parsed = JSON.parse(await metaFile.async('string'));
+            folders = parsed.folders || [];
+            annotations = parsed.annotations || [];
+
+            for (const meta of (parsed.scores || [])) {
+              const pdfEntry = zip.file(`pdfs/${meta.id}.pdf`);
+              if (pdfEntry) {
+                const buffer = await pdfEntry.async('arraybuffer');
+                scoresToRestore.push({ ...meta, data: buffer });
+              }
+            }
+          } else {
+            const parsed = JSON.parse(await file.text());
+            folders = parsed.folders || [];
+            annotations = parsed.annotations || [];
+            for (const item of (parsed.scores || [])) {
+              if (item.dataBase64) {
+                const { dataBase64, ...meta } = item;
+                scoresToRestore.push({ ...meta, data: base64ToArrayBuffer(dataBase64) });
+              }
+            }
+          }
+
+          for (const f of folders) await dbPut('folders', f);
+          for (const sc of scoresToRestore) await dbPut('scores', sc);
+          for (const ann of annotations) await dbPut('annotations', ann);
+
+          await refreshLibraryData();
+          closeAllModals();
+          showToast(`Ripristinati ${scoresToRestore.length} spartiti e ${folders.length} cartelle`);
+        } catch (err) {
+          console.error('Errore ripristino backup:', err);
+          statusEl.textContent = 'File di backup non valido o danneggiato.';
+          showToast('Errore durante il ripristino');
+        }
+      });
+
+      // =====================================================================
+      // ESPORTAZIONE PDF REALE CON ANNOTAZIONI FUSE DENTRO (pdf-lib)
+      // =====================================================================
+      function hexToPdfLibRgb(hex, PDFLib) {
+        const clean = (hex || '#0A0A0A').replace('#', '');
+        const num = parseInt(clean.length === 3
+          ? clean.split('').map((c) => c + c).join('')
+          : clean, 16);
+        const r = ((num >> 16) & 255) / 255;
+        const g = ((num >> 8) & 255) / 255;
+        const b = (num & 255) / 255;
+        return PDFLib.rgb(r, g, b);
+      }
+
+      document.getElementById('btn-reader-export-pdf').addEventListener('click', async () => {
+        if (!state.currentScore) return;
+        if (!window.PDFLib) {
+          showToast('Libreria pdf-lib non disponibile: verifica la connessione');
+          return;
+        }
+
+        try {
+          showToast('Generazione PDF con annotazioni in corso...');
+          await savePageAnnotations();
+
+          const { PDFDocument, StandardFonts, LineCapStyle } = window.PDFLib;
+          const pdfDoc = await PDFDocument.load(state.currentScore.data.slice(0));
+          const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+          const pages = pdfDoc.getPages();
+
+          for (let pageIdx = 0; pageIdx < pages.length; pageIdx++) {
+            const pageNumber = pageIdx + 1;
+            const rec = await dbGet('annotations', `${state.currentScore.id}_p${pageNumber}`);
+            const strokes = rec ? rec.strokes : [];
+            if (!strokes || strokes.length === 0) continue;
+
+            const pdfPage = pages[pageIdx];
+            const { width: pw, height: ph } = pdfPage.getSize();
+
+            // Mappa simboli cerchiati ①..⑥ in caratteri compatibili WinAnsi per pdf-lib
+            const safePdfText = (txt) => {
+              const map = { '①': '(1)', '②': '(2)', '③': '(3)', '④': '(4)', '⑤': '(5)', '⑥': '(6)' };
+              return map[txt] || txt;
+            };
+
+            for (const stroke of strokes) {
+              if (stroke.type === 'eraser') continue;
+
+              if (stroke.type === 'stamp') {
+                const fontSize = Math.max(10, pw * 0.022);
+                const label = safePdfText(stroke.text);
+                const textWidth = fontBold.widthOfTextAtSize(label, fontSize);
+                const x = stroke.x * pw - textWidth / 2;
+                const y = (1 - stroke.y) * ph - fontSize * 0.35;
+
+                pdfPage.drawText(label, {
+                  x,
+                  y,
+                  size: fontSize,
+                  font: fontBold,
+                  color: hexToPdfLibRgb(stroke.color || '#0A0A0A', window.PDFLib)
+                });
+                continue;
+              }
+
+              if (!stroke.points || stroke.points.length === 0) continue;
+
+              const isHighlighter = stroke.type === 'highlighter';
+              const color = isHighlighter
+                ? hexToPdfLibRgb('#525252', window.PDFLib)
+                : hexToPdfLibRgb(stroke.color || '#0A0A0A', window.PDFLib);
+              const opacity = isHighlighter ? 0.25 : 1;
+              const baseThickness = Math.max(0.8, (stroke.size || 2) * (pw / 800) * (isHighlighter ? 3.8 : 1));
+
+              if (stroke.points.length === 1) {
+                const pt = stroke.points[0];
+                pdfPage.drawCircle({
+                  x: pt.x * pw,
+                  y: (1 - pt.y) * ph,
+                  size: baseThickness / 2,
+                  color,
+                  opacity
+                });
+              } else {
+                for (let i = 1; i < stroke.points.length; i++) {
+                  const p0 = stroke.points[i - 1];
+                  const p1 = stroke.points[i];
+                  const pressure = stroke.type === 'pen' ? (0.45 + (p1.p || 0.5) * 1.1) : 1;
+
+                  pdfPage.drawLine({
+                    start: { x: p0.x * pw, y: (1 - p0.y) * ph },
+                    end: { x: p1.x * pw, y: (1 - p1.y) * ph },
+                    thickness: Math.max(0.8, baseThickness * pressure),
+                    color,
+                    opacity,
+                    lineCap: LineCapStyle.Round
+                  });
+                }
+              }
+            }
+          }
+
+          const pdfBytes = await pdfDoc.save();
+          const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+          const cleanTitle = state.currentScore.title.replace(/[^\w\sÀ-ÿ-]/g, '').trim() || 'spartito';
+          triggerDownloadBlob(blob, `${cleanTitle}-annotato.pdf`);
+          showToast('PDF annotato scaricato!');
+        } catch (err) {
+          console.error('Errore esportazione PDF:', err);
+          showToast('Errore durante l\'esportazione del PDF');
+        }
+      });
 
       function openPromptModal(title, desc, initialValue, onConfirm) {
         document.getElementById('prompt-title').textContent = title;
