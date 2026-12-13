@@ -317,11 +317,11 @@
 
         <button type="button" id="btn-theme-toggle-lib" class="mono-btn p-2.5 rounded-lg" title="Cambia Tema Chiaro / Scuro">
           <svg class="icon-sun hidden w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" />
+        <button type="button" id="btn-reader-fullscreen" class="mono-btn-solid px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Schermo Intero reale del browser">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
           </svg>
-          <svg class="icon-moon w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
-          </svg>
+          <span id="label-reader-fullscreen" class="hidden sm:inline">Schermo Intero</span>
         </button>
       </div>
     </header>
@@ -2395,6 +2395,7 @@
 
       document.getElementById('btn-back-library').addEventListener('click', () => {
         setStageMode(false);
+        exitBrowserFullscreenIfActive();
         hideSelectionFloatingBar();
         viewReader.style.display = 'none';
         viewLibrary.style.display = 'flex';
@@ -2605,59 +2606,7 @@
         state.customScale = Math.max(0.3, state.customScale - 0.2);
         renderCurrentPage();
       });
-
-      document.getElementById('btn-zoom-100').addEventListener('click', () => {
-        state.zoomMode = 'custom';
-        state.customScale = 1.0;
-        renderCurrentPage();
-      });
-
-      document.getElementById('btn-zoom-fit').addEventListener('click', () => {
-        state.zoomMode = state.zoomMode === 'fit-page' ? 'fit-width' : 'fit-page';
-        renderCurrentPage();
-      });
-
-      window.addEventListener('resize', () => {
-        if (viewReader.style.display !== 'none') {
-          renderCurrentPage();
-        }
-      });
-
-      // Stella pagina preferita
-      document.getElementById('btn-reader-star').addEventListener('click', async () => {
-        const ctx = getCurrentPageContext();
-        if (!ctx) return;
-        const bms = new Set(ctx.score.bookmarks || []);
-        if (bms.has(ctx.realPage)) {
-          bms.delete(ctx.realPage);
-          showToast(`Pagina ${ctx.realPage} rimossa dai preferiti`);
-        } else {
-          bms.add(ctx.realPage);
-          showToast(`Pagina ${ctx.realPage} aggiunta ai preferiti`);
-        }
-        ctx.score.bookmarks = Array.from(bms).sort((a, b) => a - b);
-        ctx.score.updatedAt = Date.now();
-        await dbPut('scores', ctx.score);
-        markBackupDirty(true);
-        await autoSyncDirectoryIfConnected();
-        updateReaderHeaderAndControls(ctx);
-      });
-
-      // Popover preferite
-      const popoverBookmarks = document.getElementById('popover-bookmarks');
-      document.getElementById('btn-reader-bookmarks').addEventListener('click', (e) => {
-        e.stopPropagation();
-        const isOpen = popoverBookmarks.style.display === 'block';
-        popoverBookmarks.style.display = isOpen ? 'none' : 'block';
-      });
-
-      document.addEventListener('click', (e) => {
-        if (popoverBookmarks.style.display === 'block' && !popoverBookmarks.contains(e.target)) {
-          popoverBookmarks.style.display = 'none';
-        }
-      });
-
-      // Modalità Palco Full Screen
+      // Modalità Palco (nasconde/mostra solo le barre dell'app) & Full Screen Browser Reale
       function setStageMode(enabled) {
         state.stageMode = enabled;
         document.body.classList.toggle('stage-mode', enabled);
@@ -2666,11 +2615,60 @@
         }
       }
 
-      document.getElementById('btn-reader-fullscreen').addEventListener('click', () => {
-        setStageMode(!state.stageMode);
-        if (state.stageMode) {
-          showToast('Modalità Palco attiva • Tocca il centro dello spartito per uscire');
+      function isBrowserFullscreen() {
+        return !!(document.fullscreenElement || document.webkitFullscreenElement);
+      }
+
+      function exitBrowserFullscreenIfActive() {
+        if (!isBrowserFullscreen()) return;
+        try {
+          if (document.exitFullscreen) document.exitFullscreen();
+          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+        } catch (err) {}
+      }
+
+      async function toggleBrowserFullscreen() {
+        const docEl = document.documentElement;
+        try {
+          if (!isBrowserFullscreen()) {
+            if (docEl.requestFullscreen) {
+              await docEl.requestFullscreen();
+            } else if (docEl.webkitRequestFullscreen) {
+              docEl.webkitRequestFullscreen();
+            } else {
+              // Fallback per browser che non espongono Fullscreen API
+              setStageMode(!state.stageMode);
+              return;
+            }
+            setStageMode(true);
+          } else {
+            exitBrowserFullscreenIfActive();
+            setStageMode(false);
+          }
+        } catch (err) {
+          console.warn('Fullscreen API non disponibile, uso modalità palco:', err);
+          setStageMode(!state.stageMode);
         }
+      }
+
+      function onBrowserFullscreenChange() {
+        const active = isBrowserFullscreen();
+        const labelEl = document.getElementById('label-reader-fullscreen');
+        if (labelEl) {
+          labelEl.textContent = active ? 'Esci Full Screen' : 'Schermo Intero';
+        }
+        if (!active && state.stageMode) {
+          setStageMode(false);
+        } else if (viewReader.style.display !== 'none') {
+          setTimeout(() => renderCurrentPage(), 80);
+        }
+      }
+
+      document.addEventListener('fullscreenchange', onBrowserFullscreenChange);
+      document.addEventListener('webkitfullscreenchange', onBrowserFullscreenChange);
+
+      document.getElementById('btn-reader-fullscreen').addEventListener('click', () => {
+        toggleBrowserFullscreen();
       });
 
       // =====================================================================
@@ -2678,6 +2676,7 @@
       // =====================================================================
       let touchSwipeStart = null;
       let touchSwipeMulti = false;
+      let lastTouchEndTime = 0;
 
       stageViewport.addEventListener(
         'touchstart',
@@ -2718,6 +2717,7 @@
       stageViewport.addEventListener(
         'touchend',
         (e) => {
+          lastTouchEndTime = Date.now();
           sheetWrapper.classList.remove('swipe-dragging');
           sheetWrapper.style.transform = '';
 
@@ -2736,7 +2736,7 @@
           const dt = Date.now() - touchSwipeStart.time;
           touchSwipeStart = null;
 
-          // Swipe orizzontale
+          // Swipe orizzontale (gira 1 pagina)
           if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3 && dt < 700) {
             if (dx < 0) {
               nextPage(false);
@@ -2754,10 +2754,11 @@
         { passive: true }
       );
 
-      // Click mouse sul foglio quando non si sta disegnando
-      sheetWrapper.addEventListener('click', (e) => {
+      // Click mouse desktop (ignora i click sintetici generati subito dopo un tocco touch)
+      stageViewport.addEventListener('click', (e) => {
+        if (Date.now() - lastTouchEndTime < 600) return;
         if (state.drawMode) return;
-        if (selectionFloatingBar.contains(e.target)) return;
+        if (e.target.closest('#selection-floating-bar, button, input, select')) return;
         handleReaderTapZone(e.clientX);
       });
 
