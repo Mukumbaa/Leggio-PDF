@@ -235,7 +235,7 @@
   <!-- Input file nascosti per caricamento PDF, intere Cartelle (incluso leggio-db.json) e Ripristino Backup -->
   <input type="file" id="input-import-files" accept=".pdf,application/pdf" multiple style="display: none;" />
   <input type="file" id="input-import-folder" webkitdirectory directory multiple style="display: none;" />
-  <input type="file" id="input-restore-backup" accept=".zip,.json,application/zip,application/json" style="display: none;" />
+  <input type="file" id="input-restore-backup" accept=".zip,.json,.txt,application/zip,application/json,text/plain" style="display: none;" />
 
   <!-- ===================================================================== -->
   <!-- VISTA 1: LIBRERIA SPARTITI ORGANIZZATA A CARTELLE                     -->
@@ -727,7 +727,7 @@
       <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-md text-xs font-bold">&times;</button>
     </div>
     <p class="text-xs mt-1.5 leading-relaxed" style="color: var(--text-secondary)">
-      <strong>Convenzione Cartella:</strong> salva il file leggero <code class="px-1 py-0.5 rounded mono-subtle">leggio-db.json</code> dentro la stessa cartella dei tuoi PDF. Quando importi la cartella o ripristini il file, le note vengono riagganciate ai PDF trovati e gli altri vengono ignorati.
+      <strong>Convenzione Cartella:</strong> salva il file leggero <code class="px-1 py-0.5 rounded mono-subtle">leggio-db.json</code> dentro la stessa cartella dei tuoi PDF. Se iPadOS aggiunge un numero (es. <code class="px-1 py-0.5 rounded mono-subtle">leggio-db 2.json</code> o <code class="px-1 py-0.5 rounded mono-subtle">leggio-db2.json</code>) perché non sovrascrive i file esistenti, l'app userà comunque in automatico il più recente.
     </p>
 
     <div class="mt-4 space-y-2.5">
@@ -1087,16 +1087,16 @@
         const pdfFiles = allFiles.filter(
           (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
         );
-        const dbJsonFile = allFiles.find(
-          (f) => f.name.toLowerCase() === 'leggio-db.json' || f.name.toLowerCase().startsWith('leggio-note-')
-        );
+        // Rileva tutti i possibili file database nella cartella (inclusi leggio-db 2.json, leggio-db2.json, text2.json)
+        const candidateDbFiles = allFiles
+          .filter((f) => /^(leggio-db|leggio-note-|text\s*\d*).*\.(json|txt)$/i.test(f.name))
+          .sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
 
-        if (pdfFiles.length === 0 && !dbJsonFile) {
+        if (pdfFiles.length === 0 && candidateDbFiles.length === 0) {
           showToast('Nessun file PDF o leggio-db.json trovato nella cartella');
           return;
         }
 
-        showToast('Sincronizzazione cartella in corso...');
         let importedCount = 0;
         let updatedCount = 0;
         let firstCreatedFolderId = null;
@@ -1104,31 +1104,34 @@
         for (const file of pdfFiles) {
           const relPath = file.webkitRelativePath || file.name;
           const parts = relPath.split('/').filter(Boolean);
-          let folderName = null;
-
-          if (parts.length >= 2) {
-            folderName = parts.length > 2 ? parts[parts.length - 2] : parts[0];
+          let folderName = '';
+          if (parts.length >= 3) {
+            folderName = parts[parts.length - 2];
+          } else if (parts.length === 2) {
+            folderName = parts[0];
           }
 
-          const folderId = folderName ? await ensureFolderByName(folderName) : null;
-          if (folderId && !firstCreatedFolderId) {
-            firstCreatedFolderId = folderId;
+          let folderId = null;
+          if (folderName) {
+            folderId = await ensureFolderByName(folderName);
+            if (!firstCreatedFolderId) firstCreatedFolderId = folderId;
           }
 
           const buffer = await file.arrayBuffer();
           const cleanTitle = file.name.replace(/\.pdf$/i, '');
 
+          // Aggiorna se già presente per percorso relativo o nome file nella stessa cartella
           const existing = state.scores.find(
             (s) =>
               (s.relativePath && normalizeText(s.relativePath) === normalizeText(relPath)) ||
-              normalizeText(s.fileName || s.title + '.pdf') === normalizeText(file.name)
+              (normalizeText(s.fileName || s.title + '.pdf') === normalizeText(file.name) &&
+                (s.folderId || null) === (folderId || null))
           );
 
           if (existing) {
             existing.data = buffer;
             existing.fileName = file.name;
             existing.relativePath = relPath;
-            if (folderId) existing.folderId = folderId;
             existing.updatedAt = Date.now();
             await dbPut('scores', existing);
             updatedCount++;
@@ -1138,14 +1141,13 @@
               title: cleanTitle,
               fileName: file.name,
               relativePath: relPath,
-              folderId,
+              folderId: folderId,
               data: buffer,
               lastPage: 1,
               bookmarks: [],
               updatedAt: Date.now()
             };
             await dbPut('scores', score);
-            state.scores.push(score);
             importedCount++;
           }
         }
@@ -1153,51 +1155,109 @@
         await refreshLibraryData();
 
         let dbSummary = '';
-        if (dbJsonFile) {
+        for (const candidateFile of candidateDbFiles) {
           try {
-            const parsed = JSON.parse(await dbJsonFile.text());
-            const res = await applyLightweightDatabasePayload(parsed);
-            await refreshLibraryData();
-            dbSummary = ` • Note ripristinate su ${res.matchedCount} PDF`;
+            const parsed = JSON.parse(await candidateFile.text());
+            if (parsed && parsed.app === 'LeggioPDF' && Array.isArray(parsed.scores)) {
+              const res = await applyLightweightDatabasePayload(parsed);
+              await refreshLibraryData();
+              dbSummary = ` • Note ripristinate da "${candidateFile.name}" (${res.matchedCount} PDF)`;
+              break;
+            }
           } catch (err) {
-            console.error('Errore lettura leggio-db.json nella cartella:', err);
+            console.warn('File ignorato durante ricerca database:', candidateFile.name, err);
           }
         }
 
-        if (firstCreatedFolderId) {
-          state.activeFilter = firstCreatedFolderId;
-          renderLibraryUI();
+        if (firstCreatedFolderId && state.activeFilter === 'all') {
+          state.activeFilter = 'all';
         }
-        showToast(`Cartella: ${importedCount} nuovi, ${updatedCount} aggiornati${dbSummary}`);
+        renderLibraryUI();
+
+        const summaryParts = [];
+        if (importedCount > 0) summaryParts.push(`${importedCount} nuovi PDF`);
+        if (updatedCount > 0) summaryParts.push(`${updatedCount} aggiornati`);
+        showToast((summaryParts.length ? summaryParts.join(', ') : 'Cartella sincronizzata') + dbSummary);
       });
 
-      // Crea Nuova Cartella
+      // =====================================================================
+      // RICERCA ISTANTANEA & SIDEBAR MOBILE
+      // =====================================================================
+      const searchInput = document.getElementById('library-search-input');
+      const clearSearchBtn = document.getElementById('btn-clear-search');
+
+      searchInput.addEventListener('input', () => {
+        state.searchQuery = searchInput.value;
+        clearSearchBtn.style.display = state.searchQuery ? 'flex' : 'none';
+        renderLibraryUI();
+      });
+
+      clearSearchBtn.addEventListener('click', () => {
+        state.searchQuery = '';
+        searchInput.value = '';
+        clearSearchBtn.style.display = 'none';
+        renderLibraryUI();
+      });
+
+      const sidebarEl = document.getElementById('library-sidebar');
+      const sidebarBackdrop = document.getElementById('sidebar-backdrop');
+
+      function openMobileSidebar() {
+        sidebarEl.classList.remove('-translate-x-full');
+        sidebarBackdrop.style.display = 'block';
+      }
+
+      function closeMobileSidebar() {
+        sidebarEl.classList.add('-translate-x-full');
+        sidebarBackdrop.style.display = 'none';
+      }
+
+      document.getElementById('btn-toggle-sidebar').addEventListener('click', openMobileSidebar);
+      sidebarBackdrop.addEventListener('click', closeMobileSidebar);
+
+      // Pulsanti filtro fisso nella sidebar
+      document.querySelectorAll('.nav-folder-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.activeFilter = btn.dataset.filter;
+          closeMobileSidebar();
+          renderLibraryUI();
+        });
+      });
+
+      // Nuova Cartella
       document.getElementById('btn-new-folder').addEventListener('click', () => {
         openPromptModal(
           'Nuova Cartella',
-          'Es. Studi, Repertorio Concerto, Bach, Tarrega...',
+          'Inserisci il nome della cartella (es. Bach, Studi, Repertorio Concerto)',
           '',
           async (name) => {
-            const id = await ensureFolderByName(name);
-            if (id) {
-              state.activeFilter = id;
-              await refreshLibraryData();
-              showToast(`Cartella "${name}" creata`);
-            }
+            const clean = name.trim();
+            if (!clean) return;
+            const folderId = await ensureFolderByName(clean);
+            state.activeFilter = folderId;
+            await refreshLibraryData();
+            showToast(`Cartella "${clean}" creata`);
           }
         );
       });
 
-      // Rinomina / Elimina Cartella attiva
+      // Rinomina / Elimina Cartella Attiva
       document.getElementById('btn-rename-current-folder').addEventListener('click', () => {
         const folder = state.folders.find((f) => f.id === state.activeFilter);
         if (!folder) return;
-        openPromptModal('Rinomina Cartella', 'Nuovo nome per la cartella:', folder.name, async (newName) => {
-          folder.name = newName;
-          await dbPut('folders', folder);
-          await refreshLibraryData();
-          showToast('Cartella rinominata');
-        });
+        openPromptModal(
+          'Rinomina Cartella',
+          'Inserisci il nuovo nome per questa cartella',
+          folder.name,
+          async (newName) => {
+            const clean = newName.trim();
+            if (!clean) return;
+            folder.name = clean;
+            await dbPut('folders', folder);
+            await refreshLibraryData();
+            showToast('Cartella rinominata');
+          }
+        );
       });
 
       document.getElementById('btn-delete-current-folder').addEventListener('click', () => {
@@ -1205,12 +1265,12 @@
         if (!folder) return;
         openConfirmModal(
           'Elimina Cartella',
-          `Vuoi eliminare la cartella "${folder.name}"? Gli spartiti al suo interno non verranno cancellati ma spostati in "Senza cartella".`,
+          `Vuoi eliminare la cartella "${folder.name}"? Gli spartiti al suo interno non verranno cancellati e passeranno in "Senza cartella".`,
           async () => {
-            for (const sc of state.scores) {
-              if (sc.folderId === folder.id) {
-                sc.folderId = null;
-                await dbPut('scores', sc);
+            for (const s of state.scores) {
+              if (s.folderId === folder.id) {
+                s.folderId = null;
+                await dbPut('scores', s);
               }
             }
             await dbDelete('folders', folder.id);
@@ -1221,94 +1281,116 @@
         );
       });
 
+      // Torna al brano aperto
+      document.getElementById('btn-resume-active').addEventListener('click', () => {
+        if (state.currentScore) {
+          showReaderView();
+        }
+      });
+
+      // Aggiungi spartito demo
+      document.getElementById('btn-add-demo-lib').addEventListener('click', async () => {
+        await createDemoScore();
+      });
+
       // =====================================================================
-      // RENDERING INTERFACCIA LIBRERIA (Sidebar, Ricerca & Sezioni Cartelle)
+      // RENDERING INTERFACCIA LIBRERIA (SIDEBAR, FILTRI, CARTELLE, CARD PDF)
       // =====================================================================
       function renderLibraryUI() {
+        // Conteggi sidebar
         document.getElementById('count-all').textContent = state.scores.length;
         document.getElementById('count-favorites').textContent = state.scores.filter(
-          (s) => s.bookmarks && s.bookmarks.length > 0
+          (s) => Array.isArray(s.bookmarks) && s.bookmarks.length > 0
         ).length;
         document.getElementById('count-uncategorized').textContent = state.scores.filter(
           (s) => !s.folderId
         ).length;
 
+        // Evidenziazione filtri fissi
         document.querySelectorAll('.nav-folder-btn').forEach((btn) => {
           const isActive = btn.dataset.filter === state.activeFilter;
           btn.style.backgroundColor = isActive ? 'var(--accent-solid)' : 'transparent';
           btn.style.color = isActive ? 'var(--accent-solid-text)' : 'var(--text-primary)';
         });
 
-        const foldersContainer = document.getElementById('custom-folders-list');
-        foldersContainer.innerHTML = '';
-
+        // Elenco cartelle personalizzate nella sidebar
+        const foldersListEl = document.getElementById('custom-folders-list');
         if (state.folders.length === 0) {
-          foldersContainer.innerHTML = `<p class="px-3 py-2 text-xs" style="color: var(--text-muted)">Nessuna cartella creata</p>`;
+          foldersListEl.innerHTML = `<div class="px-3 py-2 text-xs" style="color: var(--text-muted)">Nessuna cartella creata</div>`;
         } else {
-          state.folders.forEach((folder) => {
-            const count = state.scores.filter((s) => s.folderId === folder.id).length;
-            const isActive = state.activeFilter === folder.id;
+          foldersListEl.innerHTML = state.folders
+            .map((folder) => {
+              const count = state.scores.filter((s) => s.folderId === folder.id).length;
+              const isActive = state.activeFilter === folder.id;
+              return `
+                <button type="button"
+                  data-folder-id="${escapeHtml(folder.id)}"
+                  data-drop-folder="${escapeHtml(folder.id)}"
+                  class="custom-folder-btn folder-drop-target w-full px-3 py-2 rounded-lg text-sm font-medium flex items-center justify-between transition"
+                  style="background-color: ${isActive ? 'var(--accent-solid)' : 'transparent'}; color: ${isActive ? 'var(--accent-solid-text)' : 'var(--text-primary)'};">
+                  <span class="flex items-center gap-2.5 min-w-0">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" />
+                    </svg>
+                    <span class="truncate">${escapeHtml(folder.name)}</span>
+                  </span>
+                  <span class="text-xs font-semibold px-2 py-0.5 rounded-full shrink-0">${count}</span>
+                </button>
+              `;
+            })
+            .join('');
 
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'folder-drop-target w-full px-3 py-2.5 rounded-lg text-sm font-medium flex items-center justify-between transition text-left cursor-pointer';
-            btn.dataset.dropFolder = folder.id;
-            btn.style.backgroundColor = isActive ? 'var(--accent-solid)' : 'transparent';
-            btn.style.color = isActive ? 'var(--accent-solid-text)' : 'var(--text-primary)';
-
-            btn.innerHTML = `
-              <span class="flex items-center gap-2.5 truncate pr-2">
-                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" />
-                </svg>
-                <span class="truncate">${escapeHtml(folder.name)}</span>
-              </span>
-              <span class="text-xs font-semibold px-2 py-0.5 rounded-full shrink-0">${count}</span>
-            `;
-
+          foldersListEl.querySelectorAll('.custom-folder-btn').forEach((btn) => {
             btn.addEventListener('click', () => {
-              state.activeFilter = folder.id;
+              state.activeFilter = btn.dataset.folderId;
               closeMobileSidebar();
               renderLibraryUI();
             });
-
-            setupFolderDropZone(btn, folder.id);
-            foldersContainer.appendChild(btn);
           });
         }
 
-        const uncatBtn = document.querySelector('[data-filter="uncategorized"]');
-        setupFolderDropZone(uncatBtn, null);
+        // Collega Drag & Drop sulle cartelle della sidebar
+        setupFolderDropTargets();
 
-        // Filtraggio istantaneo per cartella e ricerca
-        const normQuery = normalizeText(state.searchQuery);
+        // Pulsante "Torna al brano aperto"
+        const resumeBtn = document.getElementById('btn-resume-active');
+        if (state.currentScore) {
+          resumeBtn.style.display = 'block';
+          resumeBtn.textContent = `Riprendi: ${state.currentScore.title}`;
+        } else {
+          resumeBtn.style.display = 'none';
+        }
+
+        // Filtraggio spartiti per filtro attivo + ricerca
+        const queryNorm = normalizeText(state.searchQuery);
         const folderMap = new Map(state.folders.map((f) => [f.id, f.name]));
 
-        const filtered = state.scores.filter((sc) => {
-          if (!normQuery) {
-            if (state.activeFilter === 'favorites' && !(sc.bookmarks && sc.bookmarks.length > 0)) return false;
-            if (state.activeFilter === 'uncategorized' && sc.folderId) return false;
-            if (!['all', 'favorites', 'uncategorized'].includes(state.activeFilter) && sc.folderId !== state.activeFilter) {
+        let filtered = state.scores.filter((score) => {
+          if (state.activeFilter === 'favorites') {
+            if (!Array.isArray(score.bookmarks) || score.bookmarks.length === 0) return false;
+          } else if (state.activeFilter === 'uncategorized') {
+            if (score.folderId) return false;
+          } else if (state.activeFilter !== 'all') {
+            if (score.folderId !== state.activeFilter) return false;
+          }
+
+          if (queryNorm) {
+            const titleNorm = normalizeText(score.title);
+            const fNameNorm = normalizeText(folderMap.get(score.folderId) || '');
+            if (!titleNorm.includes(queryNorm) && !fNameNorm.includes(queryNorm)) {
               return false;
             }
-          }
-          if (normQuery) {
-            const titleNorm = normalizeText(sc.title);
-            const folderNameNorm = normalizeText(folderMap.get(sc.folderId) || 'Senza cartella');
-            return titleNorm.includes(normQuery) || folderNameNorm.includes(normQuery);
           }
           return true;
         });
 
+        // Aggiorna Intestazione Sezione
         const titleEl = document.getElementById('library-section-title');
         const subEl = document.getElementById('library-section-subtitle');
         const folderActionsEl = document.getElementById('active-folder-actions');
 
-        if (normQuery) {
-          titleEl.textContent = `Risultati ricerca: "${state.searchQuery}"`;
-          folderActionsEl.style.display = 'none';
-        } else if (state.activeFilter === 'all') {
-          titleEl.textContent = 'Tutti gli spartiti';
+        if (state.activeFilter === 'all') {
+          titleEl.textContent = queryNorm ? `Risultati per "${state.searchQuery}"` : 'Tutti gli spartiti';
           folderActionsEl.style.display = 'none';
         } else if (state.activeFilter === 'favorites') {
           titleEl.textContent = 'Spartiti con pagine preferite';
@@ -1317,265 +1399,396 @@
           titleEl.textContent = 'Senza cartella';
           folderActionsEl.style.display = 'none';
         } else {
-          const fObj = state.folders.find((f) => f.id === state.activeFilter);
-          titleEl.textContent = fObj ? fObj.name : 'Cartella';
-          folderActionsEl.style.display = 'flex';
+          const activeFolder = state.folders.find((f) => f.id === state.activeFilter);
+          titleEl.textContent = activeFolder ? activeFolder.name : 'Cartella';
+          folderActionsEl.style.display = activeFolder ? 'flex' : 'none';
         }
+        subEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'spartito' : 'spartiti'}`;
 
-        subEl.textContent = `${filtered.length} spartit${filtered.length === 1 ? 'o' : 'i'}`;
-
+        // Render Contenuto Principale
         const contentArea = document.getElementById('library-content-area');
-        contentArea.innerHTML = '';
+
+        if (state.scores.length === 0) {
+          contentArea.innerHTML = `
+            <div class="rounded-2xl border border-dashed p-8 sm:p-12 text-center max-w-lg mx-auto my-8 mono-surface">
+              <div class="w-12 h-12 rounded-xl mono-btn-solid mx-auto flex items-center justify-center font-bold text-lg mb-4">LP</div>
+              <h3 class="text-base sm:text-lg font-bold">La tua libreria è pronta</h3>
+              <p class="text-xs sm:text-sm mt-2 leading-relaxed" style="color: var(--text-secondary)">
+                Importa un'intera cartella di spartiti PDF dal tuo iPad, carica singoli brani oppure aggiungi uno spartito di prova.
+              </p>
+              <div class="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                <button type="button" id="empty-btn-folder" class="mono-btn px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold">Importa Cartella</button>
+                <button type="button" id="empty-btn-pdf" class="mono-btn-solid px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold">Carica PDF</button>
+                <button type="button" id="empty-btn-demo" class="mono-btn px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold">Spartito di prova</button>
+              </div>
+            </div>
+          `;
+          document.getElementById('empty-btn-folder').addEventListener('click', () => inputImportFolder.click());
+          document.getElementById('empty-btn-pdf').addEventListener('click', () => inputImportFiles.click());
+          document.getElementById('empty-btn-demo').addEventListener('click', () => createDemoScore());
+          return;
+        }
 
         if (filtered.length === 0) {
           contentArea.innerHTML = `
-            <div class="rounded-xl border p-10 text-center mono-surface">
+            <div class="rounded-xl border p-8 text-center mono-surface">
               <p class="text-sm font-semibold">Nessuno spartito trovato</p>
-              <p class="text-xs mt-1" style="color: var(--text-muted)">
-                ${normQuery ? 'Prova a cercare con un altro termine o svuota il filtro.' : 'Carica un PDF o importa una cartella per iniziare.'}
-              </p>
+              <p class="text-xs mt-1" style="color: var(--text-muted)">Prova a cambiare filtro o termine di ricerca.</p>
             </div>
           `;
           return;
         }
 
-        const shouldGroupByFolder = state.activeFilter === 'all' || Boolean(normQuery);
+        // Se siamo in "Tutti gli spartiti" senza ricerca attiva e ci sono cartelle, raggruppa per sezione cartella
+        if (state.activeFilter === 'all' && !queryNorm && state.folders.length > 0) {
+          let html = '';
 
-        if (shouldGroupByFolder) {
-          const groups = [];
-          for (const f of state.folders) {
-            const items = filtered.filter((s) => s.folderId === f.id);
-            if (items.length > 0) {
-              groups.push({ id: f.id, label: f.name, items });
-            }
-          }
-          const uncategorizedItems = filtered.filter((s) => !s.folderId);
-          if (uncategorizedItems.length > 0) {
-            groups.push({ id: '__uncategorized__', label: 'Senza cartella', items: uncategorizedItems });
-          }
+          for (const folder of state.folders) {
+            const folderScores = filtered.filter((s) => s.folderId === folder.id);
+            if (folderScores.length === 0) continue;
+            const isCollapsed = state.collapsedFolders.has(folder.id);
 
-          groups.forEach((group) => {
-            const isCollapsed = state.collapsedFolders.has(group.id) && !normQuery;
-            const section = document.createElement('div');
-            section.className = 'space-y-3';
-
-            const headerBtn = document.createElement('button');
-            headerBtn.type = 'button';
-            headerBtn.className = 'w-full flex items-center gap-3 text-left py-1 cursor-pointer group';
-            headerBtn.innerHTML = `
-              <span class="text-xs font-bold transition-transform ${isCollapsed ? '' : 'rotate-90'}" style="color: var(--text-secondary)">&#9654;</span>
-              <h3 class="text-xs font-bold uppercase tracking-wider" style="color: var(--text-secondary)">
-                ${escapeHtml(group.label)} (${group.items.length})
-              </h3>
-              <div class="flex-1 h-px" style="background-color: var(--border-line)"></div>
+            html += `
+              <div class="space-y-3">
+                <button type="button" data-collapse-folder="${escapeHtml(folder.id)}" class="collapse-section-btn folder-drop-target w-full flex items-center justify-between py-2 px-3 rounded-lg border text-left transition mono-subtle" data-drop-folder="${escapeHtml(folder.id)}">
+                  <span class="flex items-center gap-2 font-bold text-sm">
+                    <span class="text-xs">${isCollapsed ? '&#9654;' : '&#9660;'}</span>
+                    <span>${escapeHtml(folder.name)}</span>
+                    <span class="text-xs font-medium px-2 py-0.5 rounded-full mono-surface">${folderScores.length}</span>
+                  </span>
+                  <span class="text-[11px]" style="color: var(--text-muted)">${isCollapsed ? 'Espandi' : 'Comprimi'}</span>
+                </button>
+                ${isCollapsed ? '' : `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">${folderScores.map(renderScoreCardHTML).join('')}</div>`}
+              </div>
             `;
+          }
 
-            headerBtn.addEventListener('click', () => {
-              if (state.collapsedFolders.has(group.id)) {
-                state.collapsedFolders.delete(group.id);
-              } else {
-                state.collapsedFolders.add(group.id);
-              }
-              renderLibraryUI();
-            });
+          const uncategorizedScores = filtered.filter((s) => !s.folderId);
+          if (uncategorizedScores.length > 0) {
+            const isCollapsed = state.collapsedFolders.has('uncategorized');
+            html += `
+              <div class="space-y-3">
+                <button type="button" data-collapse-folder="uncategorized" class="collapse-section-btn folder-drop-target w-full flex items-center justify-between py-2 px-3 rounded-lg border text-left transition mono-subtle" data-drop-folder="">
+                  <span class="flex items-center gap-2 font-bold text-sm">
+                    <span class="text-xs">${isCollapsed ? '&#9654;' : '&#9660;'}</span>
+                    <span>Senza cartella</span>
+                    <span class="text-xs font-medium px-2 py-0.5 rounded-full mono-surface">${uncategorizedScores.length}</span>
+                  </span>
+                  <span class="text-[11px]" style="color: var(--text-muted)">${isCollapsed ? 'Espandi' : 'Comprimi'}</span>
+                </button>
+                ${isCollapsed ? '' : `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">${uncategorizedScores.map(renderScoreCardHTML).join('')}</div>`}
+              </div>
+            `;
+          }
 
-            section.appendChild(headerBtn);
-
-            if (!isCollapsed) {
-              section.appendChild(createScoreCardsGrid(group.items));
-            }
-            contentArea.appendChild(section);
-          });
+          contentArea.innerHTML = html;
         } else {
-          contentArea.appendChild(createScoreCardsGrid(filtered));
+          contentArea.innerHTML = `
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+              ${filtered.map(renderScoreCardHTML).join('')}
+            </div>
+          `;
         }
+
+        // Eventi per comprimere/espandere sezioni cartella
+        contentArea.querySelectorAll('.collapse-section-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const fid = btn.dataset.collapseFolder;
+            if (state.collapsedFolders.has(fid)) {
+              state.collapsedFolders.delete(fid);
+            } else {
+              state.collapsedFolders.add(fid);
+            }
+            renderLibraryUI();
+          });
+        });
+
+        bindScoreCardEvents();
+        setupFolderDropTargets();
       }
 
-      function createScoreCardsGrid(scoresList) {
-        const grid = document.createElement('div');
-        grid.className = 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3';
+      function renderScoreCardHTML(score) {
+        const bmCount = Array.isArray(score.bookmarks) ? score.bookmarks.length : 0;
+        const folderOptions = [
+          `<option value="" ${!score.folderId ? 'selected' : ''}>Senza cartella</option>`,
+          ...state.folders.map(
+            (f) =>
+              `<option value="${escapeHtml(f.id)}" ${score.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`
+          )
+        ].join('');
 
-        scoresList.forEach((score) => {
-          const card = document.createElement('div');
-          card.className = 'mono-surface rounded-xl border p-4 flex flex-col justify-between gap-3 transition hover:shadow-sm';
-          card.draggable = true;
-
-          card.addEventListener('dragstart', (e) => {
-            e.dataTransfer.setData('text/plain', score.id);
-          });
-
-          const favCount = score.bookmarks ? score.bookmarks.length : 0;
-
-          let folderOptions = `<option value="">Senza cartella</option>`;
-          state.folders.forEach((f) => {
-            folderOptions += `<option value="${f.id}" ${score.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`;
-          });
-
-          card.innerHTML = `
-            <div class="cursor-pointer open-trigger flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                <h4 class="font-bold text-sm leading-snug line-clamp-2">${escapeHtml(score.title)}</h4>
-                <div class="flex items-center gap-2 mt-1.5 text-xs" style="color: var(--text-muted)">
-                  <span>Ultima pag. ${score.lastPage || 1}</span>
-                  ${favCount > 0 ? `<span>&bull; &#9733; ${favCount} preferit${favCount === 1 ? 'a' : 'e'}</span>` : ''}
-                </div>
+        return `
+          <article draggable="true" data-score-id="${escapeHtml(score.id)}" class="score-card mono-surface border rounded-xl p-4 flex flex-col justify-between gap-3 transition hover:shadow-md">
+            <div class="open-score-area cursor-pointer flex-1" data-score-id="${escapeHtml(score.id)}">
+              <div class="flex items-start justify-between gap-2">
+                <h3 class="font-bold text-sm leading-snug line-clamp-2">${escapeHtml(score.title)}</h3>
+                ${bmCount > 0 ? `<span class="shrink-0 text-xs font-bold px-2 py-0.5 rounded-full mono-subtle" title="${bmCount} pagine preferite">&#9733; ${bmCount}</span>` : ''}
               </div>
-              <span class="mono-btn-solid px-2.5 py-1 rounded-md text-[11px] font-semibold shrink-0">Apri</span>
+              <div class="mt-2 flex items-center gap-2 text-[11px]" style="color: var(--text-muted)">
+                <span>Ultima pag. ${score.lastPage || 1}</span>
+              </div>
             </div>
 
-            <div class="pt-2.5 border-t flex items-center justify-between gap-2" style="border-color: var(--border-line)">
-              <select class="move-folder-select text-xs px-2 py-1.5 rounded-md border flex-1 min-w-0 focus:outline-none cursor-pointer" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)" title="Sposta in cartella">
+            <div class="pt-2.5 border-t flex items-center justify-between gap-1.5" style="border-color: var(--border-line)">
+              <select data-score-id="${escapeHtml(score.id)}" class="score-folder-select flex-1 min-w-0 text-xs px-2 py-1.5 rounded-lg border focus:outline-none truncate" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)" title="Sposta in cartella">
                 ${folderOptions}
               </select>
 
-              <div class="flex items-center gap-1 shrink-0">
-                <button type="button" class="rename-btn mono-btn p-1.5 rounded-md" title="Rinomina spartito">
-                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z" />
-                  </svg>
-                </button>
-                <button type="button" class="delete-btn mono-btn p-1.5 rounded-md" title="Elimina spartito">
-                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                  </svg>
-                </button>
-              </div>
+              <button type="button" data-score-id="${escapeHtml(score.id)}" class="btn-rename-score mono-btn p-1.5 rounded-lg text-xs" title="Rinomina spartito">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" />
+                </svg>
+              </button>
+
+              <button type="button" data-score-id="${escapeHtml(score.id)}" class="btn-delete-score mono-btn p-1.5 rounded-lg text-xs" title="Elimina spartito">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                </svg>
+              </button>
             </div>
-          `;
+          </article>
+        `;
+      }
 
-          card.querySelector('.open-trigger').addEventListener('click', () => openScoreInReader(score.id));
+      function bindScoreCardEvents() {
+        document.querySelectorAll('.open-score-area').forEach((el) => {
+          el.addEventListener('click', () => {
+            openScore(el.dataset.scoreId);
+          });
+        });
 
-          card.querySelector('.move-folder-select').addEventListener('change', async (e) => {
+        document.querySelectorAll('.score-folder-select').forEach((sel) => {
+          sel.addEventListener('change', async (e) => {
+            const score = state.scores.find((s) => s.id === sel.dataset.scoreId);
+            if (!score) return;
             score.folderId = e.target.value || null;
             await dbPut('scores', score);
+            markBackupDirty(true);
             await refreshLibraryData();
-            showToast('Spartito spostato');
+            showToast('Cartella aggiornata');
           });
+        });
 
-          card.querySelector('.rename-btn').addEventListener('click', (e) => {
-            e.stopPropagation();
-            openPromptModal('Rinomina Spartito', 'Modifica il titolo dello spartito:', score.title, async (newTitle) => {
-              score.title = newTitle;
-              await dbPut('scores', score);
-              await refreshLibraryData();
-              showToast('Titolo aggiornato');
-            });
+        document.querySelectorAll('.btn-rename-score').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const score = state.scores.find((s) => s.id === btn.dataset.scoreId);
+            if (!score) return;
+            openPromptModal(
+              'Rinomina Spartito',
+              'Inserisci il nuovo titolo per questo brano',
+              score.title,
+              async (newTitle) => {
+                const clean = newTitle.trim();
+                if (!clean) return;
+                score.title = clean;
+                await dbPut('scores', score);
+                markBackupDirty(true);
+                await refreshLibraryData();
+                showToast('Titolo aggiornato');
+              }
+            );
           });
+        });
 
-          card.querySelector('.delete-btn').addEventListener('click', (e) => {
-            e.stopPropagation();
+        document.querySelectorAll('.btn-delete-score').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const score = state.scores.find((s) => s.id === btn.dataset.scoreId);
+            if (!score) return;
             openConfirmModal(
               'Elimina Spartito',
-              `Vuoi eliminare definitivamente "${score.title}" e tutte le sue annotazioni?`,
+              `Vuoi rimuovere "${score.title}" dalla libreria locale?`,
               async () => {
                 await dbDelete('scores', score.id);
-                const allAnn = await dbGetAll('annotations');
-                for (const a of allAnn) {
-                  if (a.scoreId === score.id) await dbDelete('annotations', a.key);
-                }
                 if (state.currentScore && state.currentScore.id === score.id) {
                   state.currentScore = null;
                   state.pdfDoc = null;
-                  document.getElementById('btn-resume-active').style.display = 'none';
                 }
                 await refreshLibraryData();
                 showToast('Spartito eliminato');
               }
             );
           });
-
-          grid.appendChild(card);
         });
 
-        return grid;
+        // Drag start sulle card PDF
+        document.querySelectorAll('.score-card').forEach((card) => {
+          card.addEventListener('dragstart', (e) => {
+            e.dataTransfer.setData('text/plain', card.dataset.scoreId);
+          });
+        });
       }
 
-      function setupFolderDropZone(element, targetFolderId) {
-        if (!element || element.dataset.dropBound) return;
-        element.dataset.dropBound = '1';
+      function setupFolderDropTargets() {
+        document.querySelectorAll('.folder-drop-target').forEach((target) => {
+          if (target.dataset.dropBound) return;
+          target.dataset.dropBound = '1';
 
-        element.addEventListener('dragover', (e) => {
-          e.preventDefault();
-          element.classList.add('drag-over');
-        });
-        element.addEventListener('dragleave', () => {
-          element.classList.remove('drag-over');
-        });
-        element.addEventListener('drop', async (e) => {
-          e.preventDefault();
-          element.classList.remove('drag-over');
-          const scoreId = e.dataTransfer.getData('text/plain');
-          const score = state.scores.find((s) => s.id === scoreId);
-          if (score && score.folderId !== targetFolderId) {
-            score.folderId = targetFolderId;
+          target.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            target.classList.add('drag-over');
+          });
+
+          target.addEventListener('dragleave', () => {
+            target.classList.remove('drag-over');
+          });
+
+          target.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            target.classList.remove('drag-over');
+            const scoreId = e.dataTransfer.getData('text/plain');
+            const score = state.scores.find((s) => s.id === scoreId);
+            if (!score) return;
+            score.folderId = target.dataset.dropFolder || null;
             await dbPut('scores', score);
+            markBackupDirty(true);
             await refreshLibraryData();
-            showToast('Spartito spostato nella cartella');
+            showToast('Spartito spostato');
+          });
+        });
+      }
+
+      // =====================================================================
+      // GENERATORE SPARTITO DEMO (pdf-lib)
+      // =====================================================================
+      async function createDemoScore() {
+        try {
+          if (!window.PDFLib) {
+            showToast('Libreria PDF non ancora caricata, riprova tra un istante');
+            return;
           }
-        });
+          const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
+          const pdfDoc = await PDFDocument.create();
+          const fontBold = await pdfDoc.embedFont(StandardFonts.TimesRomanBold);
+          const fontItalic = await pdfDoc.embedFont(StandardFonts.TimesRomanItalic);
+          const fontReg = await pdfDoc.embedFont(StandardFonts.Helvetica);
+
+          for (let p = 1; p <= 2; p++) {
+            const page = pdfDoc.addPage([595.28, 841.89]); // A4
+            const { width, height } = page.getSize();
+
+            if (p === 1) {
+              page.drawText('Estudio en Mi Menor (Demo)', {
+                x: 60,
+                y: height - 70,
+                size: 22,
+                font: fontBold,
+                color: rgb(0.05, 0.05, 0.05)
+              });
+              page.drawText('Francisco Tarrega — Spartito di Prova', {
+                x: 60,
+                y: height - 94,
+                size: 12,
+                font: fontItalic,
+                color: rgb(0.3, 0.3, 0.3)
+              });
+            }
+
+            // Disegna 6 pentagrammi per pagina
+            const startY = p === 1 ? height - 150 : height - 95;
+            for (let s = 0; s < 6; s++) {
+              const baseY = startY - s * 105;
+              for (let line = 0; line < 5; line++) {
+                const y = baseY - line * 8;
+                page.drawLine({
+                  start: { x: 55, y },
+                  end: { x: width - 55, y },
+                  thickness: 0.75,
+                  color: rgb(0.15, 0.15, 0.15)
+                });
+              }
+              // Stanghette di battuta
+              [55, 225, 395, width - 55].forEach((bx) => {
+                page.drawLine({
+                  start: { x: bx, y: baseY },
+                  end: { x: bx, y: baseY - 32 },
+                  thickness: 0.9,
+                  color: rgb(0.15, 0.15, 0.15)
+                });
+              });
+            }
+
+            page.drawText(`Pagina ${p} / 2`, {
+              x: width / 2 - 25,
+              y: 35,
+              size: 10,
+              font: fontReg,
+              color: rgb(0.4, 0.4, 0.4)
+            });
+          }
+
+          const pdfBytes = await pdfDoc.save();
+          const folderId = await ensureFolderByName('Repertorio Demo');
+          const demoScore = {
+            id: 'score_demo_' + Date.now(),
+            title: 'Estudio en Mi Menor (Demo)',
+            fileName: 'Estudio-en-Mi-Menor-Demo.pdf',
+            relativePath: 'Repertorio Demo/Estudio-en-Mi-Menor-Demo.pdf',
+            folderId: folderId,
+            data: pdfBytes.buffer,
+            lastPage: 1,
+            bookmarks: [1],
+            updatedAt: Date.now()
+          };
+          await dbPut('scores', demoScore);
+          await refreshLibraryData();
+          showToast('Spartito di prova creato!');
+        } catch (err) {
+          console.error('Errore creazione demo:', err);
+          showToast('Impossibile creare lo spartito di prova');
+        }
       }
 
-      // Eventi Filtro Sidebar & Ricerca Istantanea
-      document.querySelectorAll('.nav-folder-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          state.activeFilter = btn.dataset.filter;
-          closeMobileSidebar();
-          renderLibraryUI();
-        });
-      });
+      // =====================================================================
+      // LETTORE PDF FULL SCREEN & NAVIGAZIONE PAGINE
+      // =====================================================================
+      const viewLibrary = document.getElementById('view-library');
+      const viewReader = document.getElementById('view-reader');
 
-      const searchInput = document.getElementById('library-search-input');
-      const clearSearchBtn = document.getElementById('btn-clear-search');
-
-      searchInput.addEventListener('input', () => {
-        state.searchQuery = searchInput.value;
-        clearSearchBtn.style.display = state.searchQuery.length > 0 ? 'flex' : 'none';
-        renderLibraryUI();
-      });
-
-      clearSearchBtn.addEventListener('click', () => {
-        state.searchQuery = '';
-        searchInput.value = '';
-        clearSearchBtn.style.display = 'none';
-        searchInput.focus();
-        renderLibraryUI();
-      });
-
-      // Gestione Sidebar Mobile
-      function closeMobileSidebar() {
-        document.getElementById('library-sidebar').classList.add('-translate-x-full');
-        document.getElementById('sidebar-backdrop').style.display = 'none';
+      function showLibraryView() {
+        exitStageMode();
+        closePopoverBookmarks();
+        viewReader.style.display = 'none';
+        viewLibrary.style.display = 'flex';
+        refreshLibraryData();
       }
 
-      document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
-        document.getElementById('library-sidebar').classList.remove('-translate-x-full');
-        document.getElementById('sidebar-backdrop').style.display = 'block';
-      });
-      document.getElementById('sidebar-backdrop').addEventListener('click', closeMobileSidebar);
+      function showReaderView() {
+        viewLibrary.style.display = 'none';
+        viewReader.style.display = 'flex';
+      }
 
-      // =====================================================================
-      // LETTORE PDF FULL SCREEN & MODALITÀ PALCO
-      // =====================================================================
-      async function openScoreInReader(scoreId) {
-        if (!window.pdfjsLib) {
-          showToast('Libreria PDF non disponibile: controlla la connessione');
+      document.getElementById('btn-back-library').addEventListener('click', showLibraryView);
+
+      async function openScore(scoreId) {
+        const score = await dbGet('scores', scoreId);
+        if (!score || !score.data) {
+          showToast('File PDF non trovato');
           return;
         }
-        const score = await dbGet('scores', scoreId);
-        if (!score) return;
+        if (!window.pdfjsLib) {
+          showToast('Motore PDF in caricamento, riprova tra un secondo');
+          return;
+        }
 
         try {
-          state.currentScore = score;
           const loadingTask = window.pdfjsLib.getDocument({ data: score.data.slice(0) });
-          state.pdfDoc = await loadingTask.promise;
-          state.totalPages = state.pdfDoc.numPages;
+          const pdfDoc = await loadingTask.promise;
 
+          state.currentScore = score;
+          state.pdfDoc = pdfDoc;
+          state.totalPages = pdfDoc.numPages;
+          state.pageNum = Math.min(Math.max(1, score.lastPage || 1), pdfDoc.numPages);
+          state.zoomMode = 'fit-page';
+          state.selectedIndex = -1;
+          updateSelectionFloatingBar();
+
+          // Aggiorna intestazione lettore
           document.getElementById('reader-doc-title').textContent = score.title;
-          const folderObj = state.folders.find((f) => f.id === score.folderId);
+          const folder = state.folders.find((f) => f.id === score.folderId);
           const badgeEl = document.getElementById('reader-folder-badge');
           const dotEl = document.getElementById('reader-folder-dot');
-          if (folderObj) {
-            badgeEl.textContent = folderObj.name;
+          if (folder) {
+            badgeEl.textContent = folder.name;
             badgeEl.style.display = 'inline';
             dotEl.style.display = 'inline';
           } else {
@@ -1583,831 +1796,506 @@
             dotEl.style.display = 'none';
           }
 
-          document.getElementById('view-library').style.display = 'none';
-          document.getElementById('view-reader').style.display = 'flex';
-          document.getElementById('btn-resume-active').style.display = 'block';
+          const slider = document.getElementById('reader-page-slider');
+          slider.min = 1;
+          slider.max = state.totalPages;
+          slider.value = state.pageNum;
 
-          const startPage = Math.min(score.lastPage || 1, state.totalPages);
-          await renderPage(startPage);
+          showReaderView();
+          await queueRenderPage(state.pageNum);
         } catch (err) {
           console.error('Errore apertura PDF:', err);
-          showToast('Impossibile aprire questo file PDF');
+          showToast('Errore durante il caricamento del PDF');
         }
       }
 
-      document.getElementById('btn-back-library').addEventListener('click', async () => {
-        toggleStageMode(false);
-        document.getElementById('popover-bookmarks').style.display = 'none';
-        document.getElementById('view-reader').style.display = 'none';
-        document.getElementById('view-library').style.display = 'flex';
-        await refreshLibraryData();
-      });
-
-      document.getElementById('btn-resume-active').addEventListener('click', () => {
-        if (state.currentScore) {
-          document.getElementById('view-library').style.display = 'none';
-          document.getElementById('view-reader').style.display = 'flex';
-          renderPage(state.pageNum);
-        }
-      });
-
-      async function renderPage(num) {
-        if (!state.pdfDoc) return;
+      async function queueRenderPage(num) {
         if (state.isRendering) {
           state.pendingPage = num;
           return;
         }
+        await renderPage(num);
+      }
+
+      async function renderPage(num) {
+        if (!state.pdfDoc || !state.currentScore) return;
         state.isRendering = true;
-        state.pageNum = num;
 
         try {
           const page = await state.pdfDoc.getPage(num);
-          const unscaled = page.getViewport({ scale: 1 });
           const viewportEl = document.getElementById('stage-viewport');
+          const unscaledViewport = page.getViewport({ scale: 1 });
 
-          const pad = state.stageMode ? 8 : 24;
-          const availW = Math.max(200, viewportEl.clientWidth - pad);
-          const availH = Math.max(200, viewportEl.clientHeight - pad);
+          // Calcola dimensione disponibile tenendo conto delle barre quando non in Stage Mode
+          const padX = state.stageMode ? 12 : (state.drawMode ? 105 : 28);
+          const padY = state.stageMode ? 12 : 118;
+          const availW = Math.max(240, viewportEl.clientWidth - padX);
+          const availH = Math.max(300, viewportEl.clientHeight - padY);
 
-          let cssScale = 1;
+          let scale = 1.0;
           if (state.zoomMode === 'fit-page') {
-            cssScale = Math.min(availW / unscaled.width, availH / unscaled.height);
+            scale = Math.min(availW / unscaledViewport.width, availH / unscaledViewport.height);
           } else if (state.zoomMode === 'fit-width') {
-            cssScale = availW / unscaled.width;
+            scale = availW / unscaledViewport.width;
           } else {
-            cssScale = state.customScale;
+            scale = state.customScale;
           }
+          state.customScale = scale;
 
-          const displayW = Math.floor(unscaled.width * cssScale);
-          const displayH = Math.floor(unscaled.height * cssScale);
+          const cssViewport = page.getViewport({ scale });
+          const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+          const renderViewport = page.getViewport({ scale: scale * dpr });
 
-          sheetWrapper.style.width = `${displayW}px`;
-          sheetWrapper.style.height = `${displayH}px`;
+          sheetWrapper.style.width = `${Math.floor(cssViewport.width)}px`;
+          sheetWrapper.style.height = `${Math.floor(cssViewport.height)}px`;
 
-          const dpr = Math.min(window.devicePixelRatio || 1, 3);
-          pdfCanvas.width = Math.floor(displayW * dpr);
-          pdfCanvas.height = Math.floor(displayH * dpr);
-          drawCanvas.width = Math.floor(displayW * dpr);
-          drawCanvas.height = Math.floor(displayH * dpr);
+          pdfCanvas.width = Math.floor(renderViewport.width);
+          pdfCanvas.height = Math.floor(renderViewport.height);
+          drawCanvas.width = Math.floor(renderViewport.width);
+          drawCanvas.height = Math.floor(renderViewport.height);
 
           await page.render({
             canvasContext: pdfCtx,
-            viewport: page.getViewport({ scale: cssScale * dpr })
+            viewport: renderViewport
           }).promise;
 
-          await loadPageAnnotations();
+          // Carica annotazioni salvate per questa pagina
+          await loadPageAnnotations(state.currentScore.id, num);
           redrawAnnotations();
-          updateReaderControls();
 
-          if (state.currentScore) {
-            state.currentScore.lastPage = num;
-            await dbPut('scores', state.currentScore);
-          }
+          // Aggiorna stato e UI pagina corrente
+          state.pageNum = num;
+          state.currentScore.lastPage = num;
+          await dbPut('scores', state.currentScore);
+
+          document.getElementById('reader-page-info').textContent = `Pagina ${num} / ${state.totalPages}`;
+          document.getElementById('reader-page-slider').value = num;
+          document.getElementById('btn-prev-page').disabled = num <= 1;
+          document.getElementById('btn-next-page').disabled = num >= state.totalPages;
+          updateBookmarksUI();
+        } catch (err) {
+          console.error('Errore rendering pagina:', err);
         } finally {
           state.isRendering = false;
           if (state.pendingPage !== null) {
             const next = state.pendingPage;
             state.pendingPage = null;
-            renderPage(next);
+            await renderPage(next);
           }
         }
       }
 
-      function goToPage(num) {
+      function goToPage(targetPage, animateDir = 0) {
         if (!state.pdfDoc) return;
-        const target = Math.max(1, Math.min(state.totalPages, num));
-        if (target !== state.pageNum) {
-          renderPage(target);
+        const clamped = Math.min(Math.max(1, targetPage), state.totalPages);
+        if (clamped === state.pageNum) return;
+
+        state.selectedIndex = -1;
+        updateSelectionFloatingBar();
+
+        if (animateDir !== 0) {
+          sheetWrapper.style.transform = `translateX(${animateDir * -24}px)`;
+          sheetWrapper.style.opacity = '0.7';
+          setTimeout(() => {
+            sheetWrapper.style.transform = 'translateX(0)';
+            sheetWrapper.style.opacity = '1';
+          }, 140);
         }
+
+        queueRenderPage(clamped);
       }
 
-      function nextPage() {
-        if (state.pdfDoc && state.pageNum < state.totalPages) {
-          goToPage(state.pageNum + 1);
-        }
-      }
+      document.getElementById('btn-prev-page').addEventListener('click', () => goToPage(state.pageNum - 1, -1));
+      document.getElementById('btn-next-page').addEventListener('click', () => goToPage(state.pageNum + 1, 1));
 
-      function prevPage() {
-        if (state.pdfDoc && state.pageNum > 1) {
-          goToPage(state.pageNum - 1);
-        }
-      }
-
-      function updateReaderControls() {
-        document.getElementById('reader-page-info').textContent = `Pagina ${state.pageNum} / ${state.totalPages}`;
-        const slider = document.getElementById('reader-page-slider');
-        slider.max = state.totalPages;
-        slider.value = state.pageNum;
-
-        document.getElementById('btn-prev-page').disabled = state.pageNum <= 1;
-        document.getElementById('btn-next-page').disabled = state.pageNum >= state.totalPages;
-
-        updateStarButtonUI();
-      }
+      document.getElementById('reader-page-slider').addEventListener('input', (e) => {
+        goToPage(parseInt(e.target.value, 10));
+      });
 
       // Controlli Zoom
       document.getElementById('btn-zoom-in').addEventListener('click', () => {
-        const currentW = sheetWrapper.clientWidth || 600;
         state.zoomMode = 'custom';
-        state.customScale = (currentW / 595) * 1.15;
-        renderPage(state.pageNum);
+        state.customScale = Math.min(3.5, state.customScale * 1.18);
+        queueRenderPage(state.pageNum);
       });
 
       document.getElementById('btn-zoom-out').addEventListener('click', () => {
-        const currentW = sheetWrapper.clientWidth || 600;
         state.zoomMode = 'custom';
-        state.customScale = Math.max(0.4, (currentW / 595) * 0.85);
-        renderPage(state.pageNum);
-      });
-
-      document.getElementById('btn-zoom-fit').addEventListener('click', () => {
-        state.zoomMode = state.zoomMode === 'fit-page' ? 'fit-width' : 'fit-page';
-        renderPage(state.pageNum);
-        showToast(state.zoomMode === 'fit-width' ? 'Adattato alla larghezza' : 'Adattato a pagina intera');
+        state.customScale = Math.max(0.4, state.customScale / 1.18);
+        queueRenderPage(state.pageNum);
       });
 
       document.getElementById('btn-zoom-100').addEventListener('click', () => {
         state.zoomMode = 'custom';
         state.customScale = 1.0;
-        renderPage(state.pageNum);
-        showToast('Zoom 100%');
+        queueRenderPage(state.pageNum);
       });
 
-      // Modalità Palco & Full Screen
-      function toggleStageMode(force = null) {
-        state.stageMode = force !== null ? force : !state.stageMode;
-        document.body.classList.toggle('stage-mode', state.stageMode);
-        setTimeout(() => {
-          if (state.pdfDoc) renderPage(state.pageNum);
-        }, 150);
+      document.getElementById('btn-zoom-fit').addEventListener('click', () => {
+        state.zoomMode = state.zoomMode === 'fit-page' ? 'fit-width' : 'fit-page';
+        showToast(state.zoomMode === 'fit-width' ? 'Adattato alla larghezza' : 'Adattato alla pagina');
+        queueRenderPage(state.pageNum);
+      });
+
+      window.addEventListener('resize', () => {
+        if (state.pdfDoc && viewReader.style.display !== 'none') {
+          queueRenderPage(state.pageNum);
+        }
+      });
+
+      // =====================================================================
+      // MODALITÀ PALCO FULL SCREEN (Stage Mode)
+      // =====================================================================
+      function enterStageMode() {
+        state.stageMode = true;
+        document.body.classList.add('stage-mode');
+        closePopoverBookmarks();
+        if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+        if (state.pdfDoc) queueRenderPage(state.pageNum);
       }
 
-      document.getElementById('btn-reader-fullscreen').addEventListener('click', async () => {
-        try {
-          if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-            await document.documentElement.requestFullscreen();
-          }
-        } catch (err) {}
-        toggleStageMode(true);
-        showToast('Schermo intero attivo — tocca il centro per mostrare i controlli');
-      });
+      function exitStageMode() {
+        state.stageMode = false;
+        document.body.classList.remove('stage-mode');
+        if (document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+        if (state.pdfDoc) queueRenderPage(state.pageNum);
+      }
 
-      // Pulsanti Barra Inferiore & Slider Pagina
-      document.getElementById('btn-prev-page').addEventListener('click', prevPage);
-      document.getElementById('btn-next-page').addEventListener('click', nextPage);
+      function toggleStageMode() {
+        if (state.stageMode) {
+          exitStageMode();
+        } else {
+          enterStageMode();
+        }
+      }
 
-      const pageSlider = document.getElementById('reader-page-slider');
-      pageSlider.addEventListener('input', () => {
-        document.getElementById('reader-page-info').textContent = `Pagina ${pageSlider.value} / ${state.totalPages}`;
-      });
-      pageSlider.addEventListener('change', () => {
-        goToPage(Number(pageSlider.value));
-      });
+      document.getElementById('btn-reader-fullscreen').addEventListener('click', toggleStageMode);
 
       // =====================================================================
-      // SWIPE NATURALE CON IL DITO & TOCCO PER MODALITÀ PALCO
+      // GESTURE TOUCH: SWIPE NATURALE CON IL DITO & TAP ZONE
       // =====================================================================
-      const stageViewport = document.getElementById('stage-viewport');
       let touchSwipeStartX = 0;
       let touchSwipeStartY = 0;
       let touchSwipeStartTime = 0;
-      let isTouchSwiping = false;
-      let swipeCancelled = false;
+      let isTrackingFingerSwipe = false;
+
+      const stageViewport = document.getElementById('stage-viewport');
 
       stageViewport.addEventListener('touchstart', (e) => {
+        // Ignora multi-touch (pinch-to-zoom a 2 dita)
         if (e.touches.length !== 1) {
-          swipeCancelled = true;
-          isTouchSwiping = false;
+          isTrackingFingerSwipe = false;
           sheetWrapper.classList.remove('swipe-dragging');
           sheetWrapper.style.transform = '';
           return;
         }
+        // Se la modalità disegno è attiva con dita abilitate (Solo Pencil disattivato), non intercettare swipe
         if (state.drawMode && !state.pencilOnly) {
-          swipeCancelled = true;
-          return;
-        }
-        if (e.target.closest('#selection-floating-bar')) {
-          swipeCancelled = true;
+          isTrackingFingerSwipe = false;
           return;
         }
 
-        swipeCancelled = false;
-        isTouchSwiping = false;
-        touchSwipeStartX = e.touches[0].clientX;
-        touchSwipeStartY = e.touches[0].clientY;
+        const t = e.touches[0];
+        touchSwipeStartX = t.clientX;
+        touchSwipeStartY = t.clientY;
         touchSwipeStartTime = Date.now();
+        isTrackingFingerSwipe = true;
+        sheetWrapper.classList.add('swipe-dragging');
       }, { passive: true });
 
       stageViewport.addEventListener('touchmove', (e) => {
-        if (swipeCancelled || e.touches.length !== 1) return;
-        const dx = e.touches[0].clientX - touchSwipeStartX;
-        const dy = e.touches[0].clientY - touchSwipeStartY;
+        if (!isTrackingFingerSwipe || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        const dx = t.clientX - touchSwipeStartX;
+        const dy = t.clientY - touchSwipeStartY;
 
-        if (!isTouchSwiping) {
-          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-            isTouchSwiping = true;
-            sheetWrapper.classList.add('swipe-dragging');
-          } else if (Math.abs(dy) > 14) {
-            swipeCancelled = true;
-            return;
-          }
-        }
-
-        if (isTouchSwiping) {
-          const dampened = dx * 0.35;
-          sheetWrapper.style.transform = `translateX(${dampened}px)`;
+        if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 10) {
+          const damped = Math.max(-90, Math.min(90, dx * 0.35));
+          sheetWrapper.style.transform = `translateX(${damped}px)`;
         }
       }, { passive: true });
 
       stageViewport.addEventListener('touchend', (e) => {
+        if (!isTrackingFingerSwipe) return;
+        isTrackingFingerSwipe = false;
         sheetWrapper.classList.remove('swipe-dragging');
         sheetWrapper.style.transform = '';
 
-        if (swipeCancelled) {
-          swipeCancelled = false;
-          isTouchSwiping = false;
-          return;
-        }
+        const t = e.changedTouches[0];
+        if (!t) return;
+        const dx = t.clientX - touchSwipeStartX;
+        const dy = t.clientY - touchSwipeStartY;
+        const dt = Date.now() - touchSwipeStartTime;
 
-        const changed = e.changedTouches && e.changedTouches[0];
-        if (!changed) return;
-
-        const dx = changed.clientX - touchSwipeStartX;
-        const dy = changed.clientY - touchSwipeStartY;
-        const elapsed = Date.now() - touchSwipeStartTime;
-
-        if (isTouchSwiping) {
-          isTouchSwiping = false;
-          if (dx < -48) {
-            nextPage();
-          } else if (dx > 48) {
-            prevPage();
+        // Swipe orizzontale rapido o ampio -> gira pagina
+        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.25 && dt < 700) {
+          if (dx < 0) {
+            goToPage(state.pageNum + 1, 1);
+          } else {
+            goToPage(state.pageNum - 1, -1);
           }
           return;
         }
 
-        if (elapsed < 320 && Math.abs(dx) < 12 && Math.abs(dy) < 12) {
-          const rect = stageViewport.getBoundingClientRect();
-          const relX = (changed.clientX - rect.left) / rect.width;
-          if (relX < 0.16) {
-            prevPage();
-          } else if (relX > 0.84) {
-            nextPage();
+        // Tocco singolo breve (tap) -> zone laterali girano pagina, centro attiva/disattiva full screen
+        if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 320 && !state.drawMode) {
+          const w = window.innerWidth;
+          if (t.clientX < w * 0.2) {
+            goToPage(state.pageNum - 1, -1);
+          } else if (t.clientX > w * 0.8) {
+            goToPage(state.pageNum + 1, 1);
           } else {
             toggleStageMode();
           }
         }
-      });
+      }, { passive: true });
 
+      // Click con mouse / trackpad sullo spartito quando non si sta disegnando
       stageViewport.addEventListener('click', (e) => {
-        if (e.pointerType === 'touch' || state.drawMode) return;
+        if (state.drawMode) return;
         if (e.target.closest('#selection-floating-bar')) return;
-        toggleStageMode();
+        const w = window.innerWidth;
+        if (e.clientX < w * 0.18) {
+          goToPage(state.pageNum - 1, -1);
+        } else if (e.clientX > w * 0.82) {
+          goToPage(state.pageNum + 1, 1);
+        } else {
+          toggleStageMode();
+        }
       });
 
       // =====================================================================
-      // PAGINE PREFERITE NEL LETTORE
+      // PAGINE PREFERITE (Segnalibri ★)
       // =====================================================================
-      function updateStarButtonUI() {
+      const popoverBookmarks = document.getElementById('popover-bookmarks');
+
+      function closePopoverBookmarks() {
+        popoverBookmarks.style.display = 'none';
+      }
+
+      function updateBookmarksUI() {
+        if (!state.currentScore) return;
+        const bms = Array.isArray(state.currentScore.bookmarks) ? state.currentScore.bookmarks : [];
+        const isCurrentStarred = bms.includes(state.pageNum);
+
         const starBtn = document.getElementById('btn-reader-star');
-        const countBadge = document.getElementById('reader-bm-count');
-        const bms = state.currentScore?.bookmarks || [];
-        const isFav = bms.includes(state.pageNum);
+        starBtn.innerHTML = isCurrentStarred ? '&#9733;' : '&#9734;';
+        starBtn.classList.toggle('mono-btn-solid', isCurrentStarred);
+        starBtn.classList.toggle('mono-btn', !isCurrentStarred);
 
-        starBtn.innerHTML = isFav ? '&#9733;' : '&#9734;';
-        starBtn.className = isFav
-          ? 'mono-btn-solid px-2.5 py-2 rounded-lg text-base leading-none font-bold'
-          : 'mono-btn px-2.5 py-2 rounded-lg text-base leading-none font-bold';
+        document.getElementById('reader-bm-count').textContent = bms.length;
 
-        countBadge.textContent = bms.length;
+        const listEl = document.getElementById('reader-bookmarks-list');
+        if (bms.length === 0) {
+          listEl.innerHTML = `<div class="px-2.5 py-3 text-xs text-center" style="color: var(--text-muted)">Nessuna pagina preferita.<br/>Tocca &#9734; per salvarla.</div>`;
+        } else {
+          const sorted = [...bms].sort((a, b) => a - b);
+          listEl.innerHTML = sorted
+            .map(
+              (p) => `
+              <button type="button" data-bm-page="${p}" class="bm-jump-btn w-full px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between transition ${p === state.pageNum ? 'mono-btn-solid' : 'mono-btn'}">
+                <span>&#9733; Pagina ${p}</span>
+                <span class="text-[10px] opacity-75">Vai &rarr;</span>
+              </button>
+            `
+            )
+            .join('');
+
+          listEl.querySelectorAll('.bm-jump-btn').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              closePopoverBookmarks();
+              goToPage(parseInt(btn.dataset.bmPage, 10));
+            });
+          });
+        }
       }
 
       document.getElementById('btn-reader-star').addEventListener('click', async () => {
         if (!state.currentScore) return;
-        const bms = state.currentScore.bookmarks || [];
-        const idx = bms.indexOf(state.pageNum);
-        if (idx >= 0) {
-          bms.splice(idx, 1);
-          showToast(`Pagina ${state.pageNum} rimossa dalle preferite`);
-        } else {
-          bms.push(state.pageNum);
-          bms.sort((a, b) => a - b);
-          showToast(`Pagina ${state.pageNum} aggiunta alle preferite`);
+        if (!Array.isArray(state.currentScore.bookmarks)) {
+          state.currentScore.bookmarks = [];
         }
-        state.currentScore.bookmarks = bms;
+        const idx = state.currentScore.bookmarks.indexOf(state.pageNum);
+        if (idx >= 0) {
+          state.currentScore.bookmarks.splice(idx, 1);
+          showToast(`Pagina ${state.pageNum} rimossa dai preferiti`);
+        } else {
+          state.currentScore.bookmarks.push(state.pageNum);
+          showToast(`Pagina ${state.pageNum} aggiunta ai preferiti ★`);
+        }
         await dbPut('scores', state.currentScore);
-        updateStarButtonUI();
         markBackupDirty(true);
-        autoSyncDirectoryIfConnected();
+        updateBookmarksUI();
       });
 
-      const popoverBookmarks = document.getElementById('popover-bookmarks');
       document.getElementById('btn-reader-bookmarks').addEventListener('click', (e) => {
         e.stopPropagation();
-        const isOpen = popoverBookmarks.style.display === 'block';
-        if (isOpen) {
-          popoverBookmarks.style.display = 'none';
-          return;
-        }
-        renderBookmarksPopover();
-        popoverBookmarks.style.display = 'block';
+        popoverBookmarks.style.display = popoverBookmarks.style.display === 'none' ? 'block' : 'none';
       });
 
       document.addEventListener('click', (e) => {
-        if (popoverBookmarks.style.display === 'block' && !e.target.closest('#popover-bookmarks') && !e.target.closest('#btn-reader-bookmarks')) {
-          popoverBookmarks.style.display = 'none';
+        if (!e.target.closest('#popover-bookmarks') && !e.target.closest('#btn-reader-bookmarks')) {
+          closePopoverBookmarks();
         }
       });
 
-      function renderBookmarksPopover() {
-        const listEl = document.getElementById('reader-bookmarks-list');
-        const bms = state.currentScore?.bookmarks || [];
-        listEl.innerHTML = '';
+      // =====================================================================
+      // SUPPORTO PEDALE BLUETOOTH (AirTurn, iRig BlueTurn, PageFlip, Donner)
+      // =====================================================================
+      let pedalBadgeTimer = null;
 
-        if (bms.length === 0) {
-          listEl.innerHTML = `<p class="px-2.5 py-3 text-xs text-center" style="color: var(--text-muted)">Nessuna pagina preferita.<br/>Tocca &#9734; per aggiungerne una.</p>`;
+      function flashPedalIndicator(text) {
+        const badge = document.getElementById('pedal-flash-badge');
+        document.getElementById('pedal-flash-text').textContent = text;
+        badge.classList.remove('pedal-flash-active');
+        void badge.offsetWidth;
+        badge.classList.add('pedal-flash-active');
+        clearTimeout(pedalBadgeTimer);
+        pedalBadgeTimer = setTimeout(() => {
+          badge.classList.remove('pedal-flash-active');
+        }, 700);
+      }
+
+      window.addEventListener('keydown', (e) => {
+        // Ignora se l'utente sta scrivendo in un campo di testo
+        const tag = (e.target && e.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+        // Se la modale Test Pedale è aperta, mostra il tasto ricevuto
+        const pedalModal = document.getElementById('modal-pedal');
+        if (pedalModal && pedalModal.style.display !== 'none') {
+          e.preventDefault();
+          document.getElementById('pedal-test-key').textContent = `Segnale ricevuto: "${e.key}" (${e.code})`;
+          document.getElementById('pedal-test-result').textContent =
+            'Pedale collegato e funzionante con Leggio PDF!';
           return;
         }
 
-        bms.forEach((p) => {
-          const item = document.createElement('button');
-          item.type = 'button';
-          item.className = 'w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between transition mono-btn';
-          item.innerHTML = `
-            <span>&#9733; Pagina ${p}</span>
-            <span style="color: var(--text-muted)">${p === state.pageNum ? 'Corrente' : 'Vai &rarr;'}</span>
-          `;
-          item.addEventListener('click', () => {
-            popoverBookmarks.style.display = 'none';
-            goToPage(p);
-          });
-          listEl.appendChild(item);
-        });
-      }
+        // Comandi pedale Bluetooth attivi quando il lettore è aperto
+        if (viewReader.style.display === 'none' || !state.pdfDoc) return;
+
+        const nextKeys = ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'];
+        const prevKeys = ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'];
+
+        if (nextKeys.includes(e.key)) {
+          e.preventDefault();
+          goToPage(state.pageNum + 1, 1);
+          flashPedalIndicator('Pedale: Avanti');
+        } else if (prevKeys.includes(e.key)) {
+          e.preventDefault();
+          goToPage(state.pageNum - 1, -1);
+          flashPedalIndicator('Pedale: Indietro');
+        }
+      });
+
+      document.getElementById('btn-reader-pedal').addEventListener('click', () => {
+        document.getElementById('pedal-test-key').textContent = 'In attesa di pressione...';
+        document.getElementById('pedal-test-result').textContent = '';
+        openModal('modal-pedal');
+      });
 
       // =====================================================================
-      // ANNOTAZIONI APPLE PENCIL, TIMBRI & STRUMENTO SELECIONA / SPOSTA
+      // ANNOTAZIONI APPLE PENCIL, TIMBRI DITEGGIATURA & SELEZIONE / SPOSTAMENTO
       // =====================================================================
-      const paletteEl = document.getElementById('annotation-palette');
+      const annotationPalette = document.getElementById('annotation-palette');
       const btnReaderDraw = document.getElementById('btn-reader-draw');
 
-      function toggleDrawMode(force = null) {
-        state.drawMode = force !== null ? force : !state.drawMode;
-        paletteEl.style.display = state.drawMode ? 'flex' : 'none';
-        btnReaderDraw.className = state.drawMode
-          ? 'mono-btn-solid px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5'
-          : 'mono-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5';
-
-        if (!state.drawMode) {
+      function setDrawMode(enabled) {
+        state.drawMode = enabled;
+        annotationPalette.style.display = enabled ? 'flex' : 'none';
+        btnReaderDraw.classList.toggle('mono-btn-solid', enabled);
+        btnReaderDraw.classList.toggle('mono-btn', !enabled);
+        drawCanvas.style.pointerEvents = enabled ? 'auto' : 'none';
+        if (!enabled) {
           state.selectedIndex = -1;
           updateSelectionFloatingBar();
           redrawAnnotations();
         }
-        updateDrawCanvasPointerStyle();
+        if (state.pdfDoc) queueRenderPage(state.pageNum);
       }
 
-      function updateDrawCanvasPointerStyle() {
-        if (!state.drawMode) {
-          drawCanvas.style.pointerEvents = 'none';
-        } else {
-          drawCanvas.style.pointerEvents = 'auto';
-          drawCanvas.style.cursor = state.tool === 'select' ? 'move' : 'crosshair';
-        }
-      }
+      btnReaderDraw.addEventListener('click', () => {
+        setDrawMode(!state.drawMode);
+      });
 
-      btnReaderDraw.addEventListener('click', () => toggleDrawMode());
-
-      // Solo Apple Pencil toggle
+      // Toggle Solo Apple Pencil
       const btnPencilOnly = document.getElementById('btn-pencil-only');
-      const labelPencilOnly = document.getElementById('label-pencil-only');
       btnPencilOnly.addEventListener('click', () => {
         state.pencilOnly = !state.pencilOnly;
-        btnPencilOnly.className = state.pencilOnly
-          ? 'w-full py-2 px-1 rounded-lg mono-btn-solid flex flex-col items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-center'
-          : 'w-full py-2 px-1 rounded-lg mono-btn flex flex-col items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-center';
-        labelPencilOnly.textContent = state.pencilOnly ? 'Solo Pencil' : 'Pencil + Dito';
-        showToast(state.pencilOnly ? 'Solo Apple Pencil attiva (le dita girano pagina)' : 'Scrittura attiva anche con le dita');
+        btnPencilOnly.classList.toggle('mono-btn-solid', state.pencilOnly);
+        btnPencilOnly.classList.toggle('mono-btn', !state.pencilOnly);
+        document.getElementById('label-pencil-only').textContent = state.pencilOnly
+          ? 'Solo Pencil'
+          : 'Pencil + Dita';
+        showToast(
+          state.pencilOnly
+            ? 'Solo Apple Pencil attiva: le dita girano pagina'
+            : 'Scrittura abilitata anche con le dita'
+        );
       });
 
-      // Selezione Strumenti
-      document.querySelectorAll('.tool-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          state.tool = btn.dataset.tool;
-          state.activeStamp = null;
-          if (state.tool !== 'select') {
-            state.selectedIndex = -1;
-            updateSelectionFloatingBar();
-            redrawAnnotations();
-          }
-          updateToolAndStampUI();
-          updateDrawCanvasPointerStyle();
-        });
-      });
-
-      // Selezione Timbri Chitarra Classica
-      document.querySelectorAll('.stamp-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          state.tool = 'stamp';
-          state.activeStamp = btn.dataset.stamp;
+      // Selezione strumento (Seleziona, Penna, Evidenziatore, Gomma)
+      function selectTool(toolName) {
+        state.tool = toolName;
+        if (toolName !== 'stamp') state.activeStamp = null;
+        if (toolName !== 'select') {
           state.selectedIndex = -1;
           updateSelectionFloatingBar();
-          redrawAnnotations();
-          updateToolAndStampUI();
-          updateDrawCanvasPointerStyle();
-          showToast(`Timbro "${state.activeStamp}" selezionato: tocca lo spartito`);
+        }
+
+        document.querySelectorAll('.tool-btn').forEach((b) => {
+          const active = b.dataset.tool === toolName;
+          b.classList.toggle('mono-btn-solid', active);
+          b.classList.toggle('mono-btn', !active);
+        });
+        document.querySelectorAll('.stamp-btn').forEach((b) => {
+          const active = toolName === 'stamp' && b.dataset.stamp === state.activeStamp;
+          b.classList.toggle('mono-btn-solid', active);
+          b.classList.toggle('mono-btn', !active);
+        });
+        redrawAnnotations();
+      }
+
+      document.querySelectorAll('.tool-btn').forEach((btn) => {
+        btn.addEventListener('click', () => selectTool(btn.dataset.tool));
+      });
+
+      document.querySelectorAll('.stamp-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.activeStamp = btn.dataset.stamp;
+          selectTool('stamp');
         });
       });
 
-      function updateToolAndStampUI() {
-        document.querySelectorAll('.tool-btn').forEach((b) => {
-          const active = b.dataset.tool === state.tool && !state.activeStamp;
-          b.className = active
-            ? 'tool-btn mono-btn-solid w-11 h-10 rounded-lg flex items-center justify-center'
-            : 'tool-btn mono-btn w-11 h-10 rounded-lg flex items-center justify-center';
-        });
-        document.querySelectorAll('.stamp-btn').forEach((b) => {
-          const active = state.tool === 'stamp' && state.activeStamp === b.dataset.stamp;
-          b.className = active
-            ? 'stamp-btn mono-btn-solid py-1 rounded text-xs font-bold'
-            : 'stamp-btn mono-btn py-1 rounded text-xs font-bold';
-        });
-      }
-
-      // Spessore Tratto
       document.querySelectorAll('.size-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
-          state.strokeSize = Number(btn.dataset.size);
+          state.strokeSize = parseInt(btn.dataset.size, 10);
           document.querySelectorAll('.size-btn').forEach((b) => {
-            b.className = Number(b.dataset.size) === state.strokeSize
-              ? 'size-btn mono-btn-solid w-6 h-6 rounded flex items-center justify-center'
-              : 'size-btn mono-btn w-6 h-6 rounded flex items-center justify-center';
+            const active = b === btn;
+            b.classList.toggle('mono-btn-solid', active);
+            b.classList.toggle('mono-btn', !active);
           });
         });
       });
 
-      // Colore Inchiostro
       document.querySelectorAll('.ink-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           state.strokeColor = btn.dataset.ink;
           document.querySelectorAll('.ink-btn').forEach((b) => {
-            b.style.outline = b.dataset.ink === state.strokeColor ? '2px solid var(--text-primary)' : 'none';
-            b.style.outlineOffset = '2px';
+            b.style.transform = b === btn ? 'scale(1.22)' : 'scale(1)';
           });
         });
       });
-
-      // Caricamento & Salvataggio Annotazioni Pagina
-      async function loadPageAnnotations() {
-        state.strokes = [];
-        state.undoHistory = [];
-        state.selectedIndex = -1;
-        updateSelectionFloatingBar();
-        if (!state.currentScore) return;
-        const key = `${state.currentScore.id}_p${state.pageNum}`;
-        const rec = await dbGet('annotations', key);
-        if (rec && Array.isArray(rec.strokes)) {
-          state.strokes = rec.strokes;
-        }
-      }
-
-      async function savePageAnnotations() {
-        if (!state.currentScore) return;
-        const key = `${state.currentScore.id}_p${state.pageNum}`;
-        await dbPut('annotations', {
-          key,
-          scoreId: state.currentScore.id,
-          page: state.pageNum,
-          strokes: state.strokes
-        });
-        markBackupDirty(true);
-        autoSyncDirectoryIfConnected();
-      }
 
       function pushUndoSnapshot() {
         state.undoHistory.push(JSON.parse(JSON.stringify(state.strokes)));
-        if (state.undoHistory.length > 40) state.undoHistory.shift();
+        if (state.undoHistory.length > 35) state.undoHistory.shift();
       }
 
-      // Disegno vettoriale su Canvas
-      function redrawAnnotations() {
-        const w = drawCanvas.width;
-        const h = drawCanvas.height;
-        drawCtx.clearRect(0, 0, w, h);
-
-        state.strokes.forEach((st, idx) => {
-          drawSingleStroke(drawCtx, st, w, h);
-          if (idx === state.selectedIndex) {
-            const box = getStrokeBounds(st, w, h);
-            if (box) {
-              drawCtx.save();
-              drawCtx.strokeStyle = '#0A0A0A';
-              drawCtx.lineWidth = Math.max(1.5, w * 0.002);
-              drawCtx.setLineDash([6, 4]);
-              drawCtx.strokeRect(box.minX, box.minY, box.maxX - box.minX, box.maxY - box.minY);
-              drawCtx.restore();
-            }
-          }
-        });
-
-        if (state.currentStroke) {
-          drawSingleStroke(drawCtx, state.currentStroke, w, h);
-        }
-      }
-
-      function drawSingleStroke(ctx, st, w, h) {
-        ctx.save();
-        if (st.type === 'stamp') {
-          const fontSize = Math.max(14, Math.round(w * (st.scale || 0.024)));
-          ctx.font = `bold ${fontSize}px ${/^[pima]$/.test(st.text) ? 'Georgia, serif' : 'Inter, sans-serif'}`;
-          ctx.fillStyle = st.color || '#0A0A0A';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(st.text, st.x * w, st.y * h);
-        } else if (st.points && st.points.length > 0) {
-          const isHighlight = st.type === 'highlighter';
-          ctx.globalAlpha = isHighlight ? 0.28 : 1.0;
-          ctx.strokeStyle = st.color || '#0A0A0A';
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          const baseWidth = (st.size || 2) * (w / 700) * (isHighlight ? 4.2 : 1);
-
-          if (st.points.length === 1) {
-            const p0 = st.points[0];
-            ctx.fillStyle = st.color || '#0A0A0A';
-            ctx.beginPath();
-            ctx.arc(p0.x * w, p0.y * h, Math.max(1, baseWidth * 0.5), 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            for (let i = 1; i < st.points.length; i++) {
-              const p1 = st.points[i - 1];
-              const p2 = st.points[i];
-              const press = isHighlight ? 1 : 0.65 + ((p2.p || 0.5) * 0.7);
-              ctx.lineWidth = Math.max(1, baseWidth * press);
-              ctx.beginPath();
-              ctx.moveTo(p1.x * w, p1.y * h);
-              ctx.lineTo(p2.x * w, p2.y * h);
-              ctx.stroke();
-            }
-          }
-        }
-        ctx.restore();
-      }
-
-      function getStrokeBounds(st, w, h) {
-        const pad = Math.max(8, w * 0.012);
-        if (st.type === 'stamp') {
-          const radius = Math.max(14, w * 0.022);
-          return {
-            minX: st.x * w - radius,
-            minY: st.y * h - radius,
-            maxX: st.x * w + radius,
-            maxY: st.y * h + radius
-          };
-        }
-        if (!st.points || st.points.length === 0) return null;
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        st.points.forEach((pt) => {
-          const px = pt.x * w;
-          const py = pt.y * h;
-          if (px < minX) minX = px;
-          if (py < minY) minY = py;
-          if (px > maxX) maxX = px;
-          if (py > maxY) maxY = py;
-        });
-        return {
-          minX: minX - pad,
-          minY: minY - pad,
-          maxX: maxX + pad,
-          maxY: maxY + pad
-        };
-      }
-
-      function findStrokeAtPoint(nx, ny) {
-        const w = drawCanvas.width;
-        const h = drawCanvas.height;
-        const px = nx * w;
-        const py = ny * h;
-        for (let i = state.strokes.length - 1; i >= 0; i--) {
-          const box = getStrokeBounds(state.strokes[i], w, h);
-          if (box && px >= box.minX && px <= box.maxX && py >= box.minY && py <= box.maxY) {
-            return i;
-          }
-        }
-        return -1;
-      }
-
-      function moveStrokeBy(st, dx, dy) {
-        if (st.type === 'stamp') {
-          st.x = Math.max(0.01, Math.min(0.99, st.x + dx));
-          st.y = Math.max(0.01, Math.min(0.99, st.y + dy));
-        } else if (st.points) {
-          st.points.forEach((pt) => {
-            pt.x = Math.max(0, Math.min(1, pt.x + dx));
-            pt.y = Math.max(0, Math.min(1, pt.y + dy));
-          });
-        }
-      }
-
-      function updateSelectionFloatingBar() {
-        if (state.selectedIndex < 0 || state.selectedIndex >= state.strokes.length) {
-          selectionBar.style.display = 'none';
-          return;
-        }
-        const st = state.strokes[state.selectedIndex];
-        const cssW = sheetWrapper.clientWidth || 1;
-        const cssH = sheetWrapper.clientHeight || 1;
-        const box = getStrokeBounds(st, cssW, cssH);
-        if (!box) {
-          selectionBar.style.display = 'none';
-          return;
-        }
-        selectionBar.style.display = 'flex';
-        const left = Math.max(6, Math.min(cssW - 145, box.minX));
-        const top = box.minY > 44 ? box.minY - 38 : Math.min(cssH - 40, box.maxY + 6);
-        selectionBar.style.left = `${left}px`;
-        selectionBar.style.top = `${top}px`;
-      }
-
-      document.getElementById('btn-sel-duplicate').addEventListener('click', async () => {
-        if (state.selectedIndex < 0 || !state.strokes[state.selectedIndex]) return;
-        pushUndoSnapshot();
-        const copy = JSON.parse(JSON.stringify(state.strokes[state.selectedIndex]));
-        moveStrokeBy(copy, 0.025, 0.025);
-        state.strokes.push(copy);
-        state.selectedIndex = state.strokes.length - 1;
-        redrawAnnotations();
-        updateSelectionFloatingBar();
-        await savePageAnnotations();
-        showToast('Annotazione duplicata');
-      });
-
-      document.getElementById('btn-sel-delete').addEventListener('click', async () => {
-        if (state.selectedIndex < 0 || !state.strokes[state.selectedIndex]) return;
-        pushUndoSnapshot();
-        state.strokes.splice(state.selectedIndex, 1);
-        state.selectedIndex = -1;
-        updateSelectionFloatingBar();
-        redrawAnnotations();
-        await savePageAnnotations();
-        showToast('Annotazione eliminata');
-      });
-
-      // Pointer Events per Apple Pencil / Touch / Mouse su Draw Canvas
-      function getNormalizedCoords(e) {
-        const rect = drawCanvas.getBoundingClientRect();
-        return {
-          x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-          y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
-          p: typeof e.pressure === 'number' && e.pressure > 0 ? e.pressure : 0.5
-        };
-      }
-
-      drawCanvas.addEventListener('pointerdown', async (e) => {
-        if (!state.drawMode) return;
-        // Se "Solo Pencil" è attivo, ignora il dito (tranne nello strumento Seleziona dove il dito può spostare facilmente)
-        if (state.pencilOnly && e.pointerType !== 'pen' && state.tool !== 'select') {
-          return;
-        }
-
-        e.preventDefault();
-        drawCanvas.setPointerCapture(e.pointerId);
-        const pt = getNormalizedCoords(e);
-
-        if (state.tool === 'select') {
-          const hitIdx = findStrokeAtPoint(pt.x, pt.y);
-          state.selectedIndex = hitIdx;
-          updateSelectionFloatingBar();
-          redrawAnnotations();
-          if (hitIdx >= 0) {
-            state.isDraggingSelection = true;
-            state.dragLastPt = pt;
-            state.dragMoved = false;
-          }
-          return;
-        }
-
-        if (state.tool === 'stamp' && state.activeStamp) {
-          pushUndoSnapshot();
-          state.strokes.push({
-            type: 'stamp',
-            text: state.activeStamp,
-            x: pt.x,
-            y: pt.y,
-            color: state.strokeColor,
-            scale: 0.025
-          });
-          state.placingStampIndex = state.strokes.length - 1;
-          redrawAnnotations();
-          return;
-        }
-
-        if (state.tool === 'eraser') {
-          const hitIdx = findStrokeAtPoint(pt.x, pt.y);
-          if (hitIdx >= 0) {
-            pushUndoSnapshot();
-            state.strokes.splice(hitIdx, 1);
-            redrawAnnotations();
-            await savePageAnnotations();
-          }
-          state.isDrawing = true;
-          return;
-        }
-
-        // Penna o Evidenziatore
-        state.isDrawing = true;
-        state.currentStroke = {
-          type: state.tool,
-          color: state.strokeColor,
-          size: state.strokeSize,
-          points: [pt]
-        };
-        redrawAnnotations();
-      });
-
-      drawCanvas.addEventListener('pointermove', async (e) => {
-        if (!state.drawMode) return;
-        const pt = getNormalizedCoords(e);
-
-        if (state.isDraggingSelection && state.selectedIndex >= 0 && state.dragLastPt) {
-          if (!state.dragMoved) {
-            pushUndoSnapshot();
-            state.dragMoved = true;
-          }
-          const dx = pt.x - state.dragLastPt.x;
-          const dy = pt.y - state.dragLastPt.y;
-          moveStrokeBy(state.strokes[state.selectedIndex], dx, dy);
-          state.dragLastPt = pt;
-          redrawAnnotations();
-          updateSelectionFloatingBar();
-          return;
-        }
-
-        if (state.placingStampIndex >= 0 && state.strokes[state.placingStampIndex]) {
-          state.strokes[state.placingStampIndex].x = pt.x;
-          state.strokes[state.placingStampIndex].y = pt.y;
-          redrawAnnotations();
-          return;
-        }
-
-        if (!state.isDrawing) return;
-
-        if (state.tool === 'eraser') {
-          const hitIdx = findStrokeAtPoint(pt.x, pt.y);
-          if (hitIdx >= 0) {
-            pushUndoSnapshot();
-            state.strokes.splice(hitIdx, 1);
-            redrawAnnotations();
-            await savePageAnnotations();
-          }
-          return;
-        }
-
-        if (state.currentStroke) {
-          state.currentStroke.points.push(pt);
-          redrawAnnotations();
-        }
-      });
-
-      async function finishPointerAction(e) {
-        if (drawCanvas.hasPointerCapture && e && e.pointerId !== undefined) {
-          try {
-            if (drawCanvas.hasPointerCapture(e.pointerId)) {
-              drawCanvas.releasePointerCapture(e.pointerId);
-            }
-          } catch (err) {}
-        }
-
-        if (state.isDraggingSelection) {
-          state.isDraggingSelection = false;
-          state.dragLastPt = null;
-          if (state.dragMoved) {
-            await savePageAnnotations();
-          }
-          return;
-        }
-
-        if (state.placingStampIndex >= 0) {
-          state.placingStampIndex = -1;
-          await savePageAnnotations();
-          return;
-        }
-
-        if (state.isDrawing) {
-          state.isDrawing = false;
-          if (state.currentStroke) {
-            pushUndoSnapshot();
-            state.strokes.push(state.currentStroke);
-            state.currentStroke = null;
-            redrawAnnotations();
-            await savePageAnnotations();
-          }
-        }
-      }
-
-      drawCanvas.addEventListener('pointerup', finishPointerAction);
-      drawCanvas.addEventListener('pointercancel', finishPointerAction);
-
-      // Undo & Pulisci Pagina
       document.getElementById('btn-undo').addEventListener('click', async () => {
         if (state.undoHistory.length === 0) {
           showToast('Nulla da annullare');
@@ -2424,7 +2312,7 @@
         if (state.strokes.length === 0) return;
         openConfirmModal(
           'Cancella Annotazioni Pagina',
-          `Vuoi rimuovere tutte le annotazioni e diteggiature di pagina ${state.pageNum}?`,
+          `Vuoi eliminare tutte le annotazioni e diteggiature di pagina ${state.pageNum}?`,
           async () => {
             pushUndoSnapshot();
             state.strokes = [];
@@ -2432,185 +2320,497 @@
             updateSelectionFloatingBar();
             redrawAnnotations();
             await savePageAnnotations();
-            showToast('Pagina ripulita');
+            showToast('Pagina pulita');
           }
         );
       });
 
-      // =====================================================================
-      // SUPPORTO PEDALE BLUETOOTH (AirTurn, iRig BlueTurn, PageFlip, Donner)
-      // =====================================================================
-      const pedalBadge = document.getElementById('pedal-flash-badge');
-      const pedalText = document.getElementById('pedal-flash-text');
-
-      function triggerPedalBadge(label) {
-        pedalText.textContent = label;
-        pedalBadge.classList.remove('pedal-flash-active');
-        void pedalBadge.offsetWidth;
-        pedalBadge.classList.add('pedal-flash-active');
-      }
-
-      document.getElementById('btn-reader-pedal').addEventListener('click', () => {
-        document.getElementById('pedal-test-key').textContent = 'In attesa di pressione...';
-        document.getElementById('pedal-test-result').textContent = '';
-        openModal('modal-pedal');
+      // Azioni barra flottante elemento selezionato (Duplica / Elimina)
+      document.getElementById('btn-sel-duplicate').addEventListener('click', async () => {
+        if (state.selectedIndex < 0 || state.selectedIndex >= state.strokes.length) return;
+        pushUndoSnapshot();
+        const copy = JSON.parse(JSON.stringify(state.strokes[state.selectedIndex]));
+        translateAnnotationItem(copy, 0.025, 0.025);
+        state.strokes.push(copy);
+        state.selectedIndex = state.strokes.length - 1;
+        redrawAnnotations();
+        updateSelectionFloatingBar();
+        await savePageAnnotations();
       });
 
-      window.addEventListener('keydown', (e) => {
-        const tag = (e.target && e.target.tagName) || '';
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      document.getElementById('btn-sel-delete').addEventListener('click', async () => {
+        if (state.selectedIndex < 0 || state.selectedIndex >= state.strokes.length) return;
+        pushUndoSnapshot();
+        state.strokes.splice(state.selectedIndex, 1);
+        state.selectedIndex = -1;
+        redrawAnnotations();
+        updateSelectionFloatingBar();
+        await savePageAnnotations();
+      });
 
-        // Se la modale Test Pedale è aperta, mostra il tasto ricevuto
-        const pedalModal = document.getElementById('modal-pedal');
-        if (pedalModal && pedalModal.style.display === 'block') {
-          e.preventDefault();
-          const keyName = e.key === ' ' ? 'Space' : e.key;
-          document.getElementById('pedal-test-key').textContent = `Segnale ricevuto: "${keyName}" (${e.code})`;
-          if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(e.key)) {
-            document.getElementById('pedal-test-result').textContent = 'Configurato correttamente per: Pagina Successiva';
-          } else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) {
-            document.getElementById('pedal-test-result').textContent = 'Configurato correttamente per: Pagina Precedente';
-          } else {
-            document.getElementById('pedal-test-result').textContent = 'Tasto non mappato (imposta il pedale su Frecce o PageUp/PageDown)';
+      // Calcolo coordinate normalizzate (0..1) sul canvas disegno
+      function getNormalizedPoint(e) {
+        const rect = drawCanvas.getBoundingClientRect();
+        return {
+          x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+          y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+          p: e.pressure && e.pressure > 0 ? e.pressure : 0.5
+        };
+      }
+
+      function getItemBounds(item) {
+        if (item.type === 'stamp') {
+          const padX = 0.025;
+          const padY = 0.022;
+          return {
+            minX: item.x - padX,
+            maxX: item.x + padX,
+            minY: item.y - padY,
+            maxY: item.y + padY
+          };
+        }
+        let minX = 1, maxX = 0, minY = 1, maxY = 0;
+        for (const pt of item.points || []) {
+          if (pt.x < minX) minX = pt.x;
+          if (pt.x > maxX) maxX = pt.x;
+          if (pt.y < minY) minY = pt.y;
+          if (pt.y > maxY) maxY = pt.y;
+        }
+        const pad = 0.014;
+        return {
+          minX: Math.max(0, minX - pad),
+          maxX: Math.min(1, maxX + pad),
+          minY: Math.max(0, minY - pad),
+          maxY: Math.min(1, maxY + pad)
+        };
+      }
+
+      function translateAnnotationItem(item, dx, dy) {
+        if (item.type === 'stamp') {
+          item.x = Math.max(0.02, Math.min(0.98, item.x + dx));
+          item.y = Math.max(0.02, Math.min(0.98, item.y + dy));
+        } else if (Array.isArray(item.points)) {
+          for (const pt of item.points) {
+            pt.x = Math.max(0, Math.min(1, pt.x + dx));
+            pt.y = Math.max(0, Math.min(1, pt.y + dy));
+          }
+        }
+      }
+
+      function findHitAnnotationIndex(pt) {
+        for (let i = state.strokes.length - 1; i >= 0; i--) {
+          const b = getItemBounds(state.strokes[i]);
+          if (pt.x >= b.minX && pt.x <= b.maxX && pt.y >= b.minY && pt.y <= b.maxY) {
+            return i;
+          }
+        }
+        return -1;
+      }
+
+      function eraseAtPoint(pt) {
+        const radius = 0.022;
+        let removed = false;
+        state.strokes = state.strokes.filter((item) => {
+          if (item.type === 'stamp') {
+            const dist = Math.hypot(item.x - pt.x, item.y - pt.y);
+            if (dist < radius * 1.4) {
+              removed = true;
+              return false;
+            }
+            return true;
+          }
+          const hit = (item.points || []).some((p) => Math.hypot(p.x - pt.x, p.y - pt.y) < radius);
+          if (hit) {
+            removed = true;
+            return false;
+          }
+          return true;
+        });
+        return removed;
+      }
+
+      function updateSelectionFloatingBar() {
+        if (state.selectedIndex < 0 || state.selectedIndex >= state.strokes.length) {
+          selectionBar.style.display = 'none';
+          return;
+        }
+        const b = getItemBounds(state.strokes[state.selectedIndex]);
+        const w = sheetWrapper.clientWidth;
+        const h = sheetWrapper.clientHeight;
+        const leftPx = Math.max(8, Math.min(w - 155, b.minX * w));
+        const topPx = b.minY * h > 44 ? b.minY * h - 38 : Math.min(h - 38, b.maxY * h + 8);
+        selectionBar.style.left = `${leftPx}px`;
+        selectionBar.style.top = `${topPx}px`;
+        selectionBar.style.display = 'flex';
+      }
+
+      // Pointer Events sul Canvas Annotazioni
+      drawCanvas.addEventListener('pointerdown', (e) => {
+        if (!state.drawMode) return;
+        // Se "Solo Pencil" è attivo, ignora le dita (touch) lasciando passare lo swipe
+        if (state.pencilOnly && e.pointerType === 'touch') return;
+
+        e.preventDefault();
+        drawCanvas.setPointerCapture(e.pointerId);
+        const pt = getNormalizedPoint(e);
+
+        if (state.tool === 'select') {
+          const hitIdx = findHitAnnotationIndex(pt);
+          state.selectedIndex = hitIdx;
+          redrawAnnotations();
+          updateSelectionFloatingBar();
+
+          if (hitIdx >= 0) {
+            state.isDraggingSelection = true;
+            state.dragLastPt = pt;
+            state.dragMoved = false;
+            pushUndoSnapshot();
           }
           return;
         }
 
-        // Navigazione spartito nel lettore
-        const readerView = document.getElementById('view-reader');
-        if (!readerView || readerView.style.display === 'none') return;
+        if (state.tool === 'eraser') {
+          pushUndoSnapshot();
+          state.isDrawing = true;
+          if (eraseAtPoint(pt)) {
+            redrawAnnotations();
+          }
+          return;
+        }
 
-        if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) {
-          e.preventDefault();
-          nextPage();
-          triggerPedalBadge('Pedale: Avanti');
-        } else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) {
-          e.preventDefault();
-          prevPage();
-          triggerPedalBadge('Pedale: Indietro');
+        if (state.tool === 'stamp' && state.activeStamp) {
+          pushUndoSnapshot();
+          const newStamp = {
+            type: 'stamp',
+            text: state.activeStamp,
+            x: pt.x,
+            y: pt.y,
+            color: state.strokeColor,
+            size: state.strokeSize
+          };
+          state.strokes.push(newStamp);
+          state.placingStampIndex = state.strokes.length - 1;
+          redrawAnnotations();
+          return;
+        }
+
+        // Penna o Evidenziatore
+        pushUndoSnapshot();
+        state.isDrawing = true;
+        state.currentStroke = {
+          type: state.tool,
+          color: state.strokeColor,
+          size: state.strokeSize,
+          points: [pt]
+        };
+        state.strokes.push(state.currentStroke);
+        redrawAnnotations();
+      });
+
+      drawCanvas.addEventListener('pointermove', (e) => {
+        if (!state.drawMode) return;
+        if (state.pencilOnly && e.pointerType === 'touch') return;
+        const pt = getNormalizedPoint(e);
+
+        if (state.tool === 'select' && state.isDraggingSelection && state.selectedIndex >= 0) {
+          const dx = pt.x - state.dragLastPt.x;
+          const dy = pt.y - state.dragLastPt.y;
+          translateAnnotationItem(state.strokes[state.selectedIndex], dx, dy);
+          state.dragLastPt = pt;
+          state.dragMoved = true;
+          redrawAnnotations();
+          updateSelectionFloatingBar();
+          return;
+        }
+
+        if (state.placingStampIndex >= 0) {
+          const st = state.strokes[state.placingStampIndex];
+          if (st) {
+            st.x = pt.x;
+            st.y = pt.y;
+            redrawAnnotations();
+          }
+          return;
+        }
+
+        if (!state.isDrawing) return;
+
+        if (state.tool === 'eraser') {
+          if (eraseAtPoint(pt)) redrawAnnotations();
+          return;
+        }
+
+        if (state.currentStroke) {
+          state.currentStroke.points.push(pt);
+          redrawAnnotations();
         }
       });
+
+      async function finishPointerAction() {
+        let changed = false;
+
+        if (state.isDraggingSelection) {
+          state.isDraggingSelection = false;
+          if (!state.dragMoved) {
+            state.undoHistory.pop();
+          } else {
+            changed = true;
+          }
+        }
+
+        if (state.placingStampIndex >= 0) {
+          state.placingStampIndex = -1;
+          changed = true;
+        }
+
+        if (state.isDrawing) {
+          state.isDrawing = false;
+          state.currentStroke = null;
+          changed = true;
+        }
+
+        if (changed) {
+          await savePageAnnotations();
+        }
+      }
+
+      drawCanvas.addEventListener('pointerup', finishPointerAction);
+      drawCanvas.addEventListener('pointercancel', finishPointerAction);
+
+      // Rendering vettoriale annotazioni sul canvas sovrapposto
+      function redrawAnnotations() {
+        const w = drawCanvas.width;
+        const h = drawCanvas.height;
+        drawCtx.clearRect(0, 0, w, h);
+
+        state.strokes.forEach((item, idx) => {
+          drawSingleAnnotationItem(drawCtx, item, w, h);
+
+          // Riquadro tratteggiato di selezione
+          if (idx === state.selectedIndex) {
+            const b = getItemBounds(item);
+            drawCtx.save();
+            drawCtx.strokeStyle = '#0A0A0A';
+            drawCtx.lineWidth = Math.max(1.5, w * 0.002);
+            drawCtx.setLineDash([6, 4]);
+            drawCtx.strokeRect(
+              b.minX * w,
+              b.minY * h,
+              (b.maxX - b.minX) * w,
+              (b.maxY - b.minY) * h
+            );
+            drawCtx.restore();
+          }
+        });
+      }
+
+      function drawSingleAnnotationItem(ctx, item, w, h) {
+        ctx.save();
+        if (item.type === 'stamp') {
+          const fontSize = Math.round(w * (0.022 + (item.size || 2) * 0.0025));
+          ctx.font = `bold ${fontSize}px Inter, Georgia, serif`;
+          ctx.fillStyle = item.color || '#0A0A0A';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(item.text, item.x * w, item.y * h);
+          ctx.restore();
+          return;
+        }
+
+        const pts = item.points || [];
+        if (pts.length === 0) {
+          ctx.restore();
+          return;
+        }
+
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = item.color || '#0A0A0A';
+
+        if (item.type === 'highlighter') {
+          ctx.globalAlpha = 0.28;
+          ctx.lineWidth = w * (0.014 + (item.size || 2) * 0.003);
+        } else {
+          ctx.globalAlpha = 1.0;
+          ctx.lineWidth = w * (0.0016 + (item.size || 2) * 0.0008);
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x * w, pts[0].y * h);
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x * w, pts[i].y * h);
+        }
+        if (pts.length === 1) {
+          ctx.lineTo(pts[0].x * w + 0.5, pts[0].y * h + 0.5);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Persistenza annotazioni pagina in IndexedDB
+      async function loadPageAnnotations(scoreId, pageNum) {
+        const key = `${scoreId}_p${pageNum}`;
+        const record = await dbGet('annotations', key);
+        state.strokes = record && Array.isArray(record.strokes) ? record.strokes : [];
+        state.undoHistory = [];
+      }
+
+      async function savePageAnnotations() {
+        if (!state.currentScore) return;
+        const key = `${state.currentScore.id}_p${state.pageNum}`;
+        if (state.strokes.length === 0) {
+          await dbDelete('annotations', key);
+        } else {
+          await dbPut('annotations', {
+            key,
+            scoreId: state.currentScore.id,
+            page: state.pageNum,
+            strokes: state.strokes,
+            updatedAt: Date.now()
+          });
+        }
+        markBackupDirty(true);
+        await autoSyncDirectoryIfConnected();
+      }
 
       // =====================================================================
       // ESPORTAZIONE PDF REALE CON ANNOTAZIONI FUSE DENTRO (pdf-lib)
       // =====================================================================
       document.getElementById('btn-reader-export-pdf').addEventListener('click', async () => {
-        if (!state.currentScore) return;
-        if (!window.PDFLib) {
-          showToast('Libreria pdf-lib non disponibile offline');
+        if (!state.currentScore || !window.PDFLib) {
+          showToast('Libreria esportazione PDF non disponibile');
           return;
         }
+        showToast('Generazione PDF con annotazioni in corso...');
 
         try {
-          showToast('Esportazione PDF con annotazioni in corso...');
-          const pdfDoc = await window.PDFLib.PDFDocument.load(state.currentScore.data.slice(0));
-          const pages = pdfDoc.getPages();
-          const allAnnotations = await dbGetAll('annotations');
-          const scoreAnns = allAnnotations.filter((a) => a.scoreId === state.currentScore.id);
+          const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
+          const outDoc = await PDFDocument.load(state.currentScore.data.slice(0));
+          const boldFont = await outDoc.embedFont(StandardFonts.HelveticaBold);
+          const pages = outDoc.getPages();
 
-          for (const ann of scoreAnns) {
-            const pageIndex = (ann.page || 1) - 1;
-            if (pageIndex < 0 || pageIndex >= pages.length || !ann.strokes || ann.strokes.length === 0) continue;
+          for (let p = 1; p <= pages.length; p++) {
+            const rec = await dbGet('annotations', `${state.currentScore.id}_p${p}`);
+            if (!rec || !Array.isArray(rec.strokes) || rec.strokes.length === 0) continue;
 
-            const pdfPage = pages[pageIndex];
+            const pdfPage = pages[p - 1];
             const { width, height } = pdfPage.getSize();
 
-            // Renderizza le annotazioni della pagina su un canvas trasparente ad alta risoluzione
-            const offCanvas = document.createElement('canvas');
-            const scaleFactor = 2.5;
-            offCanvas.width = Math.round(width * scaleFactor);
-            offCanvas.height = Math.round(height * scaleFactor);
-            const offCtx = offCanvas.getContext('2d');
+            for (const item of rec.strokes) {
+              const hex = (item.color || '#0A0A0A').replace('#', '');
+              const r = parseInt(hex.substring(0, 2), 16) / 255 || 0;
+              const g = parseInt(hex.substring(2, 4), 16) / 255 || 0;
+              const b = parseInt(hex.substring(4, 6), 16) / 255 || 0;
+              const pdfColor = rgb(r, g, b);
 
-            ann.strokes.forEach((st) => {
-              drawSingleStroke(offCtx, st, offCanvas.width, offCanvas.height);
-            });
+              if (item.type === 'stamp') {
+                const fontSize = Math.round(width * (0.02 + (item.size || 2) * 0.002));
+                pdfPage.drawText(String(item.text || ''), {
+                  x: item.x * width - fontSize * 0.3,
+                  y: height - item.y * height - fontSize * 0.35,
+                  size: fontSize,
+                  font: boldFont,
+                  color: pdfColor
+                });
+                continue;
+              }
 
-            const pngDataUrl = offCanvas.toDataURL('image/png');
-            const pngBytes = await fetch(pngDataUrl).then((r) => r.arrayBuffer());
-            const pngImage = await pdfDoc.embedPng(pngBytes);
+              const pts = item.points || [];
+              if (pts.length < 2) continue;
 
-            pdfPage.drawImage(pngImage, {
-              x: 0,
-              y: 0,
-              width,
-              height
-            });
+              const isHL = item.type === 'highlighter';
+              const thickness = isHL
+                ? width * (0.014 + (item.size || 2) * 0.003)
+                : width * (0.0016 + (item.size || 2) * 0.0008);
+              const opacity = isHL ? 0.28 : 1.0;
+
+              for (let i = 1; i < pts.length; i++) {
+                pdfPage.drawLine({
+                  start: { x: pts[i - 1].x * width, y: height - pts[i - 1].y * height },
+                  end: { x: pts[i].x * width, y: height - pts[i].y * height },
+                  thickness,
+                  color: pdfColor,
+                  opacity
+                });
+              }
+            }
           }
 
-          const outBytes = await pdfDoc.save();
-          const blob = new Blob([outBytes], { type: 'application/pdf' });
-          const safeName = state.currentScore.title.replace(/[^a-zA-Z0-9_\-\s]/g, '').trim() || 'spartito';
-          triggerDownloadBlob(blob, `${safeName}-annotato.pdf`);
-          showToast('PDF annotato scaricato!');
+          const savedBytes = await outDoc.save();
+          const blob = new Blob([savedBytes], { type: 'application/pdf' });
+          const cleanName = `${state.currentScore.title.replace(/[^a-zA-Z0-9_\-\s]/g, '').trim() || 'spartito'}-annotato.pdf`;
+          triggerBlobDownload(blob, cleanName);
+          showToast(`Scaricato: ${cleanName}`);
         } catch (err) {
           console.error('Errore esportazione PDF:', err);
-          showToast('Errore durante l\'esportazione del PDF');
+          showToast('Errore durante la creazione del PDF');
         }
       });
 
       // =====================================================================
-      // DATABASE LEGGERO (leggio-db.json), AUTO-SYNC & BACKUP COMPLETO (.zip)
+      // DATABASE LEGGERO (leggio-db.json), AUTO-SYNC DESKTOP & BACKUP ZIP
       // =====================================================================
+      function markBackupDirty(dirty) {
+        const dot = document.getElementById('backup-unsaved-dot');
+        if (dot) dot.style.display = dirty ? 'inline-block' : 'none';
+      }
+
       async function buildLightweightDatabasePayload() {
         const folders = await dbGetAll('folders');
         const scores = await dbGetAll('scores');
-        const annotations = await dbGetAll('annotations');
+        const allAnnotations = await dbGetAll('annotations');
+        const folderNameById = new Map(folders.map((f) => [f.id, f.name]));
 
-        const folderNameMap = new Map(folders.map((f) => [f.id, f.name]));
+        const scoresMeta = scores.map((s) => {
+          const scoreAnnotations = allAnnotations
+            .filter((a) => a.scoreId === s.id && Array.isArray(a.strokes) && a.strokes.length > 0)
+            .map((a) => ({ page: a.page, strokes: a.strokes }));
+
+          return {
+            title: s.title,
+            fileName: s.fileName || `${s.title}.pdf`,
+            relativePath: s.relativePath || s.fileName || `${s.title}.pdf`,
+            folderName: s.folderId ? folderNameById.get(s.folderId) || '' : '',
+            lastPage: s.lastPage || 1,
+            bookmarks: Array.isArray(s.bookmarks) ? s.bookmarks : [],
+            annotations: scoreAnnotations
+          };
+        });
 
         return {
           app: 'LeggioPDF',
           version: 2,
           exportedAt: new Date().toISOString(),
-          folders: folders.map((f) => ({ id: f.id, name: f.name })),
-          scores: scores.map((s) => ({
-            id: s.id,
-            title: s.title,
-            fileName: s.fileName || `${s.title}.pdf`,
-            relativePath: s.relativePath || s.fileName || `${s.title}.pdf`,
-            folderName: folderNameMap.get(s.folderId) || null,
-            lastPage: s.lastPage || 1,
-            bookmarks: s.bookmarks || []
-          })),
-          annotations: annotations.map((a) => ({
-            scoreId: a.scoreId,
-            page: a.page,
-            strokes: a.strokes || []
-          }))
+          folders: folders.map((f) => f.name),
+          scores: scoresMeta
         };
       }
 
       async function applyLightweightDatabasePayload(payload) {
-        if (!payload || !Array.isArray(payload.scores)) {
-          throw new Error('Formato leggio-db.json non valido');
+        if (!payload || payload.app !== 'LeggioPDF' || !Array.isArray(payload.scores)) {
+          throw new Error('Formato file leggio-db.json non valido');
         }
 
-        const currentScores = await dbGetAll('scores');
-        const annList = Array.isArray(payload.annotations) ? payload.annotations : [];
-
-        // Crea eventuali cartelle salvate nel backup
         if (Array.isArray(payload.folders)) {
-          for (const f of payload.folders) {
-            if (f && f.name) {
-              await ensureFolderByName(f.name);
-            }
+          for (const fname of payload.folders) {
+            if (fname) await ensureFolderByName(fname);
           }
         }
 
+        const currentScores = await dbGetAll('scores');
         let matchedCount = 0;
         let ignoredCount = 0;
 
-        for (const savedScore of payload.scores) {
-          // Cerca corrispondenza tra i PDF effettivamente presenti in libreria
+        for (const entry of payload.scores) {
+          const targetRel = normalizeText(entry.relativePath || '');
+          const targetFile = normalizeText(entry.fileName || '');
+          const targetTitle = normalizeText(entry.title || '');
+
           const match = currentScores.find(
-            (localSc) =>
-              (savedScore.relativePath &&
-                localSc.relativePath &&
-                normalizeText(localSc.relativePath) === normalizeText(savedScore.relativePath)) ||
-              normalizeText(localSc.fileName || localSc.title + '.pdf') ===
-                normalizeText(savedScore.fileName || savedScore.title + '.pdf') ||
-              normalizeText(localSc.title) === normalizeText(savedScore.title)
+            (s) =>
+              (targetRel && normalizeText(s.relativePath || '') === targetRel) ||
+              (targetFile && normalizeText(s.fileName || s.title + '.pdf') === targetFile) ||
+              (targetTitle && normalizeText(s.title) === targetTitle)
           );
 
           if (!match) {
@@ -2619,84 +2819,96 @@
           }
 
           matchedCount++;
-          if (Array.isArray(savedScore.bookmarks)) {
-            match.bookmarks = savedScore.bookmarks;
+          if (entry.folderName) {
+            match.folderId = await ensureFolderByName(entry.folderName);
           }
-          if (savedScore.lastPage) {
-            match.lastPage = savedScore.lastPage;
+          if (typeof entry.lastPage === 'number') {
+            match.lastPage = entry.lastPage;
           }
-          if (savedScore.folderName && !match.folderId) {
-            const fId = await ensureFolderByName(savedScore.folderName);
-            if (fId) match.folderId = fId;
+          if (Array.isArray(entry.bookmarks)) {
+            match.bookmarks = entry.bookmarks;
           }
           await dbPut('scores', match);
 
-          // Ripristina le annotazioni collegate a questo spartito
-          const matchingAnns = annList.filter((a) => a.scoreId === savedScore.id);
-          for (const a of matchingAnns) {
-            const key = `${match.id}_p${a.page}`;
-            await dbPut('annotations', {
-              key,
-              scoreId: match.id,
-              page: a.page,
-              strokes: a.strokes || []
-            });
+          if (Array.isArray(entry.annotations)) {
+            for (const ann of entry.annotations) {
+              if (typeof ann.page === 'number' && Array.isArray(ann.strokes)) {
+                await dbPut('annotations', {
+                  key: `${match.id}_p${ann.page}`,
+                  scoreId: match.id,
+                  page: ann.page,
+                  strokes: ann.strokes,
+                  updatedAt: Date.now()
+                });
+              }
+            }
           }
+        }
+
+        // Se lo spartito è attualmente aperto nel lettore, ricarica le sue annotazioni
+        if (state.currentScore) {
+          const refreshedCurrent = await dbGet('scores', state.currentScore.id);
+          if (refreshedCurrent) state.currentScore = refreshedCurrent;
+          await loadPageAnnotations(state.currentScore.id, state.pageNum);
+          redrawAnnotations();
+          updateBookmarksUI();
         }
 
         return { matchedCount, ignoredCount };
       }
 
-      function markBackupDirty(isDirty) {
-        localStorage.setItem('leggio_dirty_db', isDirty ? '1' : '0');
-        const dot = document.getElementById('backup-unsaved-dot');
-        if (dot) dot.style.display = isDirty ? 'inline-block' : 'none';
+      // Configurazione pulsanti Backup specifici per Desktop vs iPadOS
+      const btnConnectLocalDir = document.getElementById('btn-connect-local-dir');
+      const ipadosAutoSyncNotice = document.getElementById('ipados-autosync-notice');
+      const btnShareNotesDb = document.getElementById('btn-share-notes-db');
+
+      if (typeof window.showDirectoryPicker === 'function') {
+        btnConnectLocalDir.style.display = 'flex';
+        btnConnectLocalDir.addEventListener('click', async () => {
+          try {
+            state.dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+            document.getElementById('local-dir-title').textContent =
+              `Cartella collegata: ${state.dirHandle.name}`;
+            document.getElementById('local-dir-desc').textContent =
+              'Auto-Sync attivo: leggio-db.json aggiornato automaticamente';
+            await autoSyncDirectoryIfConnected();
+            showToast(`Auto-Sync attivo su "${state.dirHandle.name}"`);
+          } catch (err) {
+            if (err && err.name !== 'AbortError') {
+              console.error('Errore collegamento cartella:', err);
+              showToast('Impossibile collegare la cartella');
+            }
+          }
+        });
+      } else {
+        ipadosAutoSyncNotice.style.display = 'block';
       }
 
       async function autoSyncDirectoryIfConnected() {
         if (!state.dirHandle) return;
         try {
+          const payload = await buildLightweightDatabasePayload();
           const fileHandle = await state.dirHandle.getFileHandle('leggio-db.json', { create: true });
           const writable = await fileHandle.createWritable();
-          const payload = await buildLightweightDatabasePayload();
           await writable.write(JSON.stringify(payload, null, 2));
           await writable.close();
           markBackupDirty(false);
         } catch (err) {
-          console.warn('Auto-sync su cartella locale non riuscito:', err);
+          console.warn('Auto-Sync non riuscito:', err);
         }
       }
 
-      // Mostra "Collega Cartella Locale" su PC/Mac oppure l'avviso esplicativo su iPadOS
-      const btnConnectLocalDir = document.getElementById('btn-connect-local-dir');
-      const ipadosNotice = document.getElementById('ipados-autosync-notice');
-      if (typeof window.showDirectoryPicker === 'function') {
-        btnConnectLocalDir.style.display = 'flex';
-        btnConnectLocalDir.addEventListener('click', async () => {
-          const statusEl = document.getElementById('backup-status-msg');
-          try {
-            const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
-            state.dirHandle = handle;
-            document.getElementById('local-dir-title').textContent = `Cartella Collegata: ${handle.name}`;
-            document.getElementById('local-dir-desc').textContent = 'Auto-Sync attivo su leggio-db.json';
-            await autoSyncDirectoryIfConnected();
-            statusEl.textContent = `Cartella "${handle.name}" collegata e sincronizzata!`;
-            showToast(`Auto-Sync attivo su "${handle.name}"`);
-          } catch (err) {
-            if (err && err.name !== 'AbortError') {
-              console.error('Errore collegamento cartella:', err);
-              statusEl.textContent = 'Impossibile collegare la cartella.';
-            }
-          }
-        });
-      } else if (ipadosNotice) {
-        ipadosNotice.style.display = 'block';
-      }
-
-      // Pulsante Condividi nativo iPadOS per salvare leggio-db.json direttamente in una cartella di File
-      const btnShareNotesDb = document.getElementById('btn-share-notes-db');
+      // Condivisione diretta iPadOS (usa application/octet-stream per mantenere il nome leggio-db.json)
       try {
-        const testFile = new File(['{}'], 'leggio-db.json', { type: 'application/json' });
+        const shareMime =
+          typeof navigator.canShare === 'function' &&
+          navigator.canShare({
+            files: [new File(['{}'], 'leggio-db.json', { type: 'application/octet-stream' })]
+          })
+            ? 'application/octet-stream'
+            : 'application/json';
+
+        const testFile = new File(['{}'], 'leggio-db.json', { type: shareMime });
         if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [testFile] })) {
           btnShareNotesDb.style.display = 'flex';
           const btnExportNotesDb = document.getElementById('btn-export-notes-db');
@@ -2708,14 +2920,14 @@
             try {
               const payload = await buildLightweightDatabasePayload();
               const file = new File([JSON.stringify(payload, null, 2)], 'leggio-db.json', {
-                type: 'application/json'
+                type: shareMime
               });
               await navigator.share({
                 files: [file],
                 title: 'leggio-db.json'
               });
               markBackupDirty(false);
-              statusEl.textContent = 'File leggio-db.json condiviso/salvato!';
+              statusEl.textContent = 'File leggio-db.json salvato!';
             } catch (err) {
               if (err && err.name !== 'AbortError') {
                 console.error('Errore condivisione leggio-db.json:', err);
@@ -2731,57 +2943,22 @@
         openModal('modal-backup');
       });
 
-      // Esporta Backup Leggero (leggio-db.json con sole note, preferiti e struttura)
+      // Scarica file leggero leggio-db.json
       document.getElementById('btn-export-notes-db').addEventListener('click', async () => {
         const statusEl = document.getElementById('backup-status-msg');
         try {
-          statusEl.textContent = 'Generazione leggio-db.json...';
           const payload = await buildLightweightDatabasePayload();
-          const jsonBlob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-          triggerDownloadBlob(jsonBlob, 'leggio-db.json');
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+          triggerBlobDownload(blob, 'leggio-db.json');
           markBackupDirty(false);
-          statusEl.textContent = `Salvato leggio-db.json (${payload.scores.length} riferimenti spartiti). Mettilo nella cartella dei tuoi PDF!`;
-          showToast('File leggio-db.json scaricato');
+          statusEl.textContent = 'Scaricato leggio-db.json!';
         } catch (err) {
-          console.error('Errore esportazione leggio-db.json:', err);
-          statusEl.textContent = 'Errore durante la creazione di leggio-db.json.';
+          console.error('Errore export leggio-db.json:', err);
+          statusEl.textContent = 'Errore durante il salvataggio di leggio-db.json';
         }
       });
 
-      // Esporta Backup Completo ZIP con anche tutti i PDF
-      document.getElementById('btn-export-backup').addEventListener('click', async () => {
-        const statusEl = document.getElementById('backup-status-msg');
-        try {
-          statusEl.textContent = 'Creazione archivio ZIP completo...';
-          const payload = await buildLightweightDatabasePayload();
-          const allScores = await dbGetAll('scores');
-          const dateStr = new Date().toISOString().slice(0, 10);
-
-          if (window.JSZip) {
-            const zip = new window.JSZip();
-            zip.file('leggio-db.json', JSON.stringify(payload, null, 2));
-            const pdfFolder = zip.folder('pdfs');
-            allScores.forEach((sc) => {
-              if (sc.data) {
-                pdfFolder.file(`${sc.id}.pdf`, sc.data);
-              }
-            });
-            const blob = await zip.generateAsync({ type: 'blob' });
-            triggerDownloadBlob(blob, `leggio-backup-completo-${dateStr}.zip`);
-            statusEl.textContent = `Backup ZIP completo scaricato (${allScores.length} PDF inclusi).`;
-          } else {
-            const jsonBlob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-            triggerDownloadBlob(jsonBlob, 'leggio-db.json');
-            statusEl.textContent = 'JSZip non disponibile offline: salvato leggio-db.json.';
-          }
-          markBackupDirty(false);
-        } catch (err) {
-          console.error('Errore backup completo:', err);
-          statusEl.textContent = 'Errore durante l\'esportazione del backup.';
-        }
-      });
-
-      // Ripristino da leggio-db.json oppure da Backup ZIP completo
+      // Ripristina da leggio-db.json o Backup ZIP
       const inputRestoreBackup = document.getElementById('input-restore-backup');
       document.getElementById('btn-trigger-restore-backup').addEventListener('click', () => {
         inputRestoreBackup.click();
@@ -2793,62 +2970,59 @@
         if (!file) return;
 
         const statusEl = document.getElementById('backup-status-msg');
-        try {
-          statusEl.textContent = 'Ripristino in corso...';
+        statusEl.textContent = 'Ripristino in corso...';
 
+        try {
           if (file.name.toLowerCase().endsWith('.zip') && window.JSZip) {
             const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
-            const dbEntry = zip.file('leggio-db.json') || zip.file('database.json');
-            if (!dbEntry) throw new Error('Archivio ZIP privo di leggio-db.json');
+            const metaFile = zip.file('leggio-backup.json') || zip.file('leggio-db.json');
+            if (!metaFile) throw new Error('Archivio ZIP privo di metadati LeggioPDF');
 
-            const payload = JSON.parse(await dbEntry.async('text'));
-            const folderIdMap = new Map();
-
-            if (Array.isArray(payload.folders)) {
-              for (const f of payload.folders) {
-                const newId = await ensureFolderByName(f.name);
-                if (newId) folderIdMap.set(f.id, newId);
+            const meta = JSON.parse(await metaFile.async('string'));
+            if (Array.isArray(meta.folders)) {
+              for (const f of meta.folders) {
+                if (typeof f === 'string') await ensureFolderByName(f);
+                else if (f && f.name) await ensureFolderByName(f.name);
               }
             }
 
-            const existingScores = await dbGetAll('scores');
-            let restoredPdfs = 0;
-
-            for (const sc of payload.scores || []) {
-              const pdfFile = zip.file(`pdfs/${sc.id}.pdf`);
-              if (pdfFile) {
-                const buf = await pdfFile.async('arraybuffer');
-                const already = existingScores.find(
-                  (ex) => normalizeText(ex.fileName || ex.title + '.pdf') === normalizeText(sc.fileName || sc.title + '.pdf')
-                );
-                if (!already) {
-                  await dbPut('scores', {
-                    id: sc.id,
-                    title: sc.title,
-                    fileName: sc.fileName || `${sc.title}.pdf`,
-                    relativePath: sc.relativePath || sc.fileName || `${sc.title}.pdf`,
-                    folderId: sc.folderName ? await ensureFolderByName(sc.folderName) : null,
-                    data: buf,
-                    lastPage: sc.lastPage || 1,
-                    bookmarks: sc.bookmarks || [],
+            let restoredScores = 0;
+            for (const sMeta of meta.scores || []) {
+              const pdfEntry = sMeta.zipPath ? zip.file(sMeta.zipPath) : null;
+              if (pdfEntry) {
+                const buf = await pdfEntry.async('arraybuffer');
+                const folderId = sMeta.folderName ? await ensureFolderByName(sMeta.folderName) : null;
+                const scoreObj = {
+                  id: sMeta.id || 'score_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                  title: sMeta.title,
+                  fileName: sMeta.fileName || `${sMeta.title}.pdf`,
+                  relativePath: sMeta.relativePath || sMeta.fileName || `${sMeta.title}.pdf`,
+                  folderId,
+                  data: buf,
+                  lastPage: sMeta.lastPage || 1,
+                  bookmarks: sMeta.bookmarks || [],
+                  updatedAt: Date.now()
+                };
+                await dbPut('scores', scoreObj);
+                for (const ann of sMeta.annotations || []) {
+                  await dbPut('annotations', {
+                    key: `${scoreObj.id}_p${ann.page}`,
+                    scoreId: scoreObj.id,
+                    page: ann.page,
+                    strokes: ann.strokes,
                     updatedAt: Date.now()
                   });
-                  restoredPdfs++;
                 }
+                restoredScores++;
               }
             }
-
             await refreshLibraryData();
-            const res = await applyLightweightDatabasePayload(payload);
-            await refreshLibraryData();
-            statusEl.textContent = `Ripristino ZIP completato: ${restoredPdfs} PDF aggiunti, note applicate su ${res.matchedCount} brani.`;
-            showToast('Backup ZIP ripristinato');
+            statusEl.textContent = `Ripristinati ${restoredScores} spartiti dall'archivio ZIP!`;
           } else {
             const parsed = JSON.parse(await file.text());
             const res = await applyLightweightDatabasePayload(parsed);
             await refreshLibraryData();
-            statusEl.textContent = `Ripristino note completato: ${res.matchedCount} spartiti aggiornati, ${res.ignoredCount} non presenti ignorati.`;
-            showToast(`Note applicate su ${res.matchedCount} spartiti`);
+            statusEl.textContent = `Applicato a ${res.matchedCount} PDF presenti (${res.ignoredCount} non presenti ignorati).`;
           }
         } catch (err) {
           console.error('Errore ripristino backup:', err);
@@ -2856,7 +3030,42 @@
         }
       });
 
-      function triggerDownloadBlob(blob, filename) {
+      // Esporta Backup Completo ZIP con tutti i PDF
+      document.getElementById('btn-export-backup').addEventListener('click', async () => {
+        const statusEl = document.getElementById('backup-status-msg');
+        if (!window.JSZip) {
+          statusEl.textContent = 'JSZip non disponibile offline. Usa leggio-db.json sopra.';
+          return;
+        }
+        statusEl.textContent = 'Creazione archivio ZIP completo...';
+        try {
+          const zip = new window.JSZip();
+          const payload = await buildLightweightDatabasePayload();
+          const allScores = await dbGetAll('scores');
+
+          allScores.forEach((s, idx) => {
+            const safeZipPath = `pdfs/${idx + 1}_${(s.fileName || s.title + '.pdf').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+            if (payload.scores[idx]) {
+              payload.scores[idx].zipPath = safeZipPath;
+            }
+            if (s.data) {
+              zip.file(safeZipPath, s.data);
+            }
+          });
+
+          zip.file('leggio-backup.json', JSON.stringify(payload, null, 2));
+          const zipBlob = await zip.generateAsync({ type: 'blob' });
+          const dateStr = new Date().toISOString().slice(0, 10);
+          triggerBlobDownload(zipBlob, `leggio-backup-${dateStr}.zip`);
+          markBackupDirty(false);
+          statusEl.textContent = 'Backup completo ZIP scaricato!';
+        } catch (err) {
+          console.error('Errore creazione ZIP:', err);
+          statusEl.textContent = 'Errore durante la creazione dello ZIP.';
+        }
+      });
+
+      function triggerBlobDownload(blob, filename) {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -2868,78 +3077,16 @@
       }
 
       // =====================================================================
-      // GENERATORE SPARTITO DI PROVA (pdf-lib)
-      // =====================================================================
-      document.getElementById('btn-add-demo-lib').addEventListener('click', async () => {
-        if (!window.PDFLib) {
-          showToast('Libreria PDF non disponibile per generare la demo');
-          return;
-        }
-        try {
-          const pdfDoc = await window.PDFLib.PDFDocument.create();
-          const font = await pdfDoc.embedFont(window.PDFLib.StandardFonts.TimesRomanBold);
-          const fontItalic = await pdfDoc.embedFont(window.PDFLib.StandardFonts.TimesRomanItalic);
-
-          for (let p = 1; p <= 2; p++) {
-            const page = pdfDoc.addPage([595, 842]);
-            page.drawText('Estudio en Mi Menor (Demo)', { x: 170, y: 780, size: 20, font });
-            page.drawText(`Francisco Tarrega — Pagina ${p} di 2`, { x: 205, y: 758, size: 12, font: fontItalic });
-
-            // Disegna 7 pentagrammi per pagina
-            for (let sys = 0; sys < 7; sys++) {
-              const topY = 695 - sys * 92;
-              for (let line = 0; line < 5; line++) {
-                const y = topY - line * 6;
-                page.drawLine({
-                  start: { x: 55, y },
-                  end: { x: 540, y },
-                  thickness: 0.7
-                });
-              }
-              // Stanghette di battuta
-              [55, 215, 380, 540].forEach((bx) => {
-                page.drawLine({
-                  start: { x: bx, y: topY },
-                  end: { x: bx, y: topY - 24 },
-                  thickness: 0.9
-                });
-              });
-            }
-          }
-
-          const bytes = await pdfDoc.save();
-          const demoFolderId = await ensureFolderByName('Repertorio Demo');
-          const demoScore = {
-            id: 'score_demo_' + Date.now(),
-            title: 'Estudio en Mi Menor - Tarrega (Prova)',
-            fileName: 'Estudio-en-Mi-Menor-Demo.pdf',
-            relativePath: 'Repertorio Demo/Estudio-en-Mi-Menor-Demo.pdf',
-            folderId: demoFolderId,
-            data: bytes.buffer,
-            lastPage: 1,
-            bookmarks: [1],
-            updatedAt: Date.now()
-          };
-          await dbPut('scores', demoScore);
-          await refreshLibraryData();
-          showToast('Spartito di prova aggiunto');
-        } catch (err) {
-          console.error('Errore creazione demo:', err);
-          showToast('Impossibile creare lo spartito di prova');
-        }
-      });
-
-      // =====================================================================
-      // MODALI & NOTIFICHE TOAST
+      // MODALI & TOAST DI NOTIFICA
       // =====================================================================
       const modalBackdrop = document.getElementById('modal-backdrop');
       let promptCallback = null;
       let confirmCallback = null;
 
-      function openModal(id) {
+      function openModal(modalId) {
         closeAllModals();
         modalBackdrop.style.display = 'block';
-        const el = document.getElementById(id);
+        const el = document.getElementById(modalId);
         if (el) el.style.display = 'block';
       }
 
@@ -2959,22 +3106,22 @@
       function openPromptModal(title, desc, defaultValue, onConfirm) {
         document.getElementById('prompt-title').textContent = title;
         document.getElementById('prompt-desc').textContent = desc;
-        const inp = document.getElementById('prompt-input');
-        inp.value = defaultValue || '';
+        const input = document.getElementById('prompt-input');
+        input.value = defaultValue || '';
         promptCallback = onConfirm;
         openModal('modal-prompt');
         setTimeout(() => {
-          inp.focus();
-          inp.select();
+          input.focus();
+          input.select();
         }, 40);
       }
 
       document.getElementById('btn-prompt-confirm').addEventListener('click', async () => {
-        const val = document.getElementById('prompt-input').value.trim();
-        if (!val) return;
-        const cb = promptCallback;
+        const val = document.getElementById('prompt-input').value;
         closeAllModals();
-        if (cb) await cb(val);
+        if (typeof promptCallback === 'function') {
+          await promptCallback(val);
+        }
       });
 
       document.getElementById('prompt-input').addEventListener('keydown', (e) => {
@@ -2992,9 +3139,10 @@
       }
 
       document.getElementById('btn-confirm-yes').addEventListener('click', async () => {
-        const cb = confirmCallback;
         closeAllModals();
-        if (cb) await cb();
+        if (typeof confirmCallback === 'function') {
+          await confirmCallback();
+        }
       });
 
       let toastTimer = null;
@@ -3005,37 +3153,25 @@
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => {
           toast.style.opacity = '0';
-        }, 2500);
+        }, 2600);
       }
 
-      // Adattamento automatico al cambio orientamento iPad / ridimensionamento finestra
-      let resizeTimer = null;
-      window.addEventListener('resize', () => {
-        clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => {
-          const readerView = document.getElementById('view-reader');
-          if (readerView && readerView.style.display !== 'none' && state.pdfDoc) {
-            renderPage(state.pageNum);
-          }
-        }, 160);
-      });
-
       // =====================================================================
-      // AVVIO APPLICAZIONE & PERSISTENZA STORAGE
+      // AVVIO APPLICAZIONE
       // =====================================================================
-      (async function bootstrap() {
+      (async function init() {
         try {
+          applyTheme(localStorage.getItem('leggio_theme') === 'dark');
+
           if (navigator.storage && typeof navigator.storage.persist === 'function') {
             navigator.storage.persist().catch(() => {});
           }
-          const savedTheme = localStorage.getItem('leggio_theme');
-          applyTheme(savedTheme === 'dark');
-          markBackupDirty(localStorage.getItem('leggio_dirty_db') === '1');
+
           await initDB();
           await refreshLibraryData();
         } catch (err) {
-          console.error('Errore avvio applicazione:', err);
-          showToast('Errore di inizializzazione del database locale');
+          console.error('Errore inizializzazione Leggio PDF:', err);
+          showToast('Errore di inizializzazione archivio locale');
         }
       })();
     });
