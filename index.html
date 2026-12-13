@@ -1,0 +1,2046 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+
+  <!-- Ottimizzazione PWA / Full Screen iPadOS -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Leggio PDF" />
+  <meta name="theme-color" content="#FFFFFF" id="meta-theme-color" />
+
+  <title>Leggio PDF — Spartiti per Chitarra Classica</title>
+  <link rel="manifest" id="pwa-manifest" />
+
+  <!-- Font Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- PDF.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <style>
+    /* ===================================================================== */
+    /* VARIABILI TEMA RIGOROSAMENTE MONOCROMATICHE (BIANCO / NERO / GRIGI)   */
+    /* ===================================================================== */
+    :root {
+      --bg-app: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F3F3F3;
+      --bg-hover: #E8E8E8;
+      --border-line: #E2E2E2;
+      --border-strong: #A3A3A3;
+      --text-primary: #0A0A0A;
+      --text-secondary: #525252;
+      --text-muted: #737373;
+      --accent-solid: #0A0A0A;
+      --accent-solid-text: #FFFFFF;
+      --stage-bg: #EDEDED;
+      --sheet-filter: none;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    html.dark {
+      --bg-app: #0A0A0A;
+      --bg-surface: #141414;
+      --bg-subtle: #1F1F1F;
+      --bg-hover: #2A2A2A;
+      --border-line: #2E2E2E;
+      --border-strong: #525252;
+      --text-primary: #FAFAFA;
+      --text-secondary: #A3A3A3;
+      --text-muted: #737373;
+      --accent-solid: #FAFAFA;
+      --accent-solid-text: #0A0A0A;
+      --stage-bg: #050505;
+      /* Inversione contrasto monocromatica per lettura serale senza abbagliamento */
+      --sheet-filter: invert(0.93) contrast(1.06);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    input, textarea, select {
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: var(--bg-app);
+      color: var(--text-primary);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      touch-action: manipulation;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    /* Componenti monocromatici strutturali */
+    .mono-surface {
+      background-color: var(--bg-surface);
+      border-color: var(--border-line);
+    }
+
+    .mono-subtle {
+      background-color: var(--bg-subtle);
+      border-color: var(--border-line);
+    }
+
+    .mono-btn {
+      background-color: var(--bg-surface);
+      color: var(--text-primary);
+      border: 1px solid var(--border-line);
+      transition: background-color 0.15s ease, transform 0.1s ease, border-color 0.15s ease;
+    }
+
+    .mono-btn:hover:not(:disabled) {
+      background-color: var(--bg-subtle);
+      border-color: var(--border-strong);
+    }
+
+    .mono-btn:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    .mono-btn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+
+    .mono-btn-solid {
+      background-color: var(--accent-solid);
+      color: var(--accent-solid-text);
+      border: 1px solid var(--accent-solid);
+      transition: opacity 0.15s ease, transform 0.1s ease;
+    }
+
+    .mono-btn-solid:hover:not(:disabled) {
+      opacity: 0.88;
+    }
+
+    .mono-btn-solid:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    /* Transizioni barre lettore e Modalità Palco */
+    .reader-bar {
+      background-color: var(--bg-surface);
+      border-color: var(--border-line);
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+    }
+
+    body.stage-mode .top-reader-bar {
+      transform: translateY(-110%);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    body.stage-mode .bottom-reader-bar {
+      transform: translateY(110%);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    body.stage-mode .annotation-palette {
+      transform: translateX(-125%);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* Contenitore foglio spartito */
+    #stage-viewport {
+      background-color: var(--stage-bg);
+    }
+
+    #sheet-wrapper {
+      position: relative;
+      background-color: #FFFFFF;
+      border: 1px solid var(--border-line);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.14);
+      filter: var(--sheet-filter);
+      transition: filter 0.2s ease;
+    }
+
+    #pdf-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #draw-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* Evidenziazione Drag & Drop su cartella */
+    .folder-drop-target.drag-over {
+      background-color: var(--accent-solid) !important;
+      color: var(--accent-solid-text) !important;
+      border-color: var(--accent-solid) !important;
+    }
+
+    /* Animazione indicatore pedale */
+    @keyframes pedalFlash {
+      0% { opacity: 0; transform: translateY(6px); }
+      20% { opacity: 1; transform: translateY(0); }
+      80% { opacity: 1; transform: translateY(0); }
+      100% { opacity: 0; transform: translateY(-4px); }
+    }
+
+    .pedal-flash-active {
+      animation: pedalFlash 0.65s ease forwards;
+    }
+
+    /* Scrollbar minimalista */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: var(--border-strong);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="h-[100dvh] w-screen overflow-hidden flex flex-col">
+
+  <!-- Input nascosti per importazione PDF singoli/multipli e Cartelle -->
+  <input type="file" id="input-import-files" accept="application/pdf" multiple class="hidden" />
+  <input type="file" id="input-import-folder" webkitdirectory directory multiple accept="application/pdf" class="hidden" />
+
+  <!-- ===================================================================== -->
+  <!-- VISTA 1: LIBRERIA SPARTITI ORGANIZZATA A CARTELLE                     -->
+  <!-- ===================================================================== -->
+  <section id="view-library" class="flex-1 flex flex-col h-full w-full overflow-hidden">
+
+    <!-- Header Libreria -->
+    <header class="mono-surface border-b px-4 sm:px-6 pt-[calc(0.75rem+var(--safe-top))] pb-3 flex flex-wrap items-center justify-between gap-3 z-20">
+      <div class="flex items-center gap-3">
+        <!-- Pulsante toggle sidebar su schermi stretti -->
+        <button id="btn-toggle-sidebar" class="lg:hidden mono-btn p-2.5 rounded-lg" title="Mostra/Nascondi Cartelle">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+          </svg>
+        </button>
+
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-lg mono-btn-solid flex items-center justify-center font-bold text-base tracking-tighter">
+            LP
+          </div>
+          <div>
+            <h1 class="text-base sm:text-lg font-bold tracking-tight leading-none">Leggio PDF</h1>
+            <p class="text-[11px] mt-0.5" style="color: var(--text-muted)">Archivio Spartiti &amp; Chitarra Classica</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Campo di Ricerca Istantanea -->
+      <div class="order-3 md:order-2 w-full md:w-auto md:flex-1 md:max-w-md relative">
+        <svg class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" style="color: var(--text-muted)" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 104.5 4.5a7.5 7.5 0 0012.15 12.15z" />
+        </svg>
+        <input
+          id="library-search-input"
+          type="search"
+          autocomplete="off"
+          autocorrect="off"
+          spellcheck="false"
+          placeholder="Cerca titolo o cartella (es. Tarrega, Bach, Studi)..."
+          class="w-full pl-10 pr-9 py-2.5 rounded-lg text-sm border focus:outline-none transition"
+          style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);"
+        />
+        <button id="btn-clear-search" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md flex items-center justify-center text-base font-bold hover:opacity-75" style="color: var(--text-secondary)" title="Svuota ricerca">
+          &times;
+        </button>
+      </div>
+
+      <!-- Azioni Rapide: Importa Cartella, Importa PDF, Tema Chiaro/Scuro -->
+      <div class="order-2 md:order-3 flex items-center gap-2">
+        <label for="input-import-folder" class="cursor-pointer mono-btn px-3 py-2.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5" title="Importa un'intera cartella di PDF dal dispositivo">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" />
+          </svg>
+          <span class="hidden sm:inline">Importa Cartella</span>
+          <span class="sm:hidden">Cartella</span>
+        </label>
+
+        <label for="input-import-files" class="cursor-pointer mono-btn-solid px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Importa uno o più file PDF">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+          </svg>
+          <span>Importa PDF</span>
+        </label>
+
+        <!-- Interruttore Tema Chiaro / Scuro -->
+        <button id="btn-theme-toggle-lib" class="mono-btn p-2.5 rounded-lg" title="Cambia Tema Chiaro / Scuro">
+          <svg class="icon-sun hidden w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" />
+          </svg>
+          <svg class="icon-moon w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Corpo Principale Libreria: Sidebar Cartelle + Griglia Spartiti -->
+    <div class="flex-1 flex overflow-hidden relative">
+
+      <!-- Backdrop mobile sidebar -->
+      <div id="sidebar-backdrop" class="hidden lg:hidden fixed inset-0 bg-black/50 z-20"></div>
+
+      <!-- Barra Laterale Cartelle -->
+      <aside id="library-sidebar" class="mono-surface border-r w-72 shrink-0 flex flex-col h-full z-30 fixed lg:static inset-y-0 left-0 transform -translate-x-full lg:translate-x-0 transition-transform duration-200">
+        <div class="p-4 border-b flex items-center justify-between" style="border-color: var(--border-line)">
+          <span class="text-xs font-bold uppercase tracking-wider" style="color: var(--text-muted)">Organizzazione</span>
+          <button id="btn-new-folder" class="mono-btn px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1">
+            <span>+ Nuova Cartella</span>
+          </button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto p-3 space-y-5">
+          <!-- Viste Sistematiche -->
+          <div class="space-y-1">
+            <button data-filter="all" class="nav-folder-btn w-full px-3 py-2.5 rounded-lg text-sm font-medium flex items-center justify-between transition">
+              <span class="flex items-center gap-2.5">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z" />
+                </svg>
+                Tutti gli spartiti
+              </span>
+              <span id="count-all" class="text-xs font-semibold px-2 py-0.5 rounded-full">0</span>
+            </button>
+
+            <button data-filter="favorites" class="nav-folder-btn w-full px-3 py-2.5 rounded-lg text-sm font-medium flex items-center justify-between transition">
+              <span class="flex items-center gap-2.5">
+                <span class="text-base leading-none">&#9733;</span>
+                Con pagine preferite
+              </span>
+              <span id="count-favorites" class="text-xs font-semibold px-2 py-0.5 rounded-full">0</span>
+            </button>
+
+            <button data-filter="uncategorized" class="nav-folder-btn folder-drop-target w-full px-3 py-2.5 rounded-lg text-sm font-medium flex items-center justify-between transition" data-drop-folder="">
+              <span class="flex items-center gap-2.5">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+                </svg>
+                Senza cartella
+              </span>
+              <span id="count-uncategorized" class="text-xs font-semibold px-2 py-0.5 rounded-full">0</span>
+            </button>
+          </div>
+
+          <!-- Separatore Cartelle Utente -->
+          <div>
+            <div class="px-3 mb-2 flex items-center justify-between">
+              <span class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Cartelle</span>
+              <span class="text-[10px]" style="color: var(--text-muted)">Trascina PDF qui</span>
+            </div>
+            <div id="custom-folders-list" class="space-y-1">
+              <!-- Popolato dinamicamente -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Footer Sidebar: Carica Demo / Riprendi Lettura -->
+        <div class="p-3 border-t space-y-2" style="border-color: var(--border-line)">
+          <button id="btn-resume-active" class="hidden w-full mono-btn-solid py-2.5 px-3 rounded-lg text-xs font-semibold truncate">
+            Torna al brano aperto
+          </button>
+          <button id="btn-add-demo-lib" class="w-full mono-btn py-2 px-3 rounded-lg text-xs font-medium">
+            + Aggiungi spartito di prova
+          </button>
+        </div>
+      </aside>
+
+      <!-- Area Contenuto Libreria -->
+      <main class="flex-1 overflow-y-auto p-4 sm:p-6 pb-[calc(1.5rem+var(--safe-bottom))]">
+        <!-- Intestazione Sezione Corrente -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-4 mb-5 border-b" style="border-color: var(--border-line)">
+          <div>
+            <h2 id="library-section-title" class="text-lg sm:text-xl font-bold tracking-tight">Tutti gli spartiti</h2>
+            <p id="library-section-subtitle" class="text-xs mt-0.5" style="color: var(--text-muted)">0 spartiti in archivio</p>
+          </div>
+          <div id="active-folder-actions" class="hidden flex items-center gap-2">
+            <button id="btn-rename-current-folder" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-medium">
+              Rinomina cartella
+            </button>
+            <button id="btn-delete-current-folder" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-medium">
+              Elimina cartella
+            </button>
+          </div>
+        </div>
+
+        <!-- Contenitore Sezioni / Schede Spartiti -->
+        <div id="library-content-area" class="space-y-8">
+          <!-- Popolato dinamicamente -->
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- VISTA 2: LETTORE SPARTITI FULL SCREEN & MODALITÀ PALCO                -->
+  <!-- ===================================================================== -->
+  <section id="view-reader" class="hidden fixed inset-0 z-40 flex flex-col h-[100dvh] w-screen overflow-hidden">
+
+    <!-- Barra Superiore Lettore -->
+    <header class="top-reader-bar reader-bar fixed top-0 left-0 right-0 z-30 border-b px-3 sm:px-5 pt-[calc(0.5rem+var(--safe-top))] pb-2.5 flex items-center justify-between gap-2">
+
+      <!-- Sinistra: Torna alla Libreria -->
+      <div class="flex items-center gap-2">
+        <button id="btn-back-library" class="mono-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Torna alla Libreria">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
+          </svg>
+          <span>Libreria</span>
+        </button>
+      </div>
+
+      <!-- Centro: Titolo Spartito, Cartella & Contatore Pagina -->
+      <div class="flex flex-col items-center justify-center min-w-0 flex-1 px-2 text-center">
+        <h2 id="reader-doc-title" class="text-sm sm:text-base font-bold truncate max-w-full">Titolo Spartito</h2>
+        <div class="flex items-center gap-2 text-xs" style="color: var(--text-muted)">
+          <span id="reader-folder-badge" class="hidden sm:inline"></span>
+          <span class="hidden sm:inline">&bull;</span>
+          <span id="reader-page-info" class="font-medium">Pagina 1 / 1</span>
+        </div>
+      </div>
+
+      <!-- Destra: Preferito ★, Elenco Preferiti, Annota, Pedale, Tema, Full Screen -->
+      <div class="flex items-center gap-1.5">
+        <!-- Stella Pagina Corrente -->
+        <button id="btn-reader-star" class="mono-btn px-2.5 py-2 rounded-lg text-base leading-none font-bold" title="Segna/Rimuovi pagina corrente dai preferiti">
+          &#9734;
+        </button>
+
+        <!-- Menu Pagine Preferite del brano -->
+        <div class="relative">
+          <button id="btn-reader-bookmarks" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1" title="Salta alle pagine preferite">
+            <span>Preferite</span>
+            <span id="reader-bm-count" class="px-1.5 py-0.5 rounded text-[10px] font-bold mono-subtle">0</span>
+          </button>
+
+          <!-- Popover Rapido Pagine Preferite -->
+          <div id="popover-bookmarks" class="hidden absolute right-0 mt-2 w-64 rounded-xl border shadow-xl p-2 z-50 mono-surface">
+            <div class="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider border-b mb-1" style="color: var(--text-muted); border-color: var(--border-line)">
+              Pagine Preferite nel brano
+            </div>
+            <div id="reader-bookmarks-list" class="max-h-60 overflow-y-auto space-y-1">
+              <!-- Popolato dinamicamente -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Toggle Annota (Apple Pencil) -->
+        <button id="btn-reader-draw" class="mono-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Annotazioni con Apple Pencil">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" />
+          </svg>
+          <span class="hidden md:inline">Annota</span>
+        </button>
+
+        <!-- Test Pedale Bluetooth -->
+        <button id="btn-reader-pedal" class="mono-btn p-2 rounded-lg" title="Stato e Test Pedale Bluetooth">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+        </button>
+
+        <!-- Tema Chiaro / Scuro -->
+        <button id="btn-theme-toggle-reader" class="mono-btn p-2 rounded-lg" title="Inverti Tema Chiaro / Scuro">
+          <svg class="icon-sun hidden w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" />
+          </svg>
+          <svg class="icon-moon w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
+          </svg>
+        </button>
+
+        <!-- Pulsante Schermo Intero / Modalità Palco -->
+        <button id="btn-reader-fullscreen" class="mono-btn-solid px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Schermo Intero (Modalità Palco)">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+          </svg>
+          <span class="hidden sm:inline">Schermo Intero</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Palette Strumenti Apple Pencil (Monocromatica) -->
+    <aside id="annotation-palette" class="annotation-palette mono-surface fixed left-3 top-20 bottom-20 z-20 w-16 sm:w-20 rounded-xl border p-2 flex flex-col items-center gap-2 overflow-y-auto shadow-lg hidden">
+      <!-- Solo Apple Pencil (Palm Rejection) -->
+      <button id="btn-pencil-only" class="w-full py-2 px-1 rounded-lg mono-btn-solid flex flex-col items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-center" title="Attivo: solo Apple Pencil scrive, le dita girano pagina">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+        </svg>
+        <span id="label-pencil-only">Solo Pencil</span>
+      </button>
+
+      <div class="w-full h-px" style="background-color: var(--border-line)"></div>
+
+      <!-- Penna, Evidenziatore, Gomma -->
+      <button data-tool="pen" class="tool-btn mono-btn-solid w-11 h-10 rounded-lg flex items-center justify-center" title="Penna">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" />
+        </svg>
+      </button>
+
+      <button data-tool="highlighter" class="tool-btn mono-btn w-11 h-10 rounded-lg flex items-center justify-center" title="Evidenziatore Grigio">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9.53 16.122a3 3 0 00-5.78 1.128 2.25 2.25 0 01-2.4 2.245 4.5 4.5 0 008.4-2.245c0-.399-.078-.78-.22-1.128zm0 0a15.998 15.998 0 003.388-1.62m-5.043-.025a15.994 15.994 0 011.622-3.395m3.42 3.42a15.995 15.995 0 004.764-4.648l3.876-5.814a1.151 1.151 0 00-1.597-1.597L14.146 6.32a15.996 15.996 0 00-4.649 4.763m3.42 3.42a6.776 6.776 0 00-3.42-3.42" />
+        </svg>
+      </button>
+
+      <button data-tool="eraser" class="tool-btn mono-btn w-11 h-10 rounded-lg flex items-center justify-center" title="Gomma">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19 20H8.5l-4.21-4.3a1 1 0 010-1.41l10-10a1 1 0 011.41 0l5 5a1 1 0 010 1.41L11.5 20" />
+        </svg>
+      </button>
+
+      <!-- Spessori Tratto -->
+      <div class="flex items-center justify-center gap-1">
+        <button data-size="2" class="size-btn mono-btn-solid w-6 h-6 rounded flex items-center justify-center" title="Sottile">
+          <span class="w-1.5 h-1.5 rounded-full bg-current"></span>
+        </button>
+        <button data-size="4" class="size-btn mono-btn w-6 h-6 rounded flex items-center justify-center" title="Medio">
+          <span class="w-2.5 h-2.5 rounded-full bg-current"></span>
+        </button>
+        <button data-size="7" class="size-btn mono-btn w-6 h-6 rounded flex items-center justify-center" title="Spesso">
+          <span class="w-3.5 h-3.5 rounded-full bg-current"></span>
+        </button>
+      </div>
+
+      <div class="w-full h-px" style="background-color: var(--border-line)"></div>
+
+      <!-- Timbri Chitarra Classica -->
+      <span class="text-[9px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Timbri</span>
+      <div class="grid grid-cols-2 gap-1 w-full">
+        <button data-stamp="p" class="stamp-btn mono-btn py-1 rounded text-xs font-serif font-bold">p</button>
+        <button data-stamp="i" class="stamp-btn mono-btn py-1 rounded text-xs font-serif font-bold">i</button>
+        <button data-stamp="m" class="stamp-btn mono-btn py-1 rounded text-xs font-serif font-bold">m</button>
+        <button data-stamp="a" class="stamp-btn mono-btn py-1 rounded text-xs font-serif font-bold">a</button>
+        <button data-stamp="1" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">1</button>
+        <button data-stamp="2" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">2</button>
+        <button data-stamp="3" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">3</button>
+        <button data-stamp="4" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">4</button>
+        <button data-stamp="①" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">&#9312;</button>
+        <button data-stamp="②" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">&#9313;</button>
+        <button data-stamp="③" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">&#9314;</button>
+        <button data-stamp="④" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">&#9315;</button>
+        <button data-stamp="⑤" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">&#9316;</button>
+        <button data-stamp="⑥" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">&#9317;</button>
+      </div>
+
+      <!-- Barrè -->
+      <div class="grid grid-cols-1 gap-1 w-full">
+        <button data-stamp="C I" class="stamp-btn mono-btn py-1 rounded text-[10px] font-bold">C I</button>
+        <button data-stamp="C II" class="stamp-btn mono-btn py-1 rounded text-[10px] font-bold">C II</button>
+        <button data-stamp="C III" class="stamp-btn mono-btn py-1 rounded text-[10px] font-bold">C III</button>
+        <button data-stamp="C V" class="stamp-btn mono-btn py-1 rounded text-[10px] font-bold">C V</button>
+        <button data-stamp="C VII" class="stamp-btn mono-btn py-1 rounded text-[10px] font-bold">C VII</button>
+      </div>
+
+      <div class="w-full h-px" style="background-color: var(--border-line)"></div>
+
+      <!-- Undo & Pulisci Pagina -->
+      <button id="btn-undo" class="mono-btn w-11 h-9 rounded-lg flex items-center justify-center" title="Annulla ultimo tratto">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" />
+        </svg>
+      </button>
+      <button id="btn-clear-page" class="mono-btn w-11 h-9 rounded-lg flex items-center justify-center" title="Cancella annotazioni della pagina">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+        </svg>
+      </button>
+    </aside>
+
+    <!-- Area Centrale Rendering Spartito -->
+    <main id="stage-viewport" class="flex-1 w-full h-full overflow-auto flex items-center justify-center relative">
+      <div id="sheet-wrapper">
+        <canvas id="pdf-canvas"></canvas>
+        <canvas id="draw-canvas"></canvas>
+      </div>
+
+      <!-- Indicatore Pedale Bluetooth Monocromatico -->
+      <div id="pedal-flash-badge" class="pointer-events-none fixed bottom-20 right-5 z-40 opacity-0 px-3.5 py-2 rounded-lg text-xs font-bold shadow-md mono-btn-solid">
+        Pedale: Avanti
+      </div>
+    </main>
+
+    <!-- Barra Inferiore Lettore: Navigazione & Controlli Zoom -->
+    <footer class="bottom-reader-bar reader-bar fixed bottom-0 left-0 right-0 z-30 border-t px-3 sm:px-5 pt-2 pb-[calc(0.5rem+var(--safe-bottom))] flex items-center justify-between gap-2">
+      <button id="btn-prev-page" class="mono-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
+        </svg>
+        <span>Precedente</span>
+      </button>
+
+      <!-- Controlli Zoom & Slider Pagina -->
+      <div class="flex-1 max-w-xl flex items-center gap-2 sm:gap-3">
+        <input id="reader-page-slider" type="range" min="1" max="1" value="1" class="flex-1 h-1.5 rounded-lg cursor-pointer accent-neutral-900 dark:accent-neutral-100" />
+
+        <div class="hidden sm:flex items-center gap-1 border-l pl-3" style="border-color: var(--border-line)">
+          <button id="btn-zoom-out" class="mono-btn w-7 h-7 rounded text-xs font-bold" title="Riduci Zoom">-</button>
+          <button id="btn-zoom-fit" class="mono-btn px-2 h-7 rounded text-[11px] font-semibold" title="Adatta a pagina / larghezza">Adatta</button>
+          <button id="btn-zoom-in" class="mono-btn w-7 h-7 rounded text-xs font-bold" title="Aumenta Zoom">+</button>
+        </div>
+      </div>
+
+      <button id="btn-next-page" class="mono-btn px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1">
+        <span>Successiva</span>
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" />
+        </svg>
+      </button>
+    </footer>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- MODALI MONOCROMATICHE (Nuova Cartella, Rinomina, Conferma, Pedale)    -->
+  <!-- ===================================================================== -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 bg-black/60 z-50"></div>
+
+  <!-- Modale Input Testo (Crea Cartella / Rinomina Cartella / Rinomina Brano) -->
+  <div id="modal-prompt" class="hidden fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[92%] max-w-sm rounded-xl border p-5 z-50 shadow-2xl mono-surface">
+    <h3 id="prompt-title" class="text-base font-bold">Nuova Cartella</h3>
+    <p id="prompt-desc" class="text-xs mt-1" style="color: var(--text-muted)">Inserisci un nome per organizzare i tuoi spartiti</p>
+    <input id="prompt-input" type="text" class="mt-3.5 w-full px-3.5 py-2.5 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)" />
+    <div class="mt-4 flex justify-end gap-2">
+      <button class="close-modals mono-btn px-3.5 py-2 rounded-lg text-xs font-semibold">Annulla</button>
+      <button id="btn-prompt-confirm" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Conferma</button>
+    </div>
+  </div>
+
+  <!-- Modale Conferma Azione -->
+  <div id="modal-confirm" class="hidden fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[92%] max-w-sm rounded-xl border p-5 z-50 shadow-2xl mono-surface">
+    <h3 id="confirm-title" class="text-base font-bold">Conferma</h3>
+    <p id="confirm-desc" class="text-xs mt-1.5 leading-relaxed" style="color: var(--text-secondary)"></p>
+    <div class="mt-5 flex justify-end gap-2">
+      <button class="close-modals mono-btn px-3.5 py-2 rounded-lg text-xs font-semibold">Annulla</button>
+      <button id="btn-confirm-yes" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Procedi</button>
+    </div>
+  </div>
+
+  <!-- Modale Test Pedale Bluetooth -->
+  <div id="modal-pedal" class="hidden fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[92%] max-w-md rounded-xl border p-5 z-50 shadow-2xl mono-surface">
+    <div class="flex items-center justify-between">
+      <h3 class="text-base font-bold">Test Pedale Bluetooth</h3>
+      <button class="close-modals mono-btn px-2.5 py-1 rounded-md text-xs font-bold">&times;</button>
+    </div>
+    <p class="text-xs mt-1.5 leading-relaxed" style="color: var(--text-secondary)">
+      Premi un pulsante sul pedale Bluetooth collegato all'iPad (AirTurn, iRig BlueTurn, PageFlip, Donner) per verificare il segnale ricevuto:
+    </p>
+    <div class="mt-4 p-4 rounded-lg border text-center mono-subtle">
+      <div class="text-[10px] uppercase tracking-wider font-semibold" style="color: var(--text-muted)">Ultimo segnale rilevato</div>
+      <div id="pedal-test-key" class="text-lg font-mono font-bold mt-1">In attesa di pressione...</div>
+      <div id="pedal-test-result" class="text-xs mt-1 h-4" style="color: var(--text-secondary)"></div>
+    </div>
+    <div class="mt-4 grid grid-cols-2 gap-2 text-xs">
+      <div class="p-2.5 rounded-lg border mono-subtle">
+        <span class="font-bold block">Pagina Avanti:</span>
+        <span style="color: var(--text-secondary)">Freccia Destra / Giù, PageDown, Spazio, Invio</span>
+      </div>
+      <div class="p-2.5 rounded-lg border mono-subtle">
+        <span class="font-bold block">Pagina Indietro:</span>
+        <span style="color: var(--text-secondary)">Freccia Sinistra / Su, PageUp, Backspace</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notifica Discreta -->
+  <div id="toast-notification" class="pointer-events-none fixed bottom-20 left-1/2 -translate-x-1/2 z-50 opacity-0 transition-opacity duration-200 px-4 py-2 rounded-lg text-xs font-semibold shadow-lg mono-btn-solid">
+    Messaggio
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- LOGICA JAVASCRIPT APPLICAZIONE                                        -->
+  <!-- ===================================================================== -->
+  <script>
+    'use strict';
+
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    // Manifest PWA inline monocromatico
+    (function registerInlineManifest() {
+      const manifest = {
+        name: 'Leggio PDF',
+        short_name: 'Leggio PDF',
+        start_url: '.',
+        display: 'standalone',
+        background_color: '#FFFFFF',
+        theme_color: '#0A0A0A',
+        icons: [{
+          src: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" rx="36" fill="#0A0A0A"/><text x="96" y="122" font-family="sans-serif" font-size="76" font-weight="bold" fill="#FFFFFF" text-anchor="middle">LP</text></svg>'),
+          sizes: '192x192',
+          type: 'image/svg+xml'
+        }]
+      };
+      const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+      document.getElementById('pwa-manifest').href = URL.createObjectURL(blob);
+    })();
+
+    // =========================================================================
+    // DATABASE INDEXEDDB (Cartelle, Spartiti PDF, Annotazioni per pagina)
+    // =========================================================================
+    const DB_NAME = 'LeggioPDF_Monochrome_DB';
+    const DB_VERSION = 1;
+    let db = null;
+
+    function initDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const d = e.target.result;
+          if (!d.objectStoreNames.contains('folders')) {
+            d.createObjectStore('folders', { keyPath: 'id' });
+          }
+          if (!d.objectStoreNames.contains('scores')) {
+            d.createObjectStore('scores', { keyPath: 'id' });
+          }
+          if (!d.objectStoreNames.contains('annotations')) {
+            d.createObjectStore('annotations', { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = (e) => {
+          db = e.target.result;
+          resolve(db);
+        };
+        req.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    function dbPut(store, item) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(store, 'readwrite');
+        tx.objectStore(store).put(item);
+        tx.oncomplete = () => resolve();
+        tx.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    function dbGet(store, key) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(store, 'readonly');
+        const req = tx.objectStore(store).get(key);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    function dbGetAll(store) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(store, 'readonly');
+        const req = tx.objectStore(store).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    function dbDelete(store, key) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(store, 'readwrite');
+        tx.objectStore(store).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    // =========================================================================
+    // STATO APPLICATIVO
+    // =========================================================================
+    const state = {
+      folders: [],
+      scores: [],
+      activeFilter: 'all',     // 'all' | 'favorites' | 'uncategorized' | folderId
+      searchQuery: '',
+
+      // Lettore PDF
+      currentScore: null,
+      pdfDoc: null,
+      pageNum: 1,
+      totalPages: 0,
+      zoomMode: 'fit-page',    // 'fit-page' | 'fit-width' | 'custom'
+      customScale: 1.0,
+      isRendering: false,
+      pendingPage: null,
+
+      // Palco & Annotazioni
+      stageMode: false,
+      drawMode: false,
+      pencilOnly: true,
+      tool: 'pen',             // 'pen' | 'highlighter' | 'eraser' | 'stamp'
+      strokeSize: 2,
+      activeStamp: null,
+      strokes: [],
+      currentStroke: null,
+      isDrawing: false
+    };
+
+    const pdfCanvas = document.getElementById('pdf-canvas');
+    const pdfCtx = pdfCanvas.getContext('2d');
+    const drawCanvas = document.getElementById('draw-canvas');
+    const drawCtx = drawCanvas.getContext('2d');
+    const sheetWrapper = document.getElementById('sheet-wrapper');
+
+    // =========================================================================
+    // GESTIONE TEMA CHIARO / SCURO (MONOCROMATICO)
+    // =========================================================================
+    function applyTheme(isDark) {
+      document.documentElement.classList.toggle('dark', isDark);
+      localStorage.setItem('leggio_theme', isDark ? 'dark' : 'light');
+      document.getElementById('meta-theme-color').setAttribute('content', isDark ? '#0A0A0A' : '#FFFFFF');
+
+      document.querySelectorAll('.icon-sun').forEach((el) => el.classList.toggle('hidden', !isDark));
+      document.querySelectorAll('.icon-moon').forEach((el) => el.classList.toggle('hidden', isDark));
+    }
+
+    function toggleTheme() {
+      const isDark = !document.documentElement.classList.contains('dark');
+      applyTheme(isDark);
+    }
+
+    document.getElementById('btn-theme-toggle-lib').addEventListener('click', toggleTheme);
+    document.getElementById('btn-theme-toggle-reader').addEventListener('click', toggleTheme);
+
+    // =========================================================================
+    // NORMALIZZAZIONE RICERCA (Case-insensitive & Accent-insensitive)
+    // =========================================================================
+    function normalizeText(str) {
+      return (str || '')
+        .toString()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+    }
+
+    // =========================================================================
+    // GESTIONE CARTELLE & IMPORTAZIONE FILE / CARTELLE DA DISPOSITIVO
+    // =========================================================================
+    async function refreshLibraryData() {
+      state.folders = await dbGetAll('folders');
+      state.folders.sort((a, b) => a.name.localeCompare(b.name, 'it', { sensitivity: 'base' }));
+      state.scores = await dbGetAll('scores');
+      state.scores.sort((a, b) => a.title.localeCompare(b.title, 'it', { sensitivity: 'base' }));
+      renderLibraryUI();
+    }
+
+    async function ensureFolderByName(name) {
+      const cleanName = name.trim();
+      if (!cleanName) return null;
+      const existing = state.folders.find(
+        (f) => normalizeText(f.name) === normalizeText(cleanName)
+      );
+      if (existing) return existing.id;
+
+      const newFolder = {
+        id: 'folder_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        name: cleanName,
+        createdAt: Date.now()
+      };
+      await dbPut('folders', newFolder);
+      state.folders.push(newFolder);
+      return newFolder.id;
+    }
+
+    // Importazione PDF singoli/multipli nella cartella attualmente selezionata
+    document.getElementById('input-import-files').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []).filter(
+        (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+      );
+      e.target.value = '';
+      if (files.length === 0) {
+        showToast('Nessun file PDF valido selezionato');
+        return;
+      }
+
+      const targetFolderId = !['all', 'favorites', 'uncategorized'].includes(state.activeFilter)
+        ? state.activeFilter
+        : null;
+
+      let importedCount = 0;
+      for (const file of files) {
+        const buffer = await file.arrayBuffer();
+        const score = {
+          id: 'score_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          title: file.name.replace(/\.pdf$/i, ''),
+          folderId: targetFolderId,
+          data: buffer,
+          lastPage: 1,
+          bookmarks: [],
+          updatedAt: Date.now()
+        };
+        await dbPut('scores', score);
+        importedCount++;
+      }
+
+      await refreshLibraryData();
+      showToast(`Importati ${importedCount} spartit${importedCount === 1 ? 'o' : 'i'}`);
+    });
+
+    // Importazione intera Cartella (rileva struttura cartelle tramite webkitRelativePath)
+    document.getElementById('input-import-folder').addEventListener('change', async (e) => {
+      const allFiles = Array.from(e.target.files || []);
+      e.target.value = '';
+
+      const pdfFiles = allFiles.filter(
+        (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+      );
+
+      if (pdfFiles.length === 0) {
+        showToast('Nessun file PDF trovato nella cartella');
+        return;
+      }
+
+      showToast('Importazione cartella in corso...');
+      let importedCount = 0;
+      let firstCreatedFolderId = null;
+
+      for (const file of pdfFiles) {
+        // Esempio webkitRelativePath: "Chitarra Classica/Tarrega/Recuerdos.pdf"
+        const relPath = file.webkitRelativePath || '';
+        const parts = relPath.split('/').filter(Boolean);
+        let folderName = null;
+
+        if (parts.length >= 2) {
+          // Usa la sottocartella diretta del file se presente, altrimenti la cartella radice
+          folderName = parts.length > 2 ? parts[parts.length - 2] : parts[0];
+        }
+
+        const folderId = folderName ? await ensureFolderByName(folderName) : null;
+        if (folderId && !firstCreatedFolderId) {
+          firstCreatedFolderId = folderId;
+        }
+
+        const buffer = await file.arrayBuffer();
+        const score = {
+          id: 'score_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          title: file.name.replace(/\.pdf$/i, ''),
+          folderId,
+          data: buffer,
+          lastPage: 1,
+          bookmarks: [],
+          updatedAt: Date.now()
+        };
+        await dbPut('scores', score);
+        importedCount++;
+      }
+
+      if (firstCreatedFolderId) {
+        state.activeFilter = firstCreatedFolderId;
+      }
+      await refreshLibraryData();
+      showToast(`Importati ${importedCount} PDF dalla cartella`);
+    });
+
+    // Crea Nuova Cartella
+    document.getElementById('btn-new-folder').addEventListener('click', () => {
+      openPromptModal(
+        'Nuova Cartella',
+        'Es. Studi, Repertorio Concerto, Bach, Tarrega...',
+        '',
+        async (name) => {
+          const id = await ensureFolderByName(name);
+          if (id) {
+            state.activeFilter = id;
+            await refreshLibraryData();
+            showToast(`Cartella "${name}" creata`);
+          }
+        }
+      );
+    });
+
+    // Rinomina / Elimina Cartella attiva
+    document.getElementById('btn-rename-current-folder').addEventListener('click', () => {
+      const folder = state.folders.find((f) => f.id === state.activeFilter);
+      if (!folder) return;
+      openPromptModal('Rinomina Cartella', 'Nuovo nome per la cartella:', folder.name, async (newName) => {
+        folder.name = newName;
+        await dbPut('folders', folder);
+        await refreshLibraryData();
+        showToast('Cartella rinominata');
+      });
+    });
+
+    document.getElementById('btn-delete-current-folder').addEventListener('click', () => {
+      const folder = state.folders.find((f) => f.id === state.activeFilter);
+      if (!folder) return;
+      openConfirmModal(
+        'Elimina Cartella',
+        `Vuoi eliminare la cartella "${folder.name}"? Gli spartiti al suo interno non verranno cancellati ma spostati in "Senza cartella".`,
+        async () => {
+          for (const sc of state.scores) {
+            if (sc.folderId === folder.id) {
+              sc.folderId = null;
+              await dbPut('scores', sc);
+            }
+          }
+          await dbDelete('folders', folder.id);
+          state.activeFilter = 'all';
+          await refreshLibraryData();
+          showToast('Cartella eliminata');
+        }
+      );
+    });
+
+    // =========================================================================
+    // RENDERING INTERFACCIA LIBRERIA (Sidebar, Ricerca & Sezioni Separate)
+    // =========================================================================
+    function renderLibraryUI() {
+      // 1. Aggiorna contatori sidebar
+      document.getElementById('count-all').textContent = state.scores.length;
+      document.getElementById('count-favorites').textContent = state.scores.filter(
+        (s) => s.bookmarks && s.bookmarks.length > 0
+      ).length;
+      document.getElementById('count-uncategorized').textContent = state.scores.filter(
+        (s) => !s.folderId
+      ).length;
+
+      // Stile attivo sulle voci sistematiche
+      document.querySelectorAll('.nav-folder-btn').forEach((btn) => {
+        const isActive = btn.dataset.filter === state.activeFilter;
+        btn.style.backgroundColor = isActive ? 'var(--accent-solid)' : 'transparent';
+        btn.style.color = isActive ? 'var(--accent-solid-text)' : 'var(--text-primary)';
+      });
+
+      // 2. Renderizza elenco cartelle utente nella sidebar
+      const foldersContainer = document.getElementById('custom-folders-list');
+      foldersContainer.innerHTML = '';
+
+      if (state.folders.length === 0) {
+        foldersContainer.innerHTML = `<p class="px-3 py-2 text-xs" style="color: var(--text-muted)">Nessuna cartella creata</p>`;
+      } else {
+        state.folders.forEach((folder) => {
+          const count = state.scores.filter((s) => s.folderId === folder.id).length;
+          const isActive = state.activeFilter === folder.id;
+
+          const btn = document.createElement('button');
+          btn.className = 'folder-drop-target w-full px-3 py-2.5 rounded-lg text-sm font-medium flex items-center justify-between transition text-left';
+          btn.dataset.dropFolder = folder.id;
+          btn.style.backgroundColor = isActive ? 'var(--accent-solid)' : 'transparent';
+          btn.style.color = isActive ? 'var(--accent-solid-text)' : 'var(--text-primary)';
+
+          btn.innerHTML = `
+            <span class="flex items-center gap-2.5 truncate pr-2">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" />
+              </svg>
+              <span class="truncate">${folder.name}</span>
+            </span>
+            <span class="text-xs font-semibold px-2 py-0.5 rounded-full shrink-0">${count}</span>
+          `;
+
+          btn.addEventListener('click', () => {
+            state.activeFilter = folder.id;
+            closeMobileSidebar();
+            renderLibraryUI();
+          });
+
+          setupFolderDropZone(btn, folder.id);
+          foldersContainer.appendChild(btn);
+        });
+      }
+
+      // Attiva drop anche su "Senza cartella"
+      const uncatBtn = document.querySelector('[data-filter="uncategorized"]');
+      setupFolderDropZone(uncatBtn, null);
+
+      // 3. Filtra gli spartiti in base a cartella selezionata e ricerca istantanea
+      const normQuery = normalizeText(state.searchQuery);
+      const folderMap = new Map(state.folders.map((f) => [f.id, f.name]));
+
+      let filtered = state.scores.filter((sc) => {
+        // Filtro cartella
+        if (!normQuery) {
+          if (state.activeFilter === 'favorites' && !(sc.bookmarks && sc.bookmarks.length > 0)) return false;
+          if (state.activeFilter === 'uncategorized' && sc.folderId) return false;
+          if (!['all', 'favorites', 'uncategorized'].includes(state.activeFilter) && sc.folderId !== state.activeFilter) {
+            return false;
+          }
+        }
+        // Filtro ricerca (cerca sia nel titolo che nel nome cartella)
+        if (normQuery) {
+          const titleNorm = normalizeText(sc.title);
+          const folderNameNorm = normalizeText(folderMap.get(sc.folderId) || 'Senza cartella');
+          return titleNorm.includes(normQuery) || folderNameNorm.includes(normQuery);
+        }
+        return true;
+      });
+
+      // Aggiorna intestazione sezione
+      const titleEl = document.getElementById('library-section-title');
+      const subEl = document.getElementById('library-section-subtitle');
+      const folderActionsEl = document.getElementById('active-folder-actions');
+
+      if (normQuery) {
+        titleEl.textContent = `Risultati ricerca: "${state.searchQuery}"`;
+        folderActionsEl.classList.add('hidden');
+      } else if (state.activeFilter === 'all') {
+        titleEl.textContent = 'Tutti gli spartiti';
+        folderActionsEl.classList.add('hidden');
+      } else if (state.activeFilter === 'favorites') {
+        titleEl.textContent = 'Spartiti con pagine preferite';
+        folderActionsEl.classList.add('hidden');
+      } else if (state.activeFilter === 'uncategorized') {
+        titleEl.textContent = 'Senza cartella';
+        folderActionsEl.classList.add('hidden');
+      } else {
+        const fObj = state.folders.find((f) => f.id === state.activeFilter);
+        titleEl.textContent = fObj ? fObj.name : 'Cartella';
+        folderActionsEl.classList.remove('hidden');
+      }
+
+      subEl.textContent = `${filtered.length} spartit${filtered.length === 1 ? 'o' : 'i'}`;
+
+      // 4. Renderizza le schede raggruppate per sezione (quando in vista "Tutti" o Ricerca)
+      const contentArea = document.getElementById('library-content-area');
+      contentArea.innerHTML = '';
+
+      if (filtered.length === 0) {
+        contentArea.innerHTML = `
+          <div class="rounded-xl border p-10 text-center mono-surface">
+            <p class="text-sm font-semibold">Nessuno spartito trovato</p>
+            <p class="text-xs mt-1" style="color: var(--text-muted)">
+              ${normQuery ? 'Prova a cercare con un altro termine o svuota il filtro.' : 'Importa una cartella o dei file PDF per iniziare.'}
+            </p>
+          </div>
+        `;
+        return;
+      }
+
+      const shouldGroupByFolder = state.activeFilter === 'all' || Boolean(normQuery);
+
+      if (shouldGroupByFolder) {
+        // Raggruppa per cartella in ordine alfabetico + sezione "Senza cartella" in fondo
+        const groups = [];
+        for (const f of state.folders) {
+          const items = filtered.filter((s) => s.folderId === f.id);
+          if (items.length > 0) {
+            groups.push({ label: f.name, items });
+          }
+        }
+        const uncategorizedItems = filtered.filter((s) => !s.folderId);
+        if (uncategorizedItems.length > 0) {
+          groups.push({ label: 'Senza cartella', items: uncategorizedItems });
+        }
+
+        groups.forEach((group) => {
+          const section = document.createElement('div');
+          section.className = 'space-y-3';
+          section.innerHTML = `
+            <div class="flex items-center gap-3">
+              <h3 class="text-xs font-bold uppercase tracking-wider" style="color: var(--text-secondary)">
+                ${group.label} (${group.items.length})
+              </h3>
+              <div class="flex-1 h-px" style="background-color: var(--border-line)"></div>
+            </div>
+          `;
+          const grid = createScoreCardsGrid(group.items);
+          section.appendChild(grid);
+          contentArea.appendChild(section);
+        });
+      } else {
+        contentArea.appendChild(createScoreCardsGrid(filtered));
+      }
+    }
+
+    function createScoreCardsGrid(scoresList) {
+      const grid = document.createElement('div');
+      grid.className = 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3';
+
+      scoresList.forEach((score) => {
+        const card = document.createElement('div');
+        card.className = 'mono-surface rounded-xl border p-4 flex flex-col justify-between gap-3 transition hover:shadow-sm';
+        card.draggable = true;
+
+        // Drag & Drop verso cartella nella sidebar
+        card.addEventListener('dragstart', (e) => {
+          e.dataTransfer.setData('text/plain', score.id);
+        });
+
+        const favCount = score.bookmarks ? score.bookmarks.length : 0;
+
+        // Costruisci opzioni menu spostamento cartella
+        let folderOptions = `<option value="">Senza cartella</option>`;
+        state.folders.forEach((f) => {
+          folderOptions += `<option value="${f.id}" ${score.folderId === f.id ? 'selected' : ''}>${f.name}</option>`;
+        });
+
+        card.innerHTML = `
+          <div class="cursor-pointer open-trigger flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <h4 class="font-bold text-sm leading-snug line-clamp-2">${score.title}</h4>
+              <div class="flex items-center gap-2 mt-1.5 text-xs" style="color: var(--text-muted)">
+                <span>Ultima pag. ${score.lastPage || 1}</span>
+                ${favCount > 0 ? `<span>&bull; &#9733; ${favCount} preferit${favCount === 1 ? 'a' : 'e'}</span>` : ''}
+              </div>
+            </div>
+            <span class="mono-btn-solid px-2.5 py-1 rounded-md text-[11px] font-semibold shrink-0">Apri</span>
+          </div>
+
+          <div class="pt-2.5 border-t flex items-center justify-between gap-2" style="border-color: var(--border-line)">
+            <select class="move-folder-select text-xs px-2 py-1.5 rounded-md border flex-1 min-w-0 focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)" title="Sposta in cartella">
+              ${folderOptions}
+            </select>
+
+            <div class="flex items-center gap-1 shrink-0">
+              <button class="rename-btn mono-btn p-1.5 rounded-md" title="Rinomina spartito">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z" />
+                </svg>
+              </button>
+              <button class="delete-btn mono-btn p-1.5 rounded-md" title="Elimina spartito">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        `;
+
+        card.querySelector('.open-trigger').addEventListener('click', () => openScoreInReader(score.id));
+
+        card.querySelector('.move-folder-select').addEventListener('change', async (e) => {
+          score.folderId = e.target.value || null;
+          await dbPut('scores', score);
+          await refreshLibraryData();
+          showToast('Spartito spostato');
+        });
+
+        card.querySelector('.rename-btn').addEventListener('click', () => {
+          openPromptModal('Rinomina Spartito', 'Modifica il titolo dello spartito:', score.title, async (newTitle) => {
+            score.title = newTitle;
+            await dbPut('scores', score);
+            await refreshLibraryData();
+            showToast('Titolo aggiornato');
+          });
+        });
+
+        card.querySelector('.delete-btn').addEventListener('click', () => {
+          openConfirmModal(
+            'Elimina Spartito',
+            `Vuoi eliminare definitivamente "${score.title}" e tutte le sue annotazioni?`,
+            async () => {
+              await dbDelete('scores', score.id);
+              const allAnn = await dbGetAll('annotations');
+              for (const a of allAnn) {
+                if (a.scoreId === score.id) await dbDelete('annotations', a.key);
+              }
+              if (state.currentScore && state.currentScore.id === score.id) {
+                state.currentScore = null;
+                state.pdfDoc = null;
+                document.getElementById('btn-resume-active').classList.add('hidden');
+              }
+              await refreshLibraryData();
+              showToast('Spartito eliminato');
+            }
+          );
+        });
+
+        grid.appendChild(card);
+      });
+
+      return grid;
+    }
+
+    function setupFolderDropZone(element, targetFolderId) {
+      if (!element || element.dataset.dropBound) return;
+      element.dataset.dropBound = '1';
+
+      element.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        element.classList.add('drag-over');
+      });
+      element.addEventListener('dragleave', () => {
+        element.classList.remove('drag-over');
+      });
+      element.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        element.classList.remove('drag-over');
+        const scoreId = e.dataTransfer.getData('text/plain');
+        const score = state.scores.find((s) => s.id === scoreId);
+        if (score && score.folderId !== targetFolderId) {
+          score.folderId = targetFolderId;
+          await dbPut('scores', score);
+          await refreshLibraryData();
+          showToast('Spartito spostato nella cartella');
+        }
+      });
+    }
+
+    // Eventi Filtro Sidebar & Ricerca Istantanea
+    document.querySelectorAll('.nav-folder-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.activeFilter = btn.dataset.filter;
+        closeMobileSidebar();
+        renderLibraryUI();
+      });
+    });
+
+    const searchInput = document.getElementById('library-search-input');
+    const clearSearchBtn = document.getElementById('btn-clear-search');
+
+    searchInput.addEventListener('input', () => {
+      state.searchQuery = searchInput.value;
+      clearSearchBtn.classList.toggle('hidden', state.searchQuery.length === 0);
+      renderLibraryUI();
+    });
+
+    clearSearchBtn.addEventListener('click', () => {
+      state.searchQuery = '';
+      searchInput.value = '';
+      clearSearchBtn.classList.add('hidden');
+      searchInput.focus();
+      renderLibraryUI();
+    });
+
+    // Sidebar mobile
+    function closeMobileSidebar() {
+      document.getElementById('library-sidebar').classList.add('-translate-x-full');
+      document.getElementById('sidebar-backdrop').classList.add('hidden');
+    }
+
+    document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
+      document.getElementById('library-sidebar').classList.remove('-translate-x-full');
+      document.getElementById('sidebar-backdrop').classList.remove('hidden');
+    });
+    document.getElementById('sidebar-backdrop').addEventListener('click', closeMobileSidebar);
+
+    // =========================================================================
+    // LETTORE PDF FULL SCREEN & MODALITÀ PALCO
+    // =========================================================================
+    async function openScoreInReader(scoreId) {
+      const score = await dbGet('scores', scoreId);
+      if (!score) return;
+
+      state.currentScore = score;
+      const loadingTask = pdfjsLib.getDocument({ data: score.data.slice(0) });
+      state.pdfDoc = await loadingTask.promise;
+      state.totalPages = state.pdfDoc.numPages;
+
+      document.getElementById('reader-doc-title').textContent = score.title;
+      const folderObj = state.folders.find((f) => f.id === score.folderId);
+      const badgeEl = document.getElementById('reader-folder-badge');
+      if (folderObj) {
+        badgeEl.textContent = folderObj.name;
+        badgeEl.classList.remove('hidden');
+      } else {
+        badgeEl.classList.add('hidden');
+      }
+
+      document.getElementById('view-library').classList.add('hidden');
+      document.getElementById('view-reader').classList.remove('hidden');
+      document.getElementById('btn-resume-active').classList.remove('hidden');
+
+      const startPage = Math.min(score.lastPage || 1, state.totalPages);
+      await renderPage(startPage);
+    }
+
+    document.getElementById('btn-back-library').addEventListener('click', async () => {
+      toggleStageMode(false);
+      document.getElementById('popover-bookmarks').classList.add('hidden');
+      document.getElementById('view-reader').classList.add('hidden');
+      document.getElementById('view-library').classList.remove('hidden');
+      await refreshLibraryData();
+    });
+
+    document.getElementById('btn-resume-active').addEventListener('click', () => {
+      if (state.currentScore) {
+        document.getElementById('view-library').classList.add('hidden');
+        document.getElementById('view-reader').classList.remove('hidden');
+        renderPage(state.pageNum);
+      }
+    });
+
+    async function renderPage(num) {
+      if (!state.pdfDoc) return;
+      if (state.isRendering) {
+        state.pendingPage = num;
+        return;
+      }
+      state.isRendering = true;
+      state.pageNum = num;
+
+      try {
+        const page = await state.pdfDoc.getPage(num);
+        const unscaled = page.getViewport({ scale: 1 });
+        const viewportEl = document.getElementById('stage-viewport');
+
+        const pad = state.stageMode ? 8 : 24;
+        const availW = viewportEl.clientWidth - pad;
+        const availH = viewportEl.clientHeight - pad;
+
+        let cssScale = 1;
+        if (state.zoomMode === 'fit-page') {
+          cssScale = Math.min(availW / unscaled.width, availH / unscaled.height);
+        } else if (state.zoomMode === 'fit-width') {
+          cssScale = availW / unscaled.width;
+        } else {
+          cssScale = state.customScale;
+        }
+
+        const displayW = Math.floor(unscaled.width * cssScale);
+        const displayH = Math.floor(unscaled.height * cssScale);
+
+        sheetWrapper.style.width = `${displayW}px`;
+        sheetWrapper.style.height = `${displayH}px`;
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        pdfCanvas.width = Math.floor(displayW * dpr);
+        pdfCanvas.height = Math.floor(displayH * dpr);
+        drawCanvas.width = Math.floor(displayW * dpr);
+        drawCanvas.height = Math.floor(displayH * dpr);
+
+        await page.render({
+          canvasContext: pdfCtx,
+          viewport: page.getViewport({ scale: cssScale * dpr })
+        }).promise;
+
+        await loadPageAnnotations();
+        redrawAnnotations();
+        updateReaderControls();
+
+        if (state.currentScore) {
+          state.currentScore.lastPage = num;
+          await dbPut('scores', state.currentScore);
+        }
+      } finally {
+        state.isRendering = false;
+        if (state.pendingPage !== null) {
+          const next = state.pendingPage;
+          state.pendingPage = null;
+          renderPage(next);
+        }
+      }
+    }
+
+    function goToPage(num) {
+      if (!state.pdfDoc) return;
+      const target = Math.max(1, Math.min(state.totalPages, num));
+      if (target !== state.pageNum) {
+        renderPage(target);
+      }
+    }
+
+    function nextPage() {
+      if (state.pdfDoc && state.pageNum < state.totalPages) {
+        goToPage(state.pageNum + 1);
+      }
+    }
+
+    function prevPage() {
+      if (state.pdfDoc && state.pageNum > 1) {
+        goToPage(state.pageNum - 1);
+      }
+    }
+
+    function updateReaderControls() {
+      document.getElementById('reader-page-info').textContent = `Pagina ${state.pageNum} / ${state.totalPages}`;
+      const slider = document.getElementById('reader-page-slider');
+      slider.max = state.totalPages;
+      slider.value = state.pageNum;
+
+      document.getElementById('btn-prev-page').disabled = state.pageNum <= 1;
+      document.getElementById('btn-next-page').disabled = state.pageNum >= state.totalPages;
+
+      updateStarButtonUI();
+    }
+
+    // Zoom Controls
+    document.getElementById('btn-zoom-in').addEventListener('click', () => {
+      const currentW = sheetWrapper.clientWidth || 600;
+      state.zoomMode = 'custom';
+      state.customScale = (currentW / 595) * 1.15;
+      renderPage(state.pageNum);
+    });
+
+    document.getElementById('btn-zoom-out').addEventListener('click', () => {
+      const currentW = sheetWrapper.clientWidth || 600;
+      state.zoomMode = 'custom';
+      state.customScale = Math.max(0.4, (currentW / 595) * 0.85);
+      renderPage(state.pageNum);
+    });
+
+    document.getElementById('btn-zoom-fit').addEventListener('click', () => {
+      state.zoomMode = state.zoomMode === 'fit-page' ? 'fit-width' : 'fit-page';
+      renderPage(state.pageNum);
+      showToast(state.zoomMode === 'fit-width' ? 'Adattato alla larghezza' : 'Adattato a pagina intera');
+    });
+
+    // Modalità Palco & Full Screen
+    function toggleStageMode(force = null) {
+      state.stageMode = force !== null ? force : !state.stageMode;
+      document.body.classList.toggle('stage-mode', state.stageMode);
+      setTimeout(() => {
+        if (state.pdfDoc) renderPage(state.pageNum);
+      }, 150);
+    }
+
+    document.getElementById('btn-reader-fullscreen').addEventListener('click', async () => {
+      try {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+      } catch (e) {}
+      toggleStageMode(true);
+      showToast('Schermo intero attivo — tocca il centro per mostrare i controlli');
+    });
+
+    // =========================================================================
+    // PAGINE PREFERITE NEL LETTORE
+    // =========================================================================
+    function updateStarButtonUI() {
+      const starBtn = document.getElementById('btn-reader-star');
+      const countBadge = document.getElementById('reader-bm-count');
+      const bms = state.currentScore?.bookmarks || [];
+      const isFav = bms.includes(state.pageNum);
+
+      starBtn.innerHTML = isFav ? '&#9733;' : '&#9734;';
+      if (isFav) {
+        starBtn.className = 'mono-btn-solid px-2.5 py-2 rounded-lg text-base leading-none font-bold';
+      } else {
+        starBtn.className = 'mono-btn px-2.5 py-2 rounded-lg text-base leading-none font-bold';
+      }
+
+      countBadge.textContent = bms.length;
+    }
+
+    document.getElementById('btn-reader-star').addEventListener('click', async () => {
+      if (!state.currentScore) return;
+      const bms = state.currentScore.bookmarks || [];
+      const idx = bms.indexOf(state.pageNum);
+      if (idx >= 0) {
+        bms.splice(idx, 1);
+        showToast(`Pagina ${state.pageNum} rimossa dalle preferite`);
+      } else {
+        bms.push(state.pageNum);
+        bms.sort((a, b) => a - b);
+        showToast(`Pagina ${state.pageNum} aggiunta alle preferite`);
+      }
+      state.currentScore.bookmarks = bms;
+      await dbPut('scores', state.currentScore);
+      updateStarButtonUI();
+    });
+
+    document.getElementById('btn-reader-bookmarks').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const pop = document.getElementById('popover-bookmarks');
+      const isHidden = pop.classList.contains('hidden');
+      if (isHidden) {
+        const list = document.getElementById('reader-bookmarks-list');
+        const bms = state.currentScore?.bookmarks || [];
+        list.innerHTML = '';
+        if (bms.length === 0) {
+          list.innerHTML = `<div class="px-2.5 py-3 text-xs text-center" style="color: var(--text-muted)">Nessuna pagina preferita.<br/>Tocca &#9734; per aggiungerla.</div>`;
+        } else {
+          bms.forEach((p) => {
+            const item = document.createElement('button');
+            item.className = `w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between ${
+              p === state.pageNum ? 'mono-btn-solid' : 'mono-btn'
+            }`;
+            item.innerHTML = `<span>&#9733; Pagina ${p}</span><span>Vai &rarr;</span>`;
+            item.addEventListener('click', () => {
+              goToPage(p);
+              pop.classList.add('hidden');
+            });
+            list.appendChild(item);
+          });
+        }
+        pop.classList.remove('hidden');
+      } else {
+        pop.classList.add('hidden');
+      }
+    });
+
+    document.addEventListener('click', (e) => {
+      const pop = document.getElementById('popover-bookmarks');
+      if (!pop.classList.contains('hidden') && !e.target.closest('#popover-bookmarks')) {
+        pop.classList.add('hidden');
+      }
+    });
+
+    // =========================================================================
+    // SUPPORTO PEDALE BLUETOOTH
+    // =========================================================================
+    const NEXT_PEDAL_KEYS = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter']);
+    const PREV_PEDAL_KEYS = new Set(['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace']);
+
+    function triggerPedalFlash(text) {
+      const badge = document.getElementById('pedal-flash-badge');
+      badge.textContent = text;
+      badge.classList.remove('pedal-flash-active');
+      void badge.offsetWidth;
+      badge.classList.add('pedal-flash-active');
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+
+      const pedalModalOpen = !document.getElementById('modal-pedal').classList.contains('hidden');
+      const readerVisible = !document.getElementById('view-reader').classList.contains('hidden');
+
+      if (!readerVisible && !pedalModalOpen) return;
+
+      if (NEXT_PEDAL_KEYS.has(e.key)) {
+        e.preventDefault();
+        if (pedalModalOpen) {
+          document.getElementById('pedal-test-key').textContent = `Tasto: "${e.key === ' ' ? 'Spazio' : e.key}"`;
+          document.getElementById('pedal-test-result').textContent = 'Riconosciuto: Pagina Successiva';
+        }
+        if (readerVisible) {
+          nextPage();
+          triggerPedalFlash('Pedale: Avanti');
+        }
+      } else if (PREV_PEDAL_KEYS.has(e.key)) {
+        e.preventDefault();
+        if (pedalModalOpen) {
+          document.getElementById('pedal-test-key').textContent = `Tasto: "${e.key}"`;
+          document.getElementById('pedal-test-result').textContent = 'Riconosciuto: Pagina Precedente';
+        }
+        if (readerVisible) {
+          prevPage();
+          triggerPedalFlash('Pedale: Indietro');
+        }
+      } else if (pedalModalOpen) {
+        document.getElementById('pedal-test-key').textContent = `Tasto: "${e.key}" (${e.code})`;
+        document.getElementById('pedal-test-result').textContent = 'Configura il pedale su Frecce o PageUp/PageDown';
+      }
+    }, { passive: false });
+
+    document.getElementById('btn-reader-pedal').addEventListener('click', () => {
+      document.getElementById('pedal-test-key').textContent = 'In attesa di pressione...';
+      document.getElementById('pedal-test-result').textContent = '';
+      openModal('modal-pedal');
+    });
+
+    // =========================================================================
+    // ANNOTAZIONI CON APPLE PENCIL & TIMBRI CHITARRA CLASSICA
+    // =========================================================================
+    async function loadPageAnnotations() {
+      if (!state.currentScore) return;
+      const key = `${state.currentScore.id}_p${state.pageNum}`;
+      const rec = await dbGet('annotations', key);
+      state.strokes = rec ? rec.strokes : [];
+    }
+
+    async function savePageAnnotations() {
+      if (!state.currentScore) return;
+      const key = `${state.currentScore.id}_p${state.pageNum}`;
+      await dbPut('annotations', {
+        key,
+        scoreId: state.currentScore.id,
+        page: state.pageNum,
+        strokes: state.strokes
+      });
+    }
+
+    function redrawAnnotations() {
+      const w = drawCanvas.width;
+      const h = drawCanvas.height;
+      drawCtx.clearRect(0, 0, w, h);
+      for (const s of state.strokes) renderStroke(s, w, h);
+      if (state.currentStroke) renderStroke(state.currentStroke, w, h);
+    }
+
+    function renderStroke(stroke, w, h) {
+      drawCtx.save();
+
+      if (stroke.type === 'stamp') {
+        const fontSize = Math.max(15, Math.round(w * 0.022));
+        drawCtx.font = `bold ${fontSize}px Inter, Georgia, serif`;
+        drawCtx.fillStyle = '#0A0A0A';
+        drawCtx.textAlign = 'center';
+        drawCtx.textBaseline = 'middle';
+        drawCtx.fillText(stroke.text, stroke.x * w, stroke.y * h);
+        drawCtx.restore();
+        return;
+      }
+
+      if (!stroke.points || stroke.points.length === 0) {
+        drawCtx.restore();
+        return;
+      }
+
+      drawCtx.lineCap = 'round';
+      drawCtx.lineJoin = 'round';
+
+      if (stroke.type === 'eraser') {
+        drawCtx.globalCompositeOperation = 'destination-out';
+        drawCtx.strokeStyle = 'rgba(0,0,0,1)';
+      } else if (stroke.type === 'highlighter') {
+        drawCtx.globalCompositeOperation = 'multiply';
+        drawCtx.globalAlpha = 0.25;
+        drawCtx.strokeStyle = '#525252';
+      } else {
+        drawCtx.globalCompositeOperation = 'source-over';
+        drawCtx.strokeStyle = '#0A0A0A';
+      }
+
+      const scale = w / 800;
+
+      if (stroke.points.length === 1) {
+        const pt = stroke.points[0];
+        drawCtx.fillStyle = stroke.type === 'eraser' ? 'rgba(0,0,0,1)' : '#0A0A0A';
+        drawCtx.beginPath();
+        drawCtx.arc(pt.x * w, pt.y * h, Math.max(1, (stroke.size * scale) / 2), 0, Math.PI * 2);
+        drawCtx.fill();
+      } else {
+        for (let i = 1; i < stroke.points.length; i++) {
+          const p0 = stroke.points[i - 1];
+          const p1 = stroke.points[i];
+          const pressure = stroke.type === 'pen' ? (0.45 + (p1.p || 0.5) * 1.1) : 1;
+          const mult = stroke.type === 'highlighter' ? 3.8 : (stroke.type === 'eraser' ? 4.5 : 1);
+          drawCtx.lineWidth = Math.max(1.2, stroke.size * scale * mult * pressure);
+          drawCtx.beginPath();
+          drawCtx.moveTo(p0.x * w, p0.y * h);
+          drawCtx.lineTo(p1.x * w, p1.y * h);
+          drawCtx.stroke();
+        }
+      }
+
+      drawCtx.restore();
+    }
+
+    function getCanvasCoords(e) {
+      const rect = drawCanvas.getBoundingClientRect();
+      return {
+        x: (e.clientX - rect.left) / rect.width,
+        y: (e.clientY - rect.top) / rect.height,
+        p: e.pressure && e.pressure > 0 ? e.pressure : 0.5
+      };
+    }
+
+    drawCanvas.addEventListener('pointerdown', (e) => {
+      if (!state.drawMode) return;
+      if (state.pencilOnly && e.pointerType === 'touch') return;
+
+      e.preventDefault();
+      drawCanvas.setPointerCapture(e.pointerId);
+      const pt = getCanvasCoords(e);
+
+      if (state.tool === 'stamp' && state.activeStamp) {
+        state.strokes.push({ type: 'stamp', text: state.activeStamp, x: pt.x, y: pt.y });
+        redrawAnnotations();
+        savePageAnnotations();
+        return;
+      }
+
+      state.isDrawing = true;
+      state.currentStroke = {
+        type: state.tool,
+        size: state.strokeSize,
+        points: [pt]
+      };
+      redrawAnnotations();
+    });
+
+    drawCanvas.addEventListener('pointermove', (e) => {
+      if (!state.isDrawing || !state.currentStroke) return;
+      if (state.pencilOnly && e.pointerType === 'touch') return;
+      e.preventDefault();
+      const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+      for (const ev of events) {
+        state.currentStroke.points.push(getCanvasCoords(ev));
+      }
+      redrawAnnotations();
+    });
+
+    function endDrawing() {
+      if (!state.isDrawing) return;
+      state.isDrawing = false;
+      if (state.currentStroke) {
+        state.strokes.push(state.currentStroke);
+        state.currentStroke = null;
+        redrawAnnotations();
+        savePageAnnotations();
+      }
+    }
+
+    drawCanvas.addEventListener('pointerup', endDrawing);
+    drawCanvas.addEventListener('pointercancel', endDrawing);
+
+    // Controlli Palette Annotazioni
+    document.getElementById('btn-reader-draw').addEventListener('click', () => {
+      state.drawMode = !state.drawMode;
+      const palette = document.getElementById('annotation-palette');
+      const btn = document.getElementById('btn-reader-draw');
+      palette.classList.toggle('hidden', !state.drawMode);
+      btn.className = state.drawMode
+        ? 'mono-btn-solid px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5'
+        : 'mono-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5';
+    });
+
+    document.getElementById('btn-pencil-only').addEventListener('click', () => {
+      state.pencilOnly = !state.pencilOnly;
+      const btn = document.getElementById('btn-pencil-only');
+      const lbl = document.getElementById('label-pencil-only');
+      btn.className = state.pencilOnly
+        ? 'w-full py-2 px-1 rounded-lg mono-btn-solid flex flex-col items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-center'
+        : 'w-full py-2 px-1 rounded-lg mono-btn flex flex-col items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-center';
+      lbl.textContent = state.pencilOnly ? 'Solo Pencil' : 'Pencil + Dito';
+      showToast(state.pencilOnly ? 'Solo Apple Pencil attiva' : 'Disegno abilitato anche con le dita');
+    });
+
+    document.querySelectorAll('.tool-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.tool = btn.dataset.tool;
+        state.activeStamp = null;
+        document.querySelectorAll('.tool-btn').forEach((b) => {
+          b.classList.remove('mono-btn-solid');
+          b.classList.add('mono-btn');
+        });
+        document.querySelectorAll('.stamp-btn').forEach((s) => {
+          s.classList.remove('mono-btn-solid');
+          s.classList.add('mono-btn');
+        });
+        btn.classList.remove('mono-btn');
+        btn.classList.add('mono-btn-solid');
+      });
+    });
+
+    document.querySelectorAll('.stamp-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.tool = 'stamp';
+        state.activeStamp = btn.dataset.stamp;
+        document.querySelectorAll('.tool-btn').forEach((b) => {
+          b.classList.remove('mono-btn-solid');
+          b.classList.add('mono-btn');
+        });
+        document.querySelectorAll('.stamp-btn').forEach((s) => {
+          s.classList.remove('mono-btn-solid');
+          s.classList.add('mono-btn');
+        });
+        btn.classList.remove('mono-btn');
+        btn.classList.add('mono-btn-solid');
+        showToast(`Timbro "${state.activeStamp}" pronto`);
+      });
+    });
+
+    document.querySelectorAll('.size-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.strokeSize = Number(btn.dataset.size);
+        document.querySelectorAll('.size-btn').forEach((b) => {
+          b.classList.remove('mono-btn-solid');
+          b.classList.add('mono-btn');
+        });
+        btn.classList.remove('mono-btn');
+        btn.classList.add('mono-btn-solid');
+      });
+    });
+
+    document.getElementById('btn-undo').addEventListener('click', () => {
+      if (state.strokes.length > 0) {
+        state.strokes.pop();
+        redrawAnnotations();
+        savePageAnnotations();
+      }
+    });
+
+    document.getElementById('btn-clear-page').addEventListener('click', () => {
+      if (state.strokes.length === 0) return;
+      openConfirmModal('Pulisci Pagina', 'Cancellare tutte le annotazioni e diteggiature di questa pagina?', () => {
+        state.strokes = [];
+        redrawAnnotations();
+        savePageAnnotations();
+        showToast('Annotazioni rimosse');
+      });
+    });
+
+    // =========================================================================
+    // NAVIGAZIONE TOUCH SUL FOGLIO (Bordi = Pagina, Centro = Palco Full Screen)
+    // =========================================================================
+    let tapX = 0, tapY = 0, tapTime = 0;
+    const stageViewport = document.getElementById('stage-viewport');
+
+    stageViewport.addEventListener('pointerdown', (e) => {
+      if (state.drawMode && (!state.pencilOnly || e.pointerType !== 'touch')) return;
+      tapX = e.clientX;
+      tapY = e.clientY;
+      tapTime = Date.now();
+    });
+
+    stageViewport.addEventListener('pointerup', (e) => {
+      if (state.drawMode && (!state.pencilOnly || e.pointerType !== 'touch')) return;
+      if (Math.abs(e.clientX - tapX) < 14 && Math.abs(e.clientY - tapY) < 14 && Date.now() - tapTime < 320) {
+        const ratio = e.clientX / window.innerWidth;
+        if (ratio < 0.2) prevPage();
+        else if (ratio > 0.8) nextPage();
+        else toggleStageMode();
+      }
+    });
+
+    document.getElementById('btn-prev-page').addEventListener('click', prevPage);
+    document.getElementById('btn-next-page').addEventListener('click', nextPage);
+    document.getElementById('reader-page-slider').addEventListener('input', (e) => {
+      goToPage(Number(e.target.value));
+    });
+
+    // =========================================================================
+    // MODALI & SPARTITO DEMO
+    // =========================================================================
+    let promptCallback = null;
+    let confirmCallback = null;
+
+    function openModal(id) {
+      closeAllModals();
+      document.getElementById('modal-backdrop').classList.remove('hidden');
+      document.getElementById(id).classList.remove('hidden');
+    }
+
+    function closeAllModals() {
+      document.getElementById('modal-backdrop').classList.add('hidden');
+      ['modal-prompt', 'modal-confirm', 'modal-pedal'].forEach((id) => {
+        document.getElementById(id).classList.add('hidden');
+      });
+    }
+
+    function openPromptModal(title, desc, initialValue, onConfirm) {
+      document.getElementById('prompt-title').textContent = title;
+      document.getElementById('prompt-desc').textContent = desc;
+      const inp = document.getElementById('prompt-input');
+      inp.value = initialValue;
+      promptCallback = onConfirm;
+      openModal('modal-prompt');
+      setTimeout(() => inp.focus(), 50);
+    }
+
+    document.getElementById('btn-prompt-confirm').addEventListener('click', async () => {
+      const val = document.getElementById('prompt-input').value.trim();
+      const cb = promptCallback;
+      closeAllModals();
+      if (val && cb) await cb(val);
+    });
+
+    document.getElementById('prompt-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') document.getElementById('btn-prompt-confirm').click();
+    });
+
+    function openConfirmModal(title, desc, onYes) {
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-desc').textContent = desc;
+      confirmCallback = onYes;
+      openModal('modal-confirm');
+    }
+
+    document.getElementById('btn-confirm-yes').addEventListener('click', async () => {
+      const cb = confirmCallback;
+      closeAllModals();
+      if (cb) await cb();
+    });
+
+    document.querySelectorAll('.close-modals').forEach((b) => b.addEventListener('click', closeAllModals));
+    document.getElementById('modal-backdrop').addEventListener('click', closeAllModals);
+
+    // Generatore spartito demo
+    function createDemoPDFBuffer() {
+      const buildPage = (p) => {
+        const lines = [
+          'BT /F1 18 Tf 72 775 Td (Studio in Mi Minore - Chitarra Classica) Tj ET',
+          `BT /F1 10 Tf 72 756 Td (Pagina ${p} di 3 - Spartito di Prova) Tj ET`
+        ];
+        for (let s = 0; s < 4; s++) {
+          const y0 = 695 - s * 165;
+          lines.push('0.15 0.15 0.15 RG 0.7 w');
+          for (let l = 0; l < 5; l++) lines.push(`72 ${y0 - l * 9} m 523 ${y0 - l * 9} l S`);
+          lines.push(`72 ${y0} m 72 ${y0 - 36} l S 523 ${y0} m 523 ${y0 - 36} l S 297 ${y0} m 297 ${y0 - 36} l S`);
+
+          const ty0 = y0 - 60;
+          lines.push('0.45 0.45 0.45 RG 0.5 w');
+          for (let c = 0; c < 6; c++) lines.push(`72 ${ty0 - c * 8} m 523 ${ty0 - c * 8} l S`);
+          lines.push(`72 ${ty0} m 72 ${ty0 - 40} l S 523 ${ty0} m 523 ${ty0 - 40} l S`);
+        }
+        return lines.join('\n');
+      };
+
+      const objs = [
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>',
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+      ];
+      for (let p = 1; p <= 3; p++) {
+        const st = buildPage(p);
+        objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${objs.length + 2} 0 R >>`);
+        objs.push(`<< /Length ${st.length} >>\nstream\n${st}\nendstream`);
+      }
+
+      let pdf = '%PDF-1.4\n';
+      const offsets = [0];
+      objs.forEach((o, i) => {
+        offsets.push(pdf.length);
+        pdf += `${i + 1} 0 obj\n${o}\nendobj\n`;
+      });
+      const xref = pdf.length;
+      pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+      for (let i = 1; i < offsets.length; i++) pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+      pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+      return new TextEncoder().encode(pdf).buffer;
+    }
+
+    document.getElementById('btn-add-demo-lib').addEventListener('click', async () => {
+      const folderId = await ensureFolderByName('Studi Classici');
+      await dbPut('scores', {
+        id: 'demo_' + Date.now(),
+        title: 'Studio in Mi Minore — F. Tarrega (Demo)',
+        folderId,
+        data: createDemoPDFBuffer(),
+        lastPage: 1,
+        bookmarks: [2],
+        updatedAt: Date.now()
+      });
+      await refreshLibraryData();
+      showToast('Spartito di prova aggiunto in "Studi Classici"');
+    });
+
+    // Toast
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast-notification');
+      el.textContent = msg;
+      el.classList.remove('opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('opacity-0'), 2200);
+    }
+
+    // Resize finestra / rotazione iPad
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (!document.getElementById('view-reader').classList.contains('hidden') && state.pdfDoc) {
+          renderPage(state.pageNum);
+        }
+      }, 150);
+    });
+
+    // Avvio iniziale
+    (async function init() {
+      const savedTheme = localStorage.getItem('leggio_theme');
+      applyTheme(savedTheme === 'dark');
+      await initDB();
+      await refreshLibraryData();
+    })();
+  </script>
+</body>
+</html>
