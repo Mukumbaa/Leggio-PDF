@@ -965,6 +965,8 @@
         activeSetlist: null,
         virtualPages: [],
         pdfCache: new Map(),
+        pageRenderCache: new Map(),
+        preloadSessionId: 0,
         pdfDoc: null,
         pageNum: 1,
         totalPages: 0,
@@ -982,21 +984,20 @@
         drawMode: false,
         pencilOnly: true,
         tool: 'pen',
-        strokeSize: 2,
         strokeColor: '#0A0A0A',
+        strokeSize: 2,
         activeStamp: null,
         strokes: [],
         redoStack: [],
-        selectedIndex: -1,
         isDrawing: false,
+        currentStroke: null,
+        selectedIndex: -1,
         isDraggingSelection: false,
         dragLastNorm: null,
         dragMoved: false,
-        currentStroke: null,
-        lastRenderViewport: null,
+        lastRenderViewport: { width: 800, height: 1131 },
 
-        // Sincronizzazione & Backup
-        backupDirty: false,
+        // Sync locale
         localDirHandle: null
       };
 
@@ -1006,20 +1007,17 @@
       const stageViewport = document.getElementById('stage-viewport');
       const sheetWrapper = document.getElementById('sheet-wrapper');
       const pdfCanvas = document.getElementById('pdf-canvas');
-      const pdfCtx = pdfCanvas.getContext('2d');
+      const pdfCtx = pdfCanvas.getContext('2d', { alpha: false });
       const drawCanvas = document.getElementById('draw-canvas');
       const drawCtx = drawCanvas.getContext('2d');
-      const selectionFloatingBar = document.getElementById('selection-floating-bar');
       const annotationPalette = document.getElementById('annotation-palette');
-      const librarySidebar = document.getElementById('library-sidebar');
-      const sidebarBackdrop = document.getElementById('sidebar-backdrop');
+      const selectionFloatingBar = document.getElementById('selection-floating-bar');
 
       // =====================================================================
-      // UTILITÀ NORMALIZZAZIONE TESTO & SICUREZZA HTML
+      // UTILITY TESTO, SICUREZZA HTML E INDICATORE BACKUP
       // =====================================================================
       function normalizeText(str) {
-        return (str || '')
-          .toString()
+        return String(str || '')
           .normalize('NFD')
           .replace(/[\u0300-\u036f]/g, '')
           .toLowerCase()
@@ -1027,8 +1025,7 @@
       }
 
       function escapeHtml(str) {
-        return (str || '')
-          .toString()
+        return String(str || '')
           .replace(/&/g, '&amp;')
           .replace(/</g, '&lt;')
           .replace(/>/g, '&gt;')
@@ -1037,26 +1034,27 @@
       }
 
       function markBackupDirty(dirty) {
-        state.backupDirty = dirty;
         const dot = document.getElementById('backup-unsaved-dot');
-        if (dot) dot.style.display = dirty ? 'inline-block' : 'none';
+        if (dot) {
+          dot.style.display = dirty ? 'inline-block' : 'none';
+        }
       }
 
       // =====================================================================
-      // TEMA MONOCROMATICO CHIARO / SCURO (FOGLIO SEMPRE BIANCO)
+      // TEMA MONOCROMATICO (CHIARO / SCURO)
       // =====================================================================
       function applyTheme(isDark) {
         document.documentElement.classList.toggle('dark', isDark);
         localStorage.setItem('leggio_theme', isDark ? 'dark' : 'light');
 
-        const metaStatus = document.getElementById('meta-status-bar-style');
-        const metaTheme = document.getElementById('meta-theme-color');
-        const bgColor = isDark ? '#0A0A0A' : '#FAFAFA';
-        if (metaStatus) metaStatus.setAttribute('content', isDark ? 'black' : 'default');
-        if (metaTheme) metaTheme.setAttribute('content', bgColor);
-
         document.querySelectorAll('.icon-sun').forEach((el) => el.classList.toggle('hidden', !isDark));
         document.querySelectorAll('.icon-moon').forEach((el) => el.classList.toggle('hidden', isDark));
+
+        const statusMeta = document.getElementById('meta-status-bar-style');
+        if (statusMeta) statusMeta.setAttribute('content', isDark ? 'black' : 'default');
+
+        const themeMeta = document.getElementById('meta-theme-color');
+        if (themeMeta) themeMeta.setAttribute('content', isDark ? '#0A0A0A' : '#FAFAFA');
       }
 
       document.getElementById('btn-theme-toggle-lib').addEventListener('click', () => {
@@ -1068,31 +1066,28 @@
       });
 
       // =====================================================================
-      // SIDEBAR MOBILE & NAVIGAZIONE LIBRERIA
+      // SIDEBAR MOBILE & CAMPO RICERCA
       // =====================================================================
-      function openMobileSidebar() {
-        librarySidebar.classList.remove('-translate-x-full');
-        sidebarBackdrop.style.display = 'block';
-      }
+      const librarySidebar = document.getElementById('library-sidebar');
+      const sidebarBackdrop = document.getElementById('sidebar-backdrop');
 
-      function closeMobileSidebar() {
-        librarySidebar.classList.add('-translate-x-full');
-        sidebarBackdrop.style.display = 'none';
+      function setMobileSidebarOpen(open) {
+        if (open) {
+          librarySidebar.classList.remove('-translate-x-full');
+          sidebarBackdrop.style.display = 'block';
+        } else {
+          librarySidebar.classList.add('-translate-x-full');
+          sidebarBackdrop.style.display = 'none';
+        }
       }
 
       document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
-        if (librarySidebar.classList.contains('-translate-x-full')) {
-          openMobileSidebar();
-        } else {
-          closeMobileSidebar();
-        }
+        const isClosed = librarySidebar.classList.contains('-translate-x-full');
+        setMobileSidebarOpen(isClosed);
       });
 
-      sidebarBackdrop.addEventListener('click', closeMobileSidebar);
+      sidebarBackdrop.addEventListener('click', () => setMobileSidebarOpen(false));
 
-      // =====================================================================
-      // RICERCA ISTANTANEA
-      // =====================================================================
       const searchInput = document.getElementById('library-search-input');
       const clearSearchBtn = document.getElementById('btn-clear-search');
 
@@ -1111,166 +1106,39 @@
       });
 
       // =====================================================================
-      // CARICAMENTO ARCHIVIO & GESTIONE CARTELLE
+      // GESTIONE CARTELLE (CREAZIONE, RINOMINA, ELIMINAZIONE)
       // =====================================================================
-      async function deduplicateExistingScores() {
-        const allScores = await dbGetAll('scores');
-        const allAnnotations = await dbGetAll('annotations');
-        const allSetlists = await dbGetAll('setlists');
-
-        const seenByFile = new Map();
-        const duplicateMap = new Map(); // dupId -> keepId
-
-        // Dai priorità agli spartiti che hanno già pagine preferite o una cartella assegnata
-        allScores.sort((a, b) => {
-          const bmDiff = (b.bookmarks || []).length - (a.bookmarks || []).length;
-          if (bmDiff !== 0) return bmDiff;
-          const folderDiff = (b.folderId ? 1 : 0) - (a.folderId ? 1 : 0);
-          if (folderDiff !== 0) return folderDiff;
-          return (a.updatedAt || 0) - (b.updatedAt || 0);
-        });
-
-        for (const sc of allScores) {
-          const normName = normalizeText(sc.fileName || sc.title);
-          if (!normName) continue;
-
-          if (!seenByFile.has(normName)) {
-            seenByFile.set(normName, [sc]);
-          } else {
-            const candidates = seenByFile.get(normName);
-            const byteLen = sc.data ? sc.data.byteLength : 0;
-            const keeper = candidates.find((c) => {
-              const cLen = c.data ? c.data.byteLength : 0;
-              return (
-                (byteLen > 0 && cLen === byteLen) ||
-                (c.folderId || null) === (sc.folderId || null) ||
-                !c.folderId ||
-                !sc.folderId ||
-                (c.bookmarks || []).length > 0 ||
-                (sc.bookmarks || []).length > 0
-              );
-            });
-
-            if (keeper) {
-              duplicateMap.set(sc.id, keeper.id);
-              const mergedBm = new Set([...(keeper.bookmarks || []), ...(sc.bookmarks || [])]);
-              keeper.bookmarks = Array.from(mergedBm).sort((a, b) => a - b);
-              if (!keeper.folderId && sc.folderId) keeper.folderId = sc.folderId;
-              if (sc.relativePath && sc.relativePath.includes('/')) keeper.relativePath = sc.relativePath;
-              keeper.lastPage = Math.max(keeper.lastPage || 1, sc.lastPage || 1);
-              await dbPut('scores', keeper);
-              await dbDelete('scores', sc.id);
-            } else {
-              candidates.push(sc);
-            }
-          }
-        }
-
-        if (duplicateMap.size > 0) {
-          for (const ann of allAnnotations) {
-            const targetId = duplicateMap.get(ann.scoreId);
-            if (targetId) {
-              const newKey = `${targetId}_p${ann.page}`;
-              const existingTargetAnn = await dbGet('annotations', newKey);
-              if (!existingTargetAnn) {
-                await dbPut('annotations', {
-                  ...ann,
-                  key: newKey,
-                  scoreId: targetId
-                });
-              }
-              await dbDelete('annotations', ann.key);
-            }
-          }
-
-          for (const sl of allSetlists) {
-            let changed = false;
-            for (const it of sl.items || []) {
-              const targetId = duplicateMap.get(it.scoreId);
-              if (targetId) {
-                it.scoreId = targetId;
-                changed = true;
-              }
-            }
-            if (changed) await dbPut('setlists', sl);
-          }
-        }
-        return duplicateMap.size;
-      }
-
-      async function refreshLibraryData() {
-        await deduplicateExistingScores();
-        state.folders = await dbGetAll('folders');
-        state.scores = await dbGetAll('scores');
-        state.setlists = await dbGetAll('setlists');
-
-        state.folders.sort((a, b) => a.name.localeCompare(b.name, 'it', { sensitivity: 'base' }));
-        state.scores.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-        state.setlists.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-
-        renderLibraryUI();
-      }
-
       async function ensureFolderByName(name) {
-        const clean = name.trim();
-        if (!clean) return null;
-        const norm = normalizeText(clean);
-        const existing = state.folders.find((f) => normalizeText(f.name) === norm);
+        const cleanName = String(name || '').trim();
+        if (!cleanName) return null;
+        const norm = normalizeText(cleanName);
+        let existing = state.folders.find((f) => normalizeText(f.name) === norm);
         if (existing) return existing.id;
 
-        const folder = {
-          id: 'folder_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-          name: clean,
+        const newFolder = {
+          id: 'folder_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          name: cleanName,
           createdAt: Date.now()
         };
-        await dbPut('folders', folder);
-        state.folders.push(folder);
-        return folder.id;
+        await dbPut('folders', newFolder);
+        state.folders.push(newFolder);
+        return newFolder.id;
       }
 
-      // Filtri rapidi sidebar
-      document.querySelectorAll('.nav-folder-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          state.activeFilter = btn.dataset.filter;
-          closeMobileSidebar();
-          renderLibraryUI();
-        });
-      });
-
-      // Drag & Drop su "Senza cartella"
-      const uncatDropBtn = document.querySelector('[data-drop-folder=""]');
-      if (uncatDropBtn) {
-        uncatDropBtn.addEventListener('dragover', (e) => {
-          e.preventDefault();
-          uncatDropBtn.classList.add('drag-over');
-        });
-        uncatDropBtn.addEventListener('dragleave', () => {
-          uncatDropBtn.classList.remove('drag-over');
-        });
-        uncatDropBtn.addEventListener('drop', async (e) => {
-          e.preventDefault();
-          uncatDropBtn.classList.remove('drag-over');
-          const scoreId = e.dataTransfer.getData('text/plain');
-          if (scoreId) await moveScoreToFolder(scoreId, null);
-        });
-      }
-
-      // Creazione, Rinomina ed Eliminazione Cartelle
       document.getElementById('btn-new-folder').addEventListener('click', () => {
-        closeMobileSidebar();
         openPromptModal(
           'Nuova Cartella',
-          'Inserisci il nome della cartella (es. Bach, Tarrega, Studi)',
+          'Inserisci il nome della cartella (es. Bach, Tarrega, Studi, Concerti)',
           '',
-          async (name) => {
-            const clean = name.trim();
-            if (!clean) return;
-            const folderId = await ensureFolderByName(clean);
-            state.activeFilter = folderId;
+          async (val) => {
+            const name = String(val || '').trim();
+            if (!name) return;
+            const id = await ensureFolderByName(name);
+            state.activeFilter = id;
             markBackupDirty(true);
             await autoSyncDirectoryIfConnected();
             await refreshLibraryData();
-            showToast(`Cartella "${clean}" creata`);
+            showToast(`Cartella "${name}" creata`);
           }
         );
       });
@@ -1278,29 +1146,24 @@
       document.getElementById('btn-rename-current-folder').addEventListener('click', () => {
         const folder = state.folders.find((f) => f.id === state.activeFilter);
         if (!folder) return;
-        openPromptModal(
-          'Rinomina Cartella',
-          'Inserisci il nuovo nome per questa cartella',
-          folder.name,
-          async (newName) => {
-            const clean = newName.trim();
-            if (!clean) return;
-            folder.name = clean;
-            await dbPut('folders', folder);
-            markBackupDirty(true);
-            await autoSyncDirectoryIfConnected();
-            await refreshLibraryData();
-            showToast('Cartella rinominata');
-          }
-        );
+        openPromptModal('Rinomina Cartella', 'Modifica il nome della cartella', folder.name, async (val) => {
+          const name = String(val || '').trim();
+          if (!name || name === folder.name) return;
+          folder.name = name;
+          await dbPut('folders', folder);
+          markBackupDirty(true);
+          await autoSyncDirectoryIfConnected();
+          await refreshLibraryData();
+          showToast('Cartella rinominata');
+        });
       });
 
       document.getElementById('btn-delete-current-folder').addEventListener('click', () => {
         const folder = state.folders.find((f) => f.id === state.activeFilter);
         if (!folder) return;
         openConfirmModal(
-          'Elimina Cartella',
-          `Vuoi eliminare la cartella "${folder.name}"? Gli spartiti al suo interno non verranno cancellati ma spostati in "Senza cartella".`,
+          `Elimina "${folder.name}"`,
+          'La cartella verrà rimossa; gli spartiti contenuti non verranno cancellati e passeranno in "Senza cartella".',
           async () => {
             for (const sc of state.scores) {
               if (sc.folderId === folder.id) {
@@ -1318,20 +1181,166 @@
         );
       });
 
-      async function moveScoreToFolder(scoreId, targetFolderId) {
-        const score = state.scores.find((s) => s.id === scoreId);
-        if (!score) return;
-        score.folderId = targetFolderId || null;
-        score.updatedAt = Date.now();
-        await dbPut('scores', score);
-        markBackupDirty(true);
-        await autoSyncDirectoryIfConnected();
-        await refreshLibraryData();
-        showToast('Spartito spostato');
+      // =====================================================================
+      // GENERAZIONE SPARTITO DI PROVA (PDF REALE)
+      // =====================================================================
+      async function createDemoScore() {
+        if (!window.PDFLib) {
+          showToast('Libreria PDF non disponibile offline');
+          return;
+        }
+        try {
+          const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
+          const doc = await PDFDocument.create();
+          const fontBold = await doc.embedFont(StandardFonts.TimesRomanBold);
+          const fontItalic = await doc.embedFont(StandardFonts.TimesRomanItalic);
+
+          const titles = [
+            { title: 'Estudio en Mi Menor (Pagina 1)', sub: 'Francisco Tarrega — Trascrizione per Chitarra Classica' },
+            { title: 'Estudio en Mi Menor (Pagina 2)', sub: 'Sezione Centrale — Arpeggio p - i - m - a' }
+          ];
+
+          for (let p = 0; p < 2; p++) {
+            const page = doc.addPage([595, 842]);
+            page.drawText(titles[p].title, {
+              x: 56,
+              y: 775,
+              size: 20,
+              font: fontBold,
+              color: rgb(0.05, 0.05, 0.05)
+            });
+            page.drawText(titles[p].sub, {
+              x: 56,
+              y: 752,
+              size: 11,
+              font: fontItalic,
+              color: rgb(0.35, 0.35, 0.35)
+            });
+
+            // 6 pentagrammi di esempio
+            for (let s = 0; s < 6; s++) {
+              const topY = 695 - s * 105;
+              for (let l = 0; l < 5; l++) {
+                const lineY = topY - l * 7;
+                page.drawLine({
+                  start: { x: 56, y: lineY },
+                  end: { x: 539, y: lineY },
+                  thickness: 0.7,
+                  color: rgb(0.15, 0.15, 0.15)
+                });
+              }
+              // Stanghette di battuta
+              [56, 217, 378, 539].forEach((bx) => {
+                page.drawLine({
+                  start: { x: bx, y: topY },
+                  end: { x: bx, y: topY - 28 },
+                  thickness: 0.9,
+                  color: rgb(0.1, 0.1, 0.1)
+                });
+              });
+            }
+          }
+
+          const bytes = await doc.save();
+          const folderId = await ensureFolderByName('Repertorio di Prova');
+          const demoScore = {
+            id: 'score_demo_' + Date.now(),
+            title: 'Estudio en Mi Menor (Demo)',
+            fileName: 'Estudio-en-Mi-Menor-Demo.pdf',
+            relativePath: 'Repertorio di Prova/Estudio-en-Mi-Menor-Demo.pdf',
+            folderId,
+            data: bytes.buffer,
+            lastPage: 1,
+            bookmarks: [1],
+            updatedAt: Date.now()
+          };
+          await dbPut('scores', demoScore);
+          await refreshLibraryData();
+          showToast('Spartito di prova aggiunto');
+        } catch (err) {
+          console.error('Errore creazione demo:', err);
+          showToast('Impossibile creare lo spartito di prova');
+        }
+      }
+
+      document.getElementById('btn-add-demo-lib').addEventListener('click', createDemoScore);
+
+      // =====================================================================
+      // DEDUPLICAZIONE & AGGIORNAMENTO DATI LIBRERIA
+      // =====================================================================
+      async function deduplicateScoresInDB(scoresList) {
+        const byNormName = new Map();
+        const toDeleteIds = [];
+
+        for (const sc of scoresList) {
+          const key = normalizeText(sc.fileName || sc.title);
+          if (!key) continue;
+          if (!byNormName.has(key)) {
+            byNormName.set(key, sc);
+          } else {
+            const keep = byNormName.get(key);
+            // Unisce eventuali pagine preferite
+            const mergedBm = new Set([...(keep.bookmarks || []), ...(sc.bookmarks || [])]);
+            keep.bookmarks = Array.from(mergedBm).sort((a, b) => a - b);
+            if (!keep.folderId && sc.folderId) keep.folderId = sc.folderId;
+            await dbPut('scores', keep);
+
+            // Sposta eventuali annotazioni del duplicato sul brano mantenuto
+            const allAnns = await dbGetAll('annotations');
+            for (const ann of allAnns) {
+              if (ann.scoreId === sc.id) {
+                const targetKey = `${keep.id}_p${ann.page}`;
+                const existingTarget = await dbGet('annotations', targetKey);
+                if (!existingTarget) {
+                  await dbPut('annotations', {
+                    ...ann,
+                    key: targetKey,
+                    scoreId: keep.id
+                  });
+                }
+                await dbDelete('annotations', ann.key);
+              }
+            }
+            toDeleteIds.push(sc.id);
+          }
+        }
+
+        for (const delId of toDeleteIds) {
+          await dbDelete('scores', delId);
+        }
+        return toDeleteIds.length > 0;
+      }
+
+      async function refreshLibraryData() {
+        state.folders = (await dbGetAll('folders')).sort((a, b) => a.name.localeCompare(b.name));
+        let rawScores = await dbGetAll('scores');
+        if (await deduplicateScoresInDB(rawScores)) {
+          rawScores = await dbGetAll('scores');
+        }
+        state.scores = rawScores.sort((a, b) => a.title.localeCompare(b.title));
+        state.setlists = (await dbGetAll('setlists')).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+        // Collega automaticamente eventuali note in attesa importate prima dei PDF
+        try {
+          const pendingStr = localStorage.getItem('leggio_pending_db');
+          if (pendingStr && state.scores.length > 0) {
+            const pendingPayload = JSON.parse(pendingStr);
+            const stats = await applyLightweightDbPayload(pendingPayload);
+            if (stats.matchedScores > 0) {
+              state.folders = (await dbGetAll('folders')).sort((a, b) => a.name.localeCompare(b.name));
+              state.scores = (await dbGetAll('scores')).sort((a, b) => a.title.localeCompare(b.title));
+              state.setlists = (await dbGetAll('setlists')).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+            }
+          }
+        } catch (err) {
+          console.warn('Errore collegamento leggio_pending_db:', err);
+        }
+
+        renderLibraryUI();
       }
 
       // =====================================================================
-      // IMPORTAZIONE PDF E INTERE CARTELLE (CON RILEVAMENTO leggio-db.json)
+      // IMPORTAZIONE FILE PDF E INTERE CARTELLE (CON RILEVAMENTO leggio-db.json)
       // =====================================================================
       const inputImportFiles = document.getElementById('input-import-files');
       const inputImportFolder = document.getElementById('input-import-folder');
@@ -1347,79 +1356,57 @@
       });
 
       inputImportFiles.addEventListener('change', async (e) => {
-        const files = Array.from(e.target.files || []);
-        if (files.length) await handleImportedFiles(files, false);
+        await handleImportedFileList(e.target.files, false);
       });
 
       inputImportFolder.addEventListener('change', async (e) => {
-        const files = Array.from(e.target.files || []);
-        if (files.length) await handleImportedFiles(files, true);
+        await handleImportedFileList(e.target.files, true);
       });
 
-      async function pickNewestDbPayloadFromFiles(jsonFiles) {
-        const parsedList = [];
-        for (const f of jsonFiles) {
-          try {
-            const obj = JSON.parse(await f.text());
-            if (!obj || obj.app !== 'LeggioPDF') continue;
-            const ts = obj.exportedAt ? Date.parse(obj.exportedAt) || 0 : f.lastModified || 0;
-            parsedList.push({ obj, ts });
-          } catch (err) {
-            console.warn('File JSON ignorato:', f.name, err);
-          }
-        }
-        parsedList.sort((a, b) => b.ts - a.ts);
-        return parsedList.length ? parsedList[0].obj : null;
-      }
+      async function handleImportedFileList(fileList, isFolderImport) {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
 
-      async function handleImportedFiles(fileList, isFolderImport) {
-        const pdfFiles = fileList.filter((f) => f.name.toLowerCase().endsWith('.pdf'));
-        const jsonCandidates = fileList.filter((f) => f.name.toLowerCase().endsWith('.json'));
+        const pdfFiles = files.filter((f) => f.name.toLowerCase().endsWith('.pdf'));
+        const jsonCandidates = files.filter(
+          (f) =>
+            f.name.toLowerCase().endsWith('.json') &&
+            normalizeText(f.name).includes('leggio-db')
+        );
 
-        if (!pdfFiles.length && !jsonCandidates.length) {
-          showToast('Nessun file PDF trovato nella selezione');
-          return;
-        }
-
-        let importedCount = 0;
+        let addedCount = 0;
         let updatedCount = 0;
-        const targetFolderWhenSingle =
-          !isFolderImport &&
-          state.activeFilter &&
-          !['all', 'favorites', 'uncategorized', 'setlists'].includes(state.activeFilter) &&
-          !state.activeFilter.startsWith('setlist:')
-            ? state.activeFilter
-            : null;
 
         for (const file of pdfFiles) {
           try {
             const arrayBuf = await file.arrayBuffer();
-            const cleanTitle = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim();
             const relPath = file.webkitRelativePath || file.name;
-            let folderId = targetFolderWhenSingle;
+            let folderId = null;
 
             if (isFolderImport && file.webkitRelativePath) {
               const parts = file.webkitRelativePath.split('/').filter(Boolean);
               if (parts.length >= 3) {
-                // Sottocartella interna (es. Spartiti/Bach/Preludio.pdf -> "Bach")
+                // Sottocartella dentro la cartella principale importata
                 folderId = await ensureFolderByName(parts[parts.length - 2]);
               } else if (parts.length === 2) {
-                // File nella radice della cartella importata (es. Bach/Preludio.pdf -> "Bach")
+                // File direttamente nella cartella principale importata
                 folderId = await ensureFolderByName(parts[0]);
               }
+            } else if (
+              state.activeFilter &&
+              !['all', 'favorites', 'uncategorized', 'setlists'].includes(state.activeFilter) &&
+              !state.activeFilter.startsWith('setlist:')
+            ) {
+              folderId = state.activeFilter;
             }
 
-            // Evita duplicati: cerca prima per percorso relativo, poi per stesso nome file
-            const normRel = normalizeText(relPath);
-            const normFile = normalizeText(file.name);
-            const sameNameMatches = state.scores.filter(
-              (s) => normalizeText(s.fileName || `${s.title}.pdf`) === normFile
+            const cleanTitle = file.name.replace(/\.pdf$/i, '').trim();
+            const normFileName = normalizeText(file.name);
+            const existing = state.scores.find(
+              (s) =>
+                (relPath && s.relativePath === relPath) ||
+                normalizeText(s.fileName) === normFileName
             );
-            const existing =
-              state.scores.find((s) => s.relativePath && normalizeText(s.relativePath) === normRel) ||
-              sameNameMatches.find((s) => (s.folderId || null) === (folderId || null)) ||
-              sameNameMatches.find((s) => s.data && s.data.byteLength === arrayBuf.byteLength) ||
-              (sameNameMatches.length === 1 ? sameNameMatches[0] : null);
 
             if (existing) {
               existing.data = arrayBuf;
@@ -1429,6 +1416,7 @@
               existing.updatedAt = Date.now();
               await dbPut('scores', existing);
               state.pdfCache.delete(existing.id);
+              evictScoreFromPageRenderCache(existing.id);
               updatedCount++;
             } else {
               const newScore = {
@@ -1436,7 +1424,7 @@
                 title: cleanTitle,
                 fileName: file.name,
                 relativePath: relPath,
-                folderId: folderId || null,
+                folderId,
                 data: arrayBuf,
                 lastPage: 1,
                 bookmarks: [],
@@ -1444,7 +1432,7 @@
               };
               await dbPut('scores', newScore);
               state.scores.push(newScore);
-              importedCount++;
+              addedCount++;
             }
           } catch (err) {
             console.error('Errore importazione PDF:', file.name, err);
@@ -1453,543 +1441,59 @@
 
         await refreshLibraryData();
 
-        // Se nella cartella c'era leggio-db.json (o varianti numerate come leggio-db 2.json), applica il più recente
+        // Se nella cartella c'è uno o più leggio-db*.json, carica automaticamente il più recente
+        let restoredFromJson = false;
         if (jsonCandidates.length > 0) {
-          const newestPayload = await pickNewestDbPayloadFromFiles(jsonCandidates);
-          if (newestPayload) {
-            const stats = await applyLightweightDbPayload(newestPayload);
-            await refreshLibraryData();
-            showToast(
-              `Importati ${importedCount} nuovi, ${updatedCount} aggiornati • Ripristinate note su ${stats.matchedScores} brani`
-            );
-            return;
-          }
-        }
+          let newestPayload = null;
+          let newestTimestamp = -1;
 
-        // Se l'utente aveva caricato leggio-db.json prima di importare i PDF, collega ora le note in attesa
-        const pendingRaw = localStorage.getItem('leggio_pending_db');
-        if (pendingRaw) {
-          try {
-            const pendingPayload = JSON.parse(pendingRaw);
-            const stats = await applyLightweightDbPayload(pendingPayload);
-            await refreshLibraryData();
-            showToast(`Importati ${importedCount} PDF • Collegate note su ${stats.matchedScores} brani`);
-            return;
-          } catch (e) {}
-        }
-
-        showToast(`Importati ${importedCount} nuovi PDF${updatedCount ? `, ${updatedCount} aggiornati` : ''}`);
-      }
-
-      document.getElementById('btn-add-demo-lib').addEventListener('click', createDemoScore);
-
-      // Scarica / Salva leggio-db.json (Unico file senza creare Testo 2.json)
-      document.getElementById('btn-export-notes-db').addEventListener('click', async () => {
-        const payload = await buildLightweightDbObject();
-        const jsonStr = JSON.stringify(payload, null, 2);
-
-        // Su iPadOS passa SOLO files (senza title/text) per evitare che iOS crei un secondo file "Testo 2.json"
-        if (isIPadOS && navigator.share) {
-          try {
-            const file = new File([jsonStr], 'leggio-db.json', { type: 'application/json' });
-            if (navigator.canShare && navigator.canShare({ files: [file] })) {
-              await navigator.share({ files: [file] });
-              markBackupDirty(false);
-              document.getElementById('backup-status-msg').textContent =
-                'File salvato. Anche se iPadOS lo chiama "leggio-db 2.json", verrà letto automaticamente.';
-              return;
-            }
-          } catch (err) {
-            if (err && err.name === 'AbortError') return;
-          }
-        }
-
-        // Su browser desktop che supportano showSaveFilePicker (Chrome/Edge/Brave), sovrascrive direttamente
-        if (!isIPadOS && typeof window.showSaveFilePicker === 'function') {
-          try {
-            const fileHandle = await window.showSaveFilePicker({
-              suggestedName: 'leggio-db.json',
-              types: [
-                {
-                  description: 'Database Note Leggio PDF',
-                  accept: { 'application/json': ['.json'] }
+          for (const jf of jsonCandidates) {
+            try {
+              const parsed = JSON.parse(await jf.text());
+              if (parsed && parsed.app === 'LeggioPDF') {
+                const ts = parsed.exportedAt ? Date.parse(parsed.exportedAt) : jf.lastModified || 0;
+                if (ts >= newestTimestamp) {
+                  newestTimestamp = ts;
+                  newestPayload = parsed;
                 }
-              ]
-            });
-            const writable = await fileHandle.createWritable();
-            await writable.write(jsonStr);
-            await writable.close();
-            markBackupDirty(false);
-            document.getElementById('backup-status-msg').textContent = 'leggio-db.json salvato e aggiornato nella cartella.';
-            return;
-          } catch (err) {
-            if (err && err.name === 'AbortError') return;
-          }
-        }
-
-        triggerBinaryDownload(new Blob([jsonStr], { type: 'application/json' }), 'leggio-db.json');
-        markBackupDirty(false);
-        document.getElementById('backup-status-msg').textContent =
-          'Scaricato leggio-db.json nella cartella Download del browser.';
-      });
-
-      async function createDemoScore() {
-        try {
-          if (!window.PDFLib) {
-            showToast('Libreria PDF non disponibile offline: carica un tuo PDF');
-            return;
-          }
-          const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
-          const doc = await PDFDocument.create();
-          const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
-          const fontReg = await doc.embedFont(StandardFonts.Helvetica);
-
-          for (let pageIdx = 1; pageIdx <= 2; pageIdx++) {
-            const page = doc.addPage([595, 842]);
-            const { width, height } = page.getSize();
-            page.drawText(`Studio di Prova per Chitarra Classica — Pagina ${pageIdx}`, {
-              x: 55,
-              y: height - 65,
-              size: 16,
-              font: fontBold,
-              color: rgb(0.05, 0.05, 0.05)
-            });
-            page.drawText('Leggio PDF • Usa Apple Pencil per annotare o il pedale/swipe per girare pagina', {
-              x: 55,
-              y: height - 88,
-              size: 10,
-              font: fontReg,
-              color: rgb(0.35, 0.35, 0.35)
-            });
-
-            for (let s = 0; s < 6; s++) {
-              const topY = height - 140 - s * 105;
-              for (let line = 0; line < 5; line++) {
-                const y = topY - line * 8;
-                page.drawLine({
-                  start: { x: 55, y },
-                  end: { x: width - 55, y },
-                  thickness: 0.8,
-                  color: rgb(0.15, 0.15, 0.15)
-                });
               }
+            } catch (err) {
+              console.warn('JSON non valido ignorato:', jf.name);
             }
           }
 
-          const bytes = await doc.save();
-          const demoScore = {
-            id: 'score_demo_' + Date.now(),
-            title: 'Studio di Prova (Chitarra)',
-            fileName: 'Studio-di-Prova.pdf',
-            relativePath: 'Studio-di-Prova.pdf',
-            folderId: null,
-            data: bytes.buffer,
-            lastPage: 1,
-            bookmarks: [],
-            updatedAt: Date.now()
-          };
-          await dbPut('scores', demoScore);
-          await refreshLibraryData();
-          showToast('Spartito di prova aggiunto!');
-        } catch (err) {
-          console.error('Errore creazione demo:', err);
-          showToast('Impossibile creare lo spartito di prova');
-        }
-      }
-
-      // =====================================================================
-      // TORNA AL BRANO O ALLA SCALETTA APERTA
-      // =====================================================================
-      document.getElementById('btn-resume-active').addEventListener('click', () => {
-        if (state.activeSetlist || state.currentScore) {
-          closeMobileSidebar();
-          viewLibrary.style.display = 'none';
-          viewReader.style.display = 'flex';
-          renderCurrentPage();
-        }
-      });
-
-      // =====================================================================
-      // GESTIONE SCALETTE CONCERTO (PDF VIRTUALI MULTI-LIBRO)
-      // =====================================================================
-      document.getElementById('btn-nav-setlists').addEventListener('click', () => {
-        state.activeFilter = 'setlists';
-        closeMobileSidebar();
-        renderLibraryUI();
-      });
-
-      document.getElementById('btn-new-setlist-sidebar').addEventListener('click', () => {
-        closeMobileSidebar();
-        openSetlistEditor(null);
-      });
-
-      document.getElementById('btn-new-setlist-main').addEventListener('click', () => {
-        openSetlistEditor(null);
-      });
-
-      // Aggiungi pagina corrente dal Lettore a una Scaletta
-      document.getElementById('btn-reader-add-to-setlist').addEventListener('click', () => {
-        const ctx = getCurrentPageContext();
-        if (!ctx || !ctx.score) {
-          showToast('Nessuno spartito attivo');
-          return;
-        }
-        const targetSetlist = state.setlists[0] || null;
-        openSetlistEditor(targetSetlist ? targetSetlist.id : null, {
-          scoreId: ctx.score.id,
-          fromPage: ctx.realPage,
-          toPage: ctx.realPage,
-          pieceTitle: `${ctx.score.title} (Pag. ${ctx.realPage})`
-        });
-      });
-
-      const setlistScoreSelect = document.getElementById('setlist-add-score');
-      const setlistFromInput = document.getElementById('setlist-add-from');
-      const setlistToInput = document.getElementById('setlist-add-to');
-      const setlistPieceTitleInput = document.getElementById('setlist-add-piece-title');
-      const setlistSelectedPdfPagesLabel = document.getElementById('setlist-selected-pdf-pages');
-
-      setlistScoreSelect.addEventListener('change', async () => {
-        const scoreId = setlistScoreSelect.value;
-        if (!scoreId) {
-          setlistSelectedPdfPagesLabel.textContent = '';
-          return;
-        }
-        const score = state.scores.find((s) => s.id === scoreId);
-        if (!score) return;
-        try {
-          const pdf = await loadPdfDocumentForScore(score);
-          const numPages = pdf ? pdf.numPages : 1;
-          setlistSelectedPdfPagesLabel.textContent = `Totale nel libro: ${numPages} pag.`;
-          setlistFromInput.value = 1;
-          setlistFromInput.max = numPages;
-          setlistToInput.value = numPages;
-          setlistToInput.max = numPages;
-        } catch (err) {
-          setlistSelectedPdfPagesLabel.textContent = '';
-        }
-      });
-
-      document.getElementById('btn-setlist-add-item').addEventListener('click', () => {
-        const scoreId = setlistScoreSelect.value;
-        if (!scoreId) {
-          showToast('Seleziona prima uno spartito PDF');
-          return;
-        }
-        const score = state.scores.find((s) => s.id === scoreId);
-        if (!score) return;
-
-        let fromPage = Math.max(1, parseInt(setlistFromInput.value, 10) || 1);
-        let toPage = Math.max(fromPage, parseInt(setlistToInput.value, 10) || fromPage);
-        const maxAllowed = parseInt(setlistToInput.max, 10);
-        if (maxAllowed && toPage > maxAllowed) toPage = maxAllowed;
-        if (fromPage > toPage) fromPage = toPage;
-
-        const pieceTitle = setlistPieceTitleInput.value.trim();
-        state.draftSetlistItems.push({
-          id: 'item_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-          scoreId: score.id,
-          fromPage,
-          toPage,
-          pieceTitle
-        });
-        setlistPieceTitleInput.value = '';
-        renderSetlistEditorItems();
-      });
-
-      function openSetlistEditor(setlistId, prefillItem) {
-        if (!state.scores.length) {
-          showToast('Carica prima almeno un PDF in libreria per creare una scaletta');
-          return;
-        }
-        const existing = setlistId ? state.setlists.find((s) => s.id === setlistId) : null;
-        state.editingSetlistId = existing ? existing.id : null;
-        document.getElementById('setlist-editor-heading').textContent = existing
-          ? 'Modifica Scaletta Concerto'
-          : 'Nuova Scaletta Concerto';
-        document.getElementById('setlist-name-input').value = existing ? existing.name : '';
-
-        state.draftSetlistItems = existing
-          ? existing.items.map((it) => ({ ...it }))
-          : [];
-
-        if (prefillItem) {
-          state.draftSetlistItems.push({
-            id: 'item_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-            ...prefillItem
-          });
-        }
-
-        // Popola select spartiti
-        setlistScoreSelect.innerHTML =
-          '<option value="">Seleziona uno spartito PDF...</option>' +
-          state.scores
-            .map((sc) => {
-              const folder = state.folders.find((f) => f.id === sc.folderId);
-              const prefix = folder ? `[${folder.name}] ` : '';
-              return `<option value="${sc.id}">${escapeHtml(prefix + sc.title)}</option>`;
-            })
-            .join('');
-
-        setlistSelectedPdfPagesLabel.textContent = '';
-        setlistFromInput.value = 1;
-        setlistToInput.value = 1;
-        setlistPieceTitleInput.value = '';
-
-        renderSetlistEditorItems();
-        openModal('modal-setlist-editor');
-      }
-
-      function renderSetlistEditorItems() {
-        const container = document.getElementById('setlist-editor-items');
-        const totalEl = document.getElementById('setlist-total-virtual-pages');
-
-        let totalPages = 0;
-        state.draftSetlistItems.forEach((it) => {
-          totalPages += Math.max(1, it.toPage - it.fromPage + 1);
-        });
-        totalEl.textContent = `${totalPages} pagin${totalPages === 1 ? 'a' : 'e'} total${totalPages === 1 ? 'e' : 'i'}`;
-
-        if (!state.draftSetlistItems.length) {
-          container.innerHTML = `
-            <div class="p-4 rounded-xl border border-dashed text-center text-xs" style="border-color: var(--border-line); color: var(--text-muted)">
-              Nessun brano aggiunto. Seleziona un libro PDF sopra e scegli le pagine (Da / A).
-            </div>
-          `;
-          return;
-        }
-
-        container.innerHTML = state.draftSetlistItems
-          .map((item, idx) => {
-            const sc = state.scores.find((s) => s.id === item.scoreId);
-            const bookName = sc ? sc.title : 'PDF non trovato';
-            const rangeLabel =
-              item.fromPage === item.toPage
-                ? `Pag. ${item.fromPage}`
-                : `Pagg. ${item.fromPage}–${item.toPage}`;
-
-            return `
-              <div class="p-2.5 rounded-lg border flex items-center justify-between gap-2 mono-surface">
-                <div class="min-w-0 flex-1">
-                  <div class="text-xs font-bold truncate">
-                    ${idx + 1}. ${escapeHtml(item.pieceTitle || bookName)}
-                  </div>
-                  <div class="text-[11px] truncate" style="color: var(--text-muted)">
-                    Libro: ${escapeHtml(bookName)} &bull; ${rangeLabel}
-                  </div>
-                </div>
-                <div class="flex items-center gap-1 shrink-0">
-                  <button type="button" data-move-up="${idx}" class="mono-btn w-7 h-7 rounded text-xs font-bold" ${idx === 0 ? 'disabled' : ''} title="Sposta su">&uarr;</button>
-                  <button type="button" data-move-down="${idx}" class="mono-btn w-7 h-7 rounded text-xs font-bold" ${idx === state.draftSetlistItems.length - 1 ? 'disabled' : ''} title="Sposta giù">&darr;</button>
-                  <button type="button" data-remove-idx="${idx}" class="mono-btn w-7 h-7 rounded text-xs font-bold" title="Rimuovi">&times;</button>
-                </div>
-              </div>
-            `;
-          })
-          .join('');
-
-        container.querySelectorAll('[data-move-up]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const i = parseInt(btn.dataset.moveUp, 10);
-            if (i > 0) {
-              const tmp = state.draftSetlistItems[i - 1];
-              state.draftSetlistItems[i - 1] = state.draftSetlistItems[i];
-              state.draftSetlistItems[i] = tmp;
-              renderSetlistEditorItems();
-            }
-          });
-        });
-
-        container.querySelectorAll('[data-move-down]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const i = parseInt(btn.dataset.moveDown, 10);
-            if (i < state.draftSetlistItems.length - 1) {
-              const tmp = state.draftSetlistItems[i + 1];
-              state.draftSetlistItems[i + 1] = state.draftSetlistItems[i];
-              state.draftSetlistItems[i] = tmp;
-              renderSetlistEditorItems();
-            }
-          });
-        });
-
-        container.querySelectorAll('[data-remove-idx]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const i = parseInt(btn.dataset.removeIdx, 10);
-            state.draftSetlistItems.splice(i, 1);
-            renderSetlistEditorItems();
-          });
-        });
-      }
-
-      async function saveDraftSetlist(andPlay) {
-        const name = document.getElementById('setlist-name-input').value.trim();
-        if (!name) {
-          showToast('Inserisci un nome per la scaletta');
-          return;
-        }
-        if (!state.draftSetlistItems.length) {
-          showToast('Aggiungi almeno un brano o pagina alla scaletta');
-          return;
-        }
-
-        const setlistObj = {
-          id: state.editingSetlistId || 'setlist_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-          name,
-          items: state.draftSetlistItems.map((it) => ({ ...it })),
-          updatedAt: Date.now()
-        };
-
-        await dbPut('setlists', setlistObj);
-        markBackupDirty(true);
-        await autoSyncDirectoryIfConnected();
-        await refreshLibraryData();
-        closeAllModals();
-        showToast(`Scaletta "${name}" salvata`);
-
-        if (andPlay) {
-          await openSetlistInReader(setlistObj.id);
-        }
-      }
-
-      document.getElementById('btn-setlist-save').addEventListener('click', () => saveDraftSetlist(false));
-      document.getElementById('btn-setlist-save-play').addEventListener('click', () => saveDraftSetlist(true));
-
-      function buildVirtualPagesForSetlist(setlist) {
-        const pages = [];
-        for (const item of setlist.items || []) {
-          const score = state.scores.find((s) => s.id === item.scoreId);
-          if (!score) continue;
-          const start = Math.max(1, item.fromPage || 1);
-          const end = Math.max(start, item.toPage || start);
-          for (let p = start; p <= end; p++) {
-            pages.push({
-              scoreId: score.id,
-              score,
-              realPage: p,
-              pieceTitle: item.pieceTitle || score.title
-            });
+          if (newestPayload) {
+            await applyLightweightDbPayload(newestPayload);
+            await refreshLibraryData();
+            restoredFromJson = true;
           }
         }
-        return pages;
-      }
 
-      async function openSetlistInReader(setlistId) {
-        const setlist = state.setlists.find((s) => s.id === setlistId);
-        if (!setlist) return;
-
-        const vPages = buildVirtualPagesForSetlist(setlist);
-        if (!vPages.length) {
-          showToast('Nessuna pagina valida trovata in questa scaletta');
-          return;
+        if (addedCount > 0 || updatedCount > 0 || restoredFromJson) {
+          let msg = `${addedCount} nuovi PDF importati`;
+          if (updatedCount > 0) msg += `, ${updatedCount} aggiornati`;
+          if (restoredFromJson) msg += ' • Note e preferiti sincronizzati';
+          showToast(msg);
+        } else {
+          showToast('Nessun PDF trovato nella selezione');
         }
-
-        state.activeSetlist = setlist;
-        state.currentScore = null;
-        state.virtualPages = vPages;
-        state.pageNum = 1;
-        state.totalPages = vPages.length;
-        state.zoomMode = 'fit-page';
-        state.customScale = 1.0;
-
-        viewLibrary.style.display = 'none';
-        viewReader.style.display = 'flex';
-        await renderCurrentPage();
       }
 
       // =====================================================================
-      // RENDERING INTERFACCIA LIBRERIA (SIDEBAR, CARTELLE, SCALETTE, CARD)
+      // RENDERING INTERFACCIA LIBRERIA, CARTELLE E SCALETTE
       // =====================================================================
       function renderLibraryUI() {
         // Conteggi sidebar
         document.getElementById('count-all').textContent = state.scores.length;
-        const favScores = state.scores.filter((s) => (s.bookmarks || []).length > 0);
-        document.getElementById('count-favorites').textContent = favScores.length;
-        const uncatScores = state.scores.filter((s) => !s.folderId);
-        document.getElementById('count-uncategorized').textContent = uncatScores.length;
+        document.getElementById('count-favorites').textContent = state.scores.filter(
+          (s) => (s.bookmarks || []).length > 0
+        ).length;
+        document.getElementById('count-uncategorized').textContent = state.scores.filter(
+          (s) => !s.folderId
+        ).length;
         document.getElementById('header-setlists-count').textContent = state.setlists.length;
 
-        // Evidenziazione filtro attivo
-        document.querySelectorAll('.nav-folder-btn').forEach((btn) => {
-          const isActive = state.activeFilter === btn.dataset.filter;
-          btn.style.backgroundColor = isActive ? 'var(--accent-solid)' : 'transparent';
-          btn.style.color = isActive ? 'var(--accent-solid-text)' : 'var(--text-primary)';
-        });
-
-        // Elenco Scalette nella sidebar
-        const setlistsListEl = document.getElementById('custom-setlists-list');
-        if (!state.setlists.length) {
-          setlistsListEl.innerHTML = `<div class="px-3 py-1.5 text-[11px]" style="color: var(--text-muted)">Nessuna scaletta creata</div>`;
-        } else {
-          setlistsListEl.innerHTML = state.setlists
-            .map((sl) => {
-              const vCount = buildVirtualPagesForSetlist(sl).length;
-              const isSelected = state.activeFilter === 'setlist:' + sl.id;
-              return `
-                <button type="button" data-setlist-id="${sl.id}" class="sidebar-setlist-btn w-full px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-2 transition"
-                  style="background-color: ${isSelected ? 'var(--accent-solid)' : 'transparent'}; color: ${isSelected ? 'var(--accent-solid-text)' : 'var(--text-primary)'}">
-                  <span class="truncate">${escapeHtml(sl.name)}</span>
-                  <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded-full shrink-0">${vCount} p.</span>
-                </button>
-              `;
-            })
-            .join('');
-
-          setlistsListEl.querySelectorAll('.sidebar-setlist-btn').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              state.activeFilter = 'setlist:' + btn.dataset.setlistId;
-              closeMobileSidebar();
-              renderLibraryUI();
-            });
-          });
-        }
-
-        // Elenco Cartelle nella sidebar
-        const foldersListEl = document.getElementById('custom-folders-list');
-        if (!state.folders.length) {
-          foldersListEl.innerHTML = `<div class="px-3 py-1.5 text-[11px]" style="color: var(--text-muted)">Nessuna cartella creata</div>`;
-        } else {
-          foldersListEl.innerHTML = state.folders
-            .map((f) => {
-              const count = state.scores.filter((s) => s.folderId === f.id).length;
-              const isSelected = state.activeFilter === f.id;
-              return `
-                <button type="button" data-folder-id="${f.id}" data-drop-folder="${f.id}" class="custom-folder-btn folder-drop-target w-full px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-2 transition"
-                  style="background-color: ${isSelected ? 'var(--accent-solid)' : 'transparent'}; color: ${isSelected ? 'var(--accent-solid-text)' : 'var(--text-primary)'}">
-                  <span class="flex items-center gap-2 truncate">
-                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" />
-                    </svg>
-                    <span class="truncate">${escapeHtml(f.name)}</span>
-                  </span>
-                  <span class="text-xs font-semibold px-2 py-0.5 rounded-full shrink-0">${count}</span>
-                </button>
-              `;
-            })
-            .join('');
-
-          foldersListEl.querySelectorAll('.custom-folder-btn').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              state.activeFilter = btn.dataset.folderId;
-              closeMobileSidebar();
-              renderLibraryUI();
-            });
-            btn.addEventListener('dragover', (e) => {
-              e.preventDefault();
-              btn.classList.add('drag-over');
-            });
-            btn.addEventListener('dragleave', () => {
-              btn.classList.remove('drag-over');
-            });
-            btn.addEventListener('drop', async (e) => {
-              e.preventDefault();
-              btn.classList.remove('drag-over');
-              const scoreId = e.dataTransfer.getData('text/plain');
-              if (scoreId) await moveScoreToFolder(scoreId, btn.dataset.dropFolder);
-            });
-          });
-        }
-
-        // Pulsante "Torna al brano o alla scaletta aperta"
+        // Pulsante riprendi brano aperto
         const resumeBtn = document.getElementById('btn-resume-active');
         if (state.activeSetlist || state.currentScore) {
           resumeBtn.style.display = 'block';
@@ -2000,319 +1504,311 @@
           resumeBtn.style.display = 'none';
         }
 
-        // Intestazione e contenuto principale
+        // Evidenziazione pulsanti filtro fisso
+        document.querySelectorAll('.nav-folder-btn').forEach((btn) => {
+          const active = btn.dataset.filter === state.activeFilter;
+          btn.classList.toggle('mono-btn-solid', active);
+          btn.classList.toggle('mono-btn', !active);
+        });
+
+        // Lista Scalette nella sidebar
+        const setlistsSidebarEl = document.getElementById('custom-setlists-list');
+        if (!state.setlists.length) {
+          setlistsSidebarEl.innerHTML = `<div class="px-3 py-1.5 text-[11px]" style="color: var(--text-muted)">Nessuna scaletta creata</div>`;
+        } else {
+          setlistsSidebarEl.innerHTML = state.setlists
+            .map((sl) => {
+              const filterKey = `setlist:${sl.id}`;
+              const active = state.activeFilter === filterKey;
+              const pageCount = countSetlistVirtualPages(sl);
+              return `
+                <button type="button" data-select-setlist="${sl.id}" class="w-full px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between transition ${
+                  active ? 'mono-btn-solid' : 'mono-btn'
+                }">
+                  <span class="truncate pr-2">${escapeHtml(sl.name)}</span>
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0">${pageCount}p</span>
+                </button>
+              `;
+            })
+            .join('');
+
+          setlistsSidebarEl.querySelectorAll('[data-select-setlist]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              state.activeFilter = `setlist:${btn.dataset.selectSetlist}`;
+              setMobileSidebarOpen(false);
+              renderLibraryUI();
+            });
+          });
+        }
+
+        // Lista Cartelle nella sidebar (con supporto Drag & Drop)
+        const foldersSidebarEl = document.getElementById('custom-folders-list');
+        if (!state.folders.length) {
+          foldersSidebarEl.innerHTML = `<div class="px-3 py-1.5 text-[11px]" style="color: var(--text-muted)">Nessuna cartella</div>`;
+        } else {
+          foldersSidebarEl.innerHTML = state.folders
+            .map((f) => {
+              const active = state.activeFilter === f.id;
+              const count = state.scores.filter((s) => s.folderId === f.id).length;
+              return `
+                <button type="button" data-select-folder="${f.id}" data-drop-folder="${f.id}" class="folder-drop-target w-full px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between transition ${
+                  active ? 'mono-btn-solid' : 'mono-btn'
+                }">
+                  <span class="truncate pr-2 flex items-center gap-2">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" />
+                    </svg>
+                    <span class="truncate">${escapeHtml(f.name)}</span>
+                  </span>
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0">${count}</span>
+                </button>
+              `;
+            })
+            .join('');
+
+          foldersSidebarEl.querySelectorAll('[data-select-folder]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              state.activeFilter = btn.dataset.selectFolder;
+              setMobileSidebarOpen(false);
+              renderLibraryUI();
+            });
+          });
+        }
+
+        bindFolderDropTargets();
+
+        // Area principale contenuto
         const titleEl = document.getElementById('library-section-title');
-        const subtitleEl = document.getElementById('library-section-subtitle');
-        const folderActionsEl = document.getElementById('active-folder-actions');
-        const setlistActionsEl = document.getElementById('active-setlist-actions');
+        const subEl = document.getElementById('library-section-subtitle');
+        const folderActions = document.getElementById('active-folder-actions');
+        const setlistActions = document.getElementById('active-setlist-actions');
         const contentArea = document.getElementById('library-content-area');
 
-        folderActionsEl.style.display = 'none';
-        setlistActionsEl.style.display = 'none';
+        folderActions.style.display = 'none';
+        setlistActions.style.display = 'none';
 
-        // Vista dedicata alle Scalette Concerto
-        if (state.activeFilter === 'setlists' || state.activeFilter.startsWith('setlist:')) {
+        // Vista elenco Scalette
+        if (state.activeFilter === 'setlists') {
           titleEl.textContent = 'Scalette Concerto';
-          subtitleEl.textContent = `${state.setlists.length} scalett${state.setlists.length === 1 ? 'a' : 'e'} configurat${state.setlists.length === 1 ? 'a' : 'e'}`;
-          setlistActionsEl.style.display = 'flex';
-          renderSetlistsSection(contentArea);
+          subEl.textContent = `${state.setlists.length} scalette salvate`;
+          setlistActions.style.display = 'flex';
+          renderSetlistsOverview(contentArea);
           return;
         }
 
-        // Filtro spartiti e ricerca
-        const qNorm = normalizeText(state.searchQuery);
-        let filteredScores = state.scores.filter((sc) => {
-          if (state.activeFilter === 'favorites' && !(sc.bookmarks && sc.bookmarks.length)) return false;
-          if (state.activeFilter === 'uncategorized' && sc.folderId) return false;
-          if (
-            !['all', 'favorites', 'uncategorized'].includes(state.activeFilter) &&
-            sc.folderId !== state.activeFilter
-          ) {
-            return false;
+        // Vista dettaglio singola Scaletta
+        if (state.activeFilter.startsWith('setlist:')) {
+          const slId = state.activeFilter.slice('setlist:'.length);
+          const sl = state.setlists.find((x) => x.id === slId);
+          if (!sl) {
+            state.activeFilter = 'setlists';
+            renderLibraryUI();
+            return;
           }
+          titleEl.textContent = sl.name;
+          subEl.textContent = `${countSetlistVirtualPages(sl)} pagine totali da ${(sl.items || []).length} sezioni`;
+          renderSetlistDetailView(contentArea, sl);
+          return;
+        }
 
-          if (qNorm) {
-            const folder = state.folders.find((f) => f.id === sc.folderId);
-            const haystack = normalizeText(`${sc.title} ${sc.fileName || ''} ${folder ? folder.name : ''}`);
-            return haystack.includes(qNorm);
-          }
-          return true;
-        });
+        // Filtro spartiti
+        const q = normalizeText(state.searchQuery);
+        let filtered = state.scores.slice();
 
-        // Titolo sezione
-        if (state.activeFilter === 'all') {
-          titleEl.textContent = qNorm ? `Risultati per "${state.searchQuery}"` : 'Tutti gli spartiti';
-        } else if (state.activeFilter === 'favorites') {
-          titleEl.textContent = 'Spartiti con pagine preferite';
+        if (state.activeFilter === 'favorites') {
+          titleEl.textContent = 'Con pagine preferite';
+          filtered = filtered.filter((s) => (s.bookmarks || []).length > 0);
         } else if (state.activeFilter === 'uncategorized') {
           titleEl.textContent = 'Senza cartella';
+          filtered = filtered.filter((s) => !s.folderId);
+        } else if (state.activeFilter !== 'all') {
+          const folder = state.folders.find((f) => f.id === state.activeFilter);
+          if (folder) {
+            titleEl.textContent = folder.name;
+            folderActions.style.display = 'flex';
+            filtered = filtered.filter((s) => s.folderId === folder.id);
+          } else {
+            state.activeFilter = 'all';
+            titleEl.textContent = 'Tutti gli spartiti';
+          }
         } else {
-          const curFolder = state.folders.find((f) => f.id === state.activeFilter);
-          titleEl.textContent = curFolder ? curFolder.name : 'Cartella';
-          folderActionsEl.style.display = 'flex';
+          titleEl.textContent = 'Tutti gli spartiti';
         }
 
-        subtitleEl.textContent = `${filteredScores.length} spartit${filteredScores.length === 1 ? 'o' : 'i'}`;
+        if (q) {
+          filtered = filtered.filter((s) => {
+            const folder = state.folders.find((f) => f.id === s.folderId);
+            const hay = normalizeText(`${s.title} ${s.fileName || ''} ${folder ? folder.name : ''}`);
+            return hay.includes(q);
+          });
+        }
 
-        if (!filteredScores.length) {
+        subEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'spartito' : 'spartiti'}`;
+
+        if (!filtered.length) {
           contentArea.innerHTML = `
-            <div class="p-10 rounded-2xl border border-dashed text-center space-y-3" style="border-color: var(--border-line)">
+            <div class="rounded-2xl border p-8 text-center mono-surface">
               <div class="text-sm font-bold">Nessuno spartito trovato</div>
-              <p class="text-xs max-w-md mx-auto leading-relaxed" style="color: var(--text-muted)">
-                Carica i tuoi PDF con <strong>Carica PDF</strong>, importa un'intera cartella dal tuo iPad con <strong>Importa Cartella</strong> oppure aggiungi uno spartito di prova.
+              <p class="text-xs mt-1.5 max-w-md mx-auto" style="color: var(--text-muted)">
+                ${
+                  q
+                    ? 'Prova a modificare il termine di ricerca.'
+                    : 'Usa "Importa Cartella" o "Carica PDF" in alto per aggiungere i tuoi spartiti.'
+                }
               </p>
             </div>
           `;
           return;
         }
 
-        // Se siamo su "Tutti gli spartiti" senza ricerca, raggruppa per cartella comprimibile
-        if (state.activeFilter === 'all' && !qNorm && state.folders.length > 0) {
-          const sectionsHtml = [];
-
+        // Se siamo in "Tutti gli spartiti" senza ricerca e ci sono cartelle, raggruppa per cartella
+        if (state.activeFilter === 'all' && !q && state.folders.length > 0) {
+          let html = '';
           for (const folder of state.folders) {
-            const inFolder = filteredScores.filter((s) => s.folderId === folder.id);
-            if (!inFolder.length) continue;
+            const groupScores = filtered.filter((s) => s.folderId === folder.id);
+            if (!groupScores.length) continue;
             const collapsed = state.collapsedFolders.has(folder.id);
-            sectionsHtml.push(`
-              <div class="space-y-3">
-                <button type="button" data-collapse-folder="${folder.id}" class="w-full flex items-center justify-between py-2 px-3 rounded-lg border mono-subtle text-left">
-                  <span class="text-sm font-bold flex items-center gap-2">
-                    <span>${collapsed ? '&#9654;' : '&#9660;'}</span>
-                    <span>${escapeHtml(folder.name)}</span>
-                  </span>
-                  <span class="text-xs font-semibold" style="color: var(--text-muted)">${inFolder.length} PDF</span>
+            html += `
+              <section class="space-y-3">
+                <button type="button" data-toggle-collapse="${folder.id}" class="w-full flex items-center justify-between py-1.5 px-2 rounded-lg hover:opacity-80 text-left">
+                  <div class="flex items-center gap-2">
+                    <span class="text-xs font-bold">${collapsed ? '&#9654;' : '&#9660;'}</span>
+                    <h3 class="text-sm font-bold uppercase tracking-wider">${escapeHtml(folder.name)}</h3>
+                    <span class="text-xs px-2 py-0.5 rounded-full mono-subtle">${groupScores.length}</span>
+                  </div>
                 </button>
-                ${collapsed ? '' : `<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">${inFolder.map(renderScoreCard).join('')}</div>`}
-              </div>
-            `);
+                ${collapsed ? '' : renderScoreCardsGrid(groupScores)}
+              </section>
+            `;
           }
 
-          const uncategorized = filteredScores.filter((s) => !s.folderId);
-          if (uncategorized.length) {
-            sectionsHtml.push(`
-              <div class="space-y-3">
-                <div class="py-1.5 px-1 text-xs font-bold uppercase tracking-wider" style="color: var(--text-muted)">
-                  Senza cartella (${uncategorized.length})
+          const uncategorizedScores = filtered.filter((s) => !s.folderId);
+          if (uncategorizedScores.length > 0) {
+            html += `
+              <section class="space-y-3">
+                <div class="flex items-center gap-2 py-1.5 px-2">
+                  <h3 class="text-sm font-bold uppercase tracking-wider" style="color: var(--text-muted)">Senza cartella</h3>
+                  <span class="text-xs px-2 py-0.5 rounded-full mono-subtle">${uncategorizedScores.length}</span>
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                  ${uncategorized.map(renderScoreCard).join('')}
-                </div>
-              </div>
-            `);
+                ${renderScoreCardsGrid(uncategorizedScores)}
+              </section>
+            `;
           }
 
-          contentArea.innerHTML = sectionsHtml.join('');
+          contentArea.innerHTML = html;
+          contentArea.querySelectorAll('[data-toggle-collapse]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const fid = btn.dataset.toggleCollapse;
+              if (state.collapsedFolders.has(fid)) state.collapsedFolders.delete(fid);
+              else state.collapsedFolders.add(fid);
+              renderLibraryUI();
+            });
+          });
         } else {
-          contentArea.innerHTML = `
-            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-              ${filteredScores.map(renderScoreCard).join('')}
-            </div>
-          `;
+          contentArea.innerHTML = renderScoreCardsGrid(filtered);
         }
 
-        // Collega eventi sezione
-        contentArea.querySelectorAll('[data-collapse-folder]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const fid = btn.dataset.collapseFolder;
-            if (state.collapsedFolders.has(fid)) {
-              state.collapsedFolders.delete(fid);
-            } else {
-              state.collapsedFolders.add(fid);
-            }
-            renderLibraryUI();
-          });
-        });
-
-        bindScoreCardsEvents(contentArea);
+        bindScoreCardsEvents();
       }
 
-      function renderSetlistsSection(container) {
-        if (!state.setlists.length) {
-          container.innerHTML = `
-            <div class="p-10 rounded-2xl border border-dashed text-center space-y-3" style="border-color: var(--border-line)">
-              <div class="text-sm font-bold">Nessuna Scaletta Concerto creata</div>
-              <p class="text-xs max-w-md mx-auto leading-relaxed" style="color: var(--text-muted)">
-                Crea un PDF virtuale combinando brani e intervalli di pagine presi da libri diversi (es. pag. 12–15 del libro A seguite da pag. 4–6 del libro B).
-              </p>
-              <button type="button" id="btn-empty-create-setlist" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">
-                + Crea Prima Scaletta
-              </button>
-            </div>
-          `;
-          const emptyBtn = document.getElementById('btn-empty-create-setlist');
-          if (emptyBtn) emptyBtn.addEventListener('click', () => openSetlistEditor(null));
-          return;
-        }
+      function renderScoreCardsGrid(scoresList) {
+        const folderOptionsHtml = (selectedId) => {
+          let opts = `<option value="" ${!selectedId ? 'selected' : ''}>Senza cartella</option>`;
+          for (const f of state.folders) {
+            opts += `<option value="${f.id}" ${selectedId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`;
+          }
+          return opts;
+        };
 
-        const selectedId = state.activeFilter.startsWith('setlist:')
-          ? state.activeFilter.slice('setlist:'.length)
-          : null;
-        const listToShow = selectedId
-          ? state.setlists.filter((s) => s.id === selectedId)
-          : state.setlists;
-
-        container.innerHTML = `
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            ${listToShow
-              .map((sl) => {
-                const vPages = buildVirtualPagesForSetlist(sl);
-                const itemsPreview = (sl.items || [])
-                  .map((it, idx) => {
-                    const sc = state.scores.find((s) => s.id === it.scoreId);
-                    const bName = sc ? sc.title : 'PDF mancante';
-                    const range = it.fromPage === it.toPage ? `p. ${it.fromPage}` : `pp. ${it.fromPage}–${it.toPage}`;
-                    return `<li class="text-xs truncate" style="color: var(--text-secondary)">${idx + 1}. <strong>${escapeHtml(it.pieceTitle || bName)}</strong> <span style="color: var(--text-muted)">(${escapeHtml(bName)}, ${range})</span></li>`;
-                  })
-                  .join('');
-
+        return `
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+            ${scoresList
+              .map((sc) => {
+                const bmCount = (sc.bookmarks || []).length;
                 return `
-                  <div class="rounded-xl border p-4 flex flex-col justify-between gap-4 mono-surface">
-                    <div>
-                      <div class="flex items-start justify-between gap-2">
-                        <h3 class="text-base font-bold">${escapeHtml(sl.name)}</h3>
-                        <span class="text-xs font-bold px-2.5 py-1 rounded-full mono-subtle shrink-0">${vPages.length} pagine</span>
-                      </div>
-                      <ul class="mt-2.5 space-y-1">${itemsPreview}</ul>
-                    </div>
-                    <div class="pt-3 border-t flex flex-wrap items-center justify-between gap-2" style="border-color: var(--border-line)">
-                      <button type="button" data-play-setlist="${sl.id}" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">
-                        Suona Scaletta
+                  <article draggable="true" data-drag-score="${sc.id}" class="score-card rounded-xl border p-4 flex flex-col justify-between gap-3 mono-surface transition hover:border-neutral-400">
+                    <div class="flex items-start justify-between gap-2">
+                      <button type="button" data-open-score="${sc.id}" class="text-left flex-1 min-w-0 group">
+                        <h4 class="text-sm font-bold leading-snug line-clamp-2 group-hover:underline">${escapeHtml(sc.title)}</h4>
+                        <div class="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]" style="color: var(--text-muted)">
+                          <span>Ultima pag. ${sc.lastPage || 1}</span>
+                          ${bmCount > 0 ? `<span>&bull; &#9733; ${bmCount} preferite</span>` : ''}
+                        </div>
                       </button>
+
+                      <button type="button" data-delete-score="${sc.id}" class="mono-btn p-1.5 rounded-lg text-xs shrink-0" title="Elimina spartito">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                        </svg>
+                      </button>
+                    </div>
+
+                    <div class="pt-2.5 border-t flex items-center justify-between gap-2" style="border-color: var(--border-line)">
+                      <select data-move-score="${sc.id}" aria-label="Sposta in cartella" class="text-[11px] px-2 py-1.5 rounded-lg border max-w-[145px] truncate focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)">
+                        ${folderOptionsHtml(sc.folderId)}
+                      </select>
+
                       <div class="flex items-center gap-1.5">
-                        <button type="button" data-edit-setlist="${sl.id}" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-medium">
-                          Modifica
+                        <button type="button" data-add-score-setlist="${sc.id}" class="mono-btn px-2.5 py-1.5 rounded-lg text-[11px] font-semibold" title="Aggiungi a una Scaletta">
+                          + Scaletta
                         </button>
-                        <button type="button" data-delete-setlist="${sl.id}" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-medium">
-                          Elimina
+                        <button type="button" data-open-score="${sc.id}" class="mono-btn-solid px-3 py-1.5 rounded-lg text-xs font-semibold">
+                          Apri
                         </button>
                       </div>
                     </div>
-                  </div>
+                  </article>
                 `;
               })
               .join('')}
           </div>
         `;
+      }
 
-        container.querySelectorAll('[data-play-setlist]').forEach((btn) => {
-          btn.addEventListener('click', () => openSetlistInReader(btn.dataset.playSetlist));
-        });
-        container.querySelectorAll('[data-edit-setlist]').forEach((btn) => {
-          btn.addEventListener('click', () => openSetlistEditor(btn.dataset.editSetlist));
-        });
-        container.querySelectorAll('[data-delete-setlist]').forEach((btn) => {
+      function bindScoreCardsEvents() {
+        document.querySelectorAll('[data-open-score]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            const sl = state.setlists.find((s) => s.id === btn.dataset.deleteSetlist);
-            if (!sl) return;
-            openConfirmModal(
-              'Elimina Scaletta',
-              `Vuoi eliminare la scaletta "${sl.name}"? I libri PDF originali resteranno intatti.`,
-              async () => {
-                await dbDelete('setlists', sl.id);
-                if (state.activeFilter === 'setlist:' + sl.id) state.activeFilter = 'setlists';
-                markBackupDirty(true);
-                await autoSyncDirectoryIfConnected();
-                await refreshLibraryData();
-                showToast('Scaletta eliminata');
-              }
-            );
-          });
-        });
-      }
-
-      function renderScoreCard(score) {
-        const folder = state.folders.find((f) => f.id === score.folderId);
-        const bmCount = (score.bookmarks || []).length;
-        const folderOptions = [
-          `<option value="" ${!score.folderId ? 'selected' : ''}>Senza cartella</option>`,
-          ...state.folders.map(
-            (f) => `<option value="${f.id}" ${score.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`
-          )
-        ].join('');
-
-        return `
-          <article draggable="true" data-score-card="${score.id}" class="score-card rounded-xl border p-4 flex flex-col justify-between gap-3 mono-surface transition hover:border-neutral-400">
-            <div data-open-score="${score.id}" class="cursor-pointer space-y-1.5">
-              <div class="flex items-start justify-between gap-2">
-                <h3 class="text-sm sm:text-base font-bold leading-snug line-clamp-2">${escapeHtml(score.title)}</h3>
-                ${bmCount > 0 ? `<span class="text-xs font-bold px-2 py-0.5 rounded-full mono-subtle shrink-0">&#9733; ${bmCount}</span>` : ''}
-              </div>
-              <div class="flex items-center gap-2 text-[11px]" style="color: var(--text-muted)">
-                <span>${folder ? escapeHtml(folder.name) : 'Senza cartella'}</span>
-                <span>&bull;</span>
-                <span>Ultima pag. ${score.lastPage || 1}</span>
-              </div>
-            </div>
-
-            <div class="pt-2.5 border-t flex items-center justify-between gap-2" style="border-color: var(--border-line)">
-              <select data-move-score="${score.id}" aria-label="Sposta in cartella" class="text-[11px] px-2 py-1.5 rounded-md border max-w-[140px] truncate" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)">
-                ${folderOptions}
-              </select>
-
-              <div class="flex items-center gap-1">
-                <button type="button" data-open-score="${score.id}" class="mono-btn-solid px-3 py-1.5 rounded-md text-xs font-semibold">
-                  Apri
-                </button>
-                <button type="button" data-rename-score="${score.id}" class="mono-btn p-1.5 rounded-md text-xs" title="Rinomina brano">
-                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" />
-                  </svg>
-                </button>
-                <button type="button" data-delete-score="${score.id}" class="mono-btn p-1.5 rounded-md text-xs" title="Elimina spartito">
-                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-          </article>
-        `;
-      }
-
-      function bindScoreCardsEvents(root) {
-        root.querySelectorAll('.score-card').forEach((card) => {
-          card.addEventListener('dragstart', (e) => {
-            e.dataTransfer.setData('text/plain', card.dataset.scoreCard);
+            openScoreInReader(btn.dataset.openScore);
           });
         });
 
-        root.querySelectorAll('[data-open-score]').forEach((el) => {
-          el.addEventListener('click', () => openScoreInReader(el.dataset.openScore));
-        });
-
-        root.querySelectorAll('[data-move-score]').forEach((sel) => {
-          sel.addEventListener('change', () => moveScoreToFolder(sel.dataset.moveScore, sel.value || null));
-        });
-
-        root.querySelectorAll('[data-rename-score]').forEach((btn) => {
+        document.querySelectorAll('[data-add-score-setlist]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            const sc = state.scores.find((s) => s.id === btn.dataset.renameScore);
+            openSetlistEditor(null, btn.dataset.addScoreSetlist, 1);
+          });
+        });
+
+        document.querySelectorAll('[data-move-score]').forEach((sel) => {
+          sel.addEventListener('change', async () => {
+            const sc = state.scores.find((s) => s.id === sel.dataset.moveScore);
             if (!sc) return;
-            openPromptModal('Rinomina Spartito', 'Inserisci il nuovo titolo del brano', sc.title, async (newTitle) => {
-              const clean = newTitle.trim();
-              if (!clean) return;
-              sc.title = clean;
-              sc.updatedAt = Date.now();
-              await dbPut('scores', sc);
-              markBackupDirty(true);
-              await autoSyncDirectoryIfConnected();
-              await refreshLibraryData();
-              showToast('Titolo aggiornato');
-            });
+            sc.folderId = sel.value || null;
+            sc.updatedAt = Date.now();
+            await dbPut('scores', sc);
+            markBackupDirty(true);
+            await autoSyncDirectoryIfConnected();
+            await refreshLibraryData();
+            showToast('Spartito spostato');
           });
         });
 
-        root.querySelectorAll('[data-delete-score]').forEach((btn) => {
+        document.querySelectorAll('[data-drag-score]').forEach((card) => {
+          card.addEventListener('dragstart', (e) => {
+            e.dataTransfer.setData('text/plain', card.dataset.dragScore);
+          });
+        });
+
+        document.querySelectorAll('[data-delete-score]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const sc = state.scores.find((s) => s.id === btn.dataset.deleteScore);
             if (!sc) return;
             openConfirmModal(
-              'Elimina Spartito',
-              `Vuoi rimuovere "${sc.title}" dalla libreria?`,
+              `Elimina "${sc.title}"`,
+              'Vuoi rimuovere questo spartito dall’archivio del browser?',
               async () => {
                 await dbDelete('scores', sc.id);
                 state.pdfCache.delete(sc.id);
+                evictScoreFromPageRenderCache(sc.id);
                 if (state.currentScore && state.currentScore.id === sc.id) {
                   state.currentScore = null;
                   state.pdfDoc = null;
@@ -2327,9 +1823,467 @@
         });
       }
 
+      function bindFolderDropTargets() {
+        document.querySelectorAll('.folder-drop-target').forEach((target) => {
+          target.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            target.classList.add('drag-over');
+          });
+          target.addEventListener('dragleave', () => {
+            target.classList.remove('drag-over');
+          });
+          target.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            target.classList.remove('drag-over');
+            const scoreId = e.dataTransfer.getData('text/plain');
+            const sc = state.scores.find((s) => s.id === scoreId);
+            if (!sc) return;
+            sc.folderId = target.dataset.dropFolder || null;
+            sc.updatedAt = Date.now();
+            await dbPut('scores', sc);
+            markBackupDirty(true);
+            await autoSyncDirectoryIfConnected();
+            await refreshLibraryData();
+            showToast('Spartito spostato nella cartella');
+          });
+        });
+      }
+
+      // Filtri rapidi sidebar
+      document.querySelectorAll('.nav-folder-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.activeFilter = btn.dataset.filter;
+          setMobileSidebarOpen(false);
+          renderLibraryUI();
+        });
+      });
+
+      document.getElementById('btn-resume-active').addEventListener('click', () => {
+        if (state.activeSetlist || state.currentScore) {
+          viewLibrary.style.display = 'none';
+          viewReader.style.display = 'flex';
+          renderCurrentPage();
+        }
+      });
+
       // =====================================================================
-      // APERTURA & RENDERING PAGINA PDF (SINGOLO BRANO O SCALETTA CONCERTO)
+      // SCALETTE CONCERTO (PDF VIRTUALI MULTI-LIBRO)
       // =====================================================================
+      function countSetlistVirtualPages(sl) {
+        let total = 0;
+        for (const it of sl.items || []) {
+          const from = Math.max(1, parseInt(it.fromPage, 10) || 1);
+          const to = Math.max(from, parseInt(it.toPage, 10) || from);
+          total += to - from + 1;
+        }
+        return total;
+      }
+
+      document.getElementById('btn-nav-setlists').addEventListener('click', () => {
+        state.activeFilter = 'setlists';
+        renderLibraryUI();
+      });
+
+      document.getElementById('btn-new-setlist-sidebar').addEventListener('click', () => {
+        setMobileSidebarOpen(false);
+        openSetlistEditor(null);
+      });
+
+      document.getElementById('btn-new-setlist-main').addEventListener('click', () => {
+        openSetlistEditor(null);
+      });
+
+      document.getElementById('btn-reader-add-to-setlist').addEventListener('click', () => {
+        const ctx = getCurrentPageContext();
+        if (!ctx) return;
+        setStageMode(false);
+        exitBrowserFullscreenIfActive();
+        viewReader.style.display = 'none';
+        viewLibrary.style.display = 'flex';
+        const targetSlId = state.setlists.length === 1 ? state.setlists[0].id : null;
+        openSetlistEditor(targetSlId, ctx.score.id, ctx.realPage);
+      });
+
+      function renderSetlistsOverview(container) {
+        if (!state.setlists.length) {
+          container.innerHTML = `
+            <div class="rounded-2xl border p-8 text-center mono-surface">
+              <div class="text-sm font-bold">Nessuna Scaletta Concerto</div>
+              <p class="text-xs mt-1.5 max-w-md mx-auto" style="color: var(--text-muted)">
+                Crea una scaletta per unire pagine specifiche prese da più libri PDF diversi in un unico flusso continuo.
+              </p>
+              <button type="button" id="btn-empty-create-setlist" class="mt-4 mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">
+                + Crea la prima Scaletta
+              </button>
+            </div>
+          `;
+          const emptyBtn = document.getElementById('btn-empty-create-setlist');
+          if (emptyBtn) emptyBtn.addEventListener('click', () => openSetlistEditor(null));
+          return;
+        }
+
+        container.innerHTML = `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${state.setlists
+              .map((sl) => {
+                const totalP = countSetlistVirtualPages(sl);
+                return `
+                  <article class="rounded-xl border p-4 flex flex-col justify-between gap-3 mono-surface">
+                    <div>
+                      <div class="flex items-start justify-between gap-2">
+                        <h3 class="text-base font-bold">${escapeHtml(sl.name)}</h3>
+                        <span class="text-xs font-bold px-2 py-0.5 rounded-full mono-subtle">${totalP} pag.</span>
+                      </div>
+                      <p class="text-xs mt-1" style="color: var(--text-muted)">
+                        ${(sl.items || []).length} brani / sezioni collegate
+                      </p>
+                    </div>
+                    <div class="pt-3 border-t flex flex-wrap items-center justify-end gap-2" style="border-color: var(--border-line)">
+                      <button type="button" data-delete-sl="${sl.id}" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-medium">Elimina</button>
+                      <button type="button" data-edit-sl="${sl.id}" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-semibold">Modifica</button>
+                      <button type="button" data-play-sl="${sl.id}" class="mono-btn-solid px-3.5 py-1.5 rounded-lg text-xs font-semibold">Suona Scaletta</button>
+                    </div>
+                  </article>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+
+        container.querySelectorAll('[data-play-sl]').forEach((b) => {
+          b.addEventListener('click', () => openSetlistInReader(b.dataset.playSl, 1));
+        });
+        container.querySelectorAll('[data-edit-sl]').forEach((b) => {
+          b.addEventListener('click', () => openSetlistEditor(b.dataset.editSl));
+        });
+        container.querySelectorAll('[data-delete-sl]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const sl = state.setlists.find((x) => x.id === b.dataset.deleteSl);
+            if (!sl) return;
+            openConfirmModal(`Elimina "${sl.name}"`, 'Vuoi eliminare questa scaletta? I PDF originali non verranno toccati.', async () => {
+              await dbDelete('setlists', sl.id);
+              if (state.activeSetlist && state.activeSetlist.id === sl.id) {
+                state.activeSetlist = null;
+                state.virtualPages = [];
+              }
+              markBackupDirty(true);
+              await autoSyncDirectoryIfConnected();
+              await refreshLibraryData();
+              showToast('Scaletta eliminata');
+            });
+          });
+        });
+      }
+
+      function renderSetlistDetailView(container, sl) {
+        const itemsHtml = (sl.items || [])
+          .map((it, idx) => {
+            const sc = state.scores.find((s) => s.id === it.scoreId);
+            const label = it.pieceTitle || (sc ? sc.title : 'PDF non trovato');
+            const sub = sc ? `${sc.title} — Pagine ${it.fromPage}–${it.toPage}` : 'File PDF mancante';
+            return `
+              <div class="p-3.5 rounded-xl border flex items-center justify-between gap-3 mono-surface">
+                <div class="min-w-0">
+                  <div class="text-xs font-bold truncate">${idx + 1}. ${escapeHtml(label)}</div>
+                  <div class="text-[11px] mt-0.5 truncate" style="color: var(--text-muted)">${escapeHtml(sub)}</div>
+                </div>
+                <span class="text-xs font-semibold px-2.5 py-1 rounded-lg mono-subtle shrink-0">
+                  ${Math.max(1, it.toPage - it.fromPage + 1)} pag.
+                </span>
+              </div>
+            `;
+          })
+          .join('');
+
+        container.innerHTML = `
+          <div class="flex flex-wrap items-center gap-2 mb-4">
+            <button type="button" id="btn-detail-play-sl" class="mono-btn-solid px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold">
+              Suona Scaletta
+            </button>
+            <button type="button" id="btn-detail-edit-sl" class="mono-btn px-3.5 py-2.5 rounded-lg text-xs font-semibold">
+              Modifica Brani e Pagine
+            </button>
+            <button type="button" id="btn-detail-del-sl" class="mono-btn px-3.5 py-2.5 rounded-lg text-xs font-medium">
+              Elimina Scaletta
+            </button>
+          </div>
+          <div class="space-y-2.5">${itemsHtml}</div>
+        `;
+
+        document.getElementById('btn-detail-play-sl').addEventListener('click', () => openSetlistInReader(sl.id, 1));
+        document.getElementById('btn-detail-edit-sl').addEventListener('click', () => openSetlistEditor(sl.id));
+        document.getElementById('btn-detail-del-sl').addEventListener('click', () => {
+          openConfirmModal(`Elimina "${sl.name}"`, 'Vuoi eliminare questa scaletta?', async () => {
+            await dbDelete('setlists', sl.id);
+            state.activeFilter = 'setlists';
+            markBackupDirty(true);
+            await autoSyncDirectoryIfConnected();
+            await refreshLibraryData();
+          });
+        });
+      }
+
+      async function openSetlistEditor(setlistId, prefillScoreId, prefillPage) {
+        if (!state.scores.length) {
+          showToast('Carica almeno un PDF prima di creare una scaletta');
+          return;
+        }
+
+        const existing = setlistId ? state.setlists.find((s) => s.id === setlistId) : null;
+        state.editingSetlistId = existing ? existing.id : null;
+        state.draftSetlistItems = existing ? JSON.parse(JSON.stringify(existing.items || [])) : [];
+
+        document.getElementById('setlist-editor-heading').textContent = existing
+          ? 'Modifica Scaletta Concerto'
+          : 'Nuova Scaletta Concerto';
+        document.getElementById('setlist-name-input').value = existing
+          ? existing.name
+          : `Concerto ${state.setlists.length + 1}`;
+
+        const selectEl = document.getElementById('setlist-add-score');
+        selectEl.innerHTML =
+          `<option value="">Seleziona uno spartito PDF...</option>` +
+          state.scores
+            .map((s) => `<option value="${s.id}">${escapeHtml(s.title)}</option>`)
+            .join('');
+
+        document.getElementById('setlist-selected-pdf-pages').textContent = '';
+        document.getElementById('setlist-add-piece-title').value = '';
+
+        if (prefillScoreId) {
+          selectEl.value = prefillScoreId;
+          const p = prefillPage || 1;
+          document.getElementById('setlist-add-from').value = p;
+          document.getElementById('setlist-add-to').value = p;
+        } else {
+          document.getElementById('setlist-add-from').value = 1;
+          document.getElementById('setlist-add-to').value = 1;
+        }
+
+        renderSetlistEditorItems();
+        openModal('modal-setlist-editor');
+      }
+
+      document.getElementById('setlist-add-score').addEventListener('change', async (e) => {
+        const sc = state.scores.find((s) => s.id === e.target.value);
+        const infoEl = document.getElementById('setlist-selected-pdf-pages');
+        if (!sc) {
+          infoEl.textContent = '';
+          return;
+        }
+        try {
+          const pdf = await loadPdfDocumentForScore(sc);
+          infoEl.textContent = `${pdf.numPages} pagine nel PDF`;
+          document.getElementById('setlist-add-from').max = pdf.numPages;
+          document.getElementById('setlist-add-to').max = pdf.numPages;
+          document.getElementById('setlist-add-from').value = 1;
+          document.getElementById('setlist-add-to').value = pdf.numPages;
+        } catch (err) {
+          infoEl.textContent = '';
+        }
+      });
+
+      document.getElementById('btn-setlist-add-item').addEventListener('click', () => {
+        const scoreId = document.getElementById('setlist-add-score').value;
+        const sc = state.scores.find((s) => s.id === scoreId);
+        if (!sc) {
+          showToast('Seleziona prima uno spartito PDF');
+          return;
+        }
+        const fromPage = Math.max(1, parseInt(document.getElementById('setlist-add-from').value, 10) || 1);
+        const toPage = Math.max(fromPage, parseInt(document.getElementById('setlist-add-to').value, 10) || fromPage);
+        const pieceTitle = document.getElementById('setlist-add-piece-title').value.trim();
+
+        state.draftSetlistItems.push({
+          id: 'sli_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          scoreId: sc.id,
+          fromPage,
+          toPage,
+          pieceTitle
+        });
+
+        document.getElementById('setlist-add-piece-title').value = '';
+        renderSetlistEditorItems();
+      });
+
+      function renderSetlistEditorItems() {
+        const listEl = document.getElementById('setlist-editor-items');
+        const totalEl = document.getElementById('setlist-total-virtual-pages');
+
+        let totalPages = 0;
+        for (const it of state.draftSetlistItems) {
+          totalPages += Math.max(1, it.toPage - it.fromPage + 1);
+        }
+        totalEl.textContent = `${totalPages} pagine totali`;
+
+        if (!state.draftSetlistItems.length) {
+          listEl.innerHTML = `<div class="p-4 rounded-xl border text-center text-xs mono-subtle" style="color: var(--text-muted)">Nessuna pagina aggiunta. Scegli un PDF qui sopra e premi "+ Aggiungi Pagine".</div>`;
+          return;
+        }
+
+        listEl.innerHTML = state.draftSetlistItems
+          .map((it, idx) => {
+            const sc = state.scores.find((s) => s.id === it.scoreId);
+            const title = it.pieceTitle || (sc ? sc.title : 'PDF');
+            return `
+              <div class="p-2.5 rounded-xl border flex items-center justify-between gap-2 mono-surface">
+                <div class="min-w-0 flex-1">
+                  <div class="text-xs font-bold truncate">${idx + 1}. ${escapeHtml(title)}</div>
+                  <div class="text-[11px] truncate" style="color: var(--text-muted)">
+                    ${escapeHtml(sc ? sc.title : '')} &bull; Pag. ${it.fromPage}–${it.toPage}
+                  </div>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button type="button" data-sl-up="${idx}" ${idx === 0 ? 'disabled' : ''} class="mono-btn px-2 py-1 rounded text-xs font-bold">&uarr;</button>
+                  <button type="button" data-sl-down="${idx}" ${idx === state.draftSetlistItems.length - 1 ? 'disabled' : ''} class="mono-btn px-2 py-1 rounded text-xs font-bold">&darr;</button>
+                  <button type="button" data-sl-rem="${idx}" class="mono-btn px-2 py-1 rounded text-xs font-bold">&times;</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        listEl.querySelectorAll('[data-sl-up]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const i = parseInt(b.dataset.slUp, 10);
+            if (i <= 0) return;
+            const tmp = state.draftSetlistItems[i - 1];
+            state.draftSetlistItems[i - 1] = state.draftSetlistItems[i];
+            state.draftSetlistItems[i] = tmp;
+            renderSetlistEditorItems();
+          });
+        });
+
+        listEl.querySelectorAll('[data-sl-down]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const i = parseInt(b.dataset.slDown, 10);
+            if (i >= state.draftSetlistItems.length - 1) return;
+            const tmp = state.draftSetlistItems[i + 1];
+            state.draftSetlistItems[i + 1] = state.draftSetlistItems[i];
+            state.draftSetlistItems[i] = tmp;
+            renderSetlistEditorItems();
+          });
+        });
+
+        listEl.querySelectorAll('[data-sl-rem]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const i = parseInt(b.dataset.slRem, 10);
+            state.draftSetlistItems.splice(i, 1);
+            renderSetlistEditorItems();
+          });
+        });
+      }
+
+      async function persistDraftSetlist() {
+        const name = document.getElementById('setlist-name-input').value.trim() || 'Scaletta Concerto';
+        if (!state.draftSetlistItems.length) {
+          showToast('Aggiungi almeno un brano alla scaletta');
+          return null;
+        }
+        const slObj = {
+          id: state.editingSetlistId || 'setlist_' + Date.now(),
+          name,
+          items: state.draftSetlistItems,
+          updatedAt: Date.now()
+        };
+        await dbPut('setlists', slObj);
+        markBackupDirty(true);
+        await autoSyncDirectoryIfConnected();
+        await refreshLibraryData();
+        return slObj;
+      }
+
+      document.getElementById('btn-setlist-save').addEventListener('click', async () => {
+        const saved = await persistDraftSetlist();
+        if (!saved) return;
+        closeAllModals();
+        state.activeFilter = `setlist:${saved.id}`;
+        renderLibraryUI();
+        showToast(`Scaletta "${saved.name}" salvata`);
+      });
+
+      document.getElementById('btn-setlist-save-play').addEventListener('click', async () => {
+        const saved = await persistDraftSetlist();
+        if (!saved) return;
+        closeAllModals();
+        await openSetlistInReader(saved.id, 1);
+      });
+
+      async function openSetlistInReader(setlistId, startVirtualPage) {
+        const sl = state.setlists.find((s) => s.id === setlistId);
+        if (!sl) return;
+
+        const vPages = [];
+        for (const it of sl.items || []) {
+          const sc = state.scores.find((s) => s.id === it.scoreId);
+          if (!sc) continue;
+          const pdf = await loadPdfDocumentForScore(sc);
+          const from = Math.min(Math.max(1, it.fromPage || 1), pdf.numPages);
+          const to = Math.min(Math.max(from, it.toPage || from), pdf.numPages);
+          for (let p = from; p <= to; p++) {
+            vPages.push({
+              scoreId: sc.id,
+              score: sc,
+              realPage: p,
+              pieceTitle: it.pieceTitle || sc.title
+            });
+          }
+        }
+
+        if (!vPages.length) {
+          showToast('Nessuna pagina valida nella scaletta');
+          return;
+        }
+
+        state.activeSetlist = sl;
+        state.virtualPages = vPages;
+        state.currentScore = null;
+        state.totalPages = vPages.length;
+        state.pageNum = Math.min(Math.max(1, startVirtualPage || 1), vPages.length);
+        state.zoomMode = 'fit-page';
+        state.customScale = 1.0;
+
+        viewLibrary.style.display = 'none';
+        viewReader.style.display = 'flex';
+        await renderCurrentPage();
+      }
+
+      // =====================================================================
+      // APERTURA & RENDERING PAGINA PDF CON PRE-CARICAMENTO (ZERO FLASH)
+      // =====================================================================
+      const MAX_CACHED_RENDERED_PAGES = 10;
+
+      function evictPageCacheEntry(entry) {
+        if (entry && entry.canvas) {
+          entry.canvas.width = 0;
+          entry.canvas.height = 0;
+        }
+      }
+
+      function evictScoreFromPageRenderCache(scoreId) {
+        for (const [key, entry] of state.pageRenderCache.entries()) {
+          if (key.startsWith(`${scoreId}_p`)) {
+            evictPageCacheEntry(entry);
+            state.pageRenderCache.delete(key);
+          }
+        }
+      }
+
+      function clearPageRenderCache() {
+        for (const entry of state.pageRenderCache.values()) {
+          evictPageCacheEntry(entry);
+        }
+        state.pageRenderCache.clear();
+      }
+
+      function getCurrentLayoutSignature() {
+        const availW = Math.max(280, stageViewport.clientWidth - (state.stageMode ? 12 : 32));
+        const availH = Math.max(320, stageViewport.clientHeight - (state.stageMode ? 16 : 118));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        const scaleKey = state.zoomMode === 'custom' ? state.customScale.toFixed(3) : state.zoomMode;
+        return `${availW}x${availH}_${scaleKey}_dpr${dpr}`;
+      }
+
       async function loadPdfDocumentForScore(score) {
         if (state.pdfCache.has(score.id)) {
           return state.pdfCache.get(score.id);
@@ -2344,9 +2298,9 @@
         return pdf;
       }
 
-      function getCurrentPageContext() {
+      function getPageContextAt(targetPageNum) {
         if (state.activeSetlist) {
-          const vp = state.virtualPages[state.pageNum - 1];
+          const vp = state.virtualPages[targetPageNum - 1];
           if (!vp) return null;
           return {
             isSetlist: true,
@@ -2360,11 +2314,15 @@
           return {
             isSetlist: false,
             score: state.currentScore,
-            realPage: state.pageNum,
+            realPage: targetPageNum,
             pieceTitle: state.currentScore.title
           };
         }
         return null;
+      }
+
+      function getCurrentPageContext() {
+        return getPageContextAt(state.pageNum);
       }
 
       async function openScoreInReader(scoreId, initialPage) {
@@ -2401,9 +2359,157 @@
         refreshLibraryData();
       });
 
+      async function renderPageToCache(ctx, layoutSignature) {
+        const cacheKey = `${ctx.score.id}_p${ctx.realPage}`;
+        const existing = state.pageRenderCache.get(cacheKey);
+        if (existing && existing.layoutSignature === layoutSignature) {
+          state.pageRenderCache.delete(cacheKey);
+          state.pageRenderCache.set(cacheKey, existing);
+          return existing;
+        }
+
+        const pdf = await loadPdfDocumentForScore(ctx.score);
+        const page = await pdf.getPage(ctx.realPage);
+        const baseViewport = page.getViewport({ scale: 1 });
+
+        const availW = Math.max(280, stageViewport.clientWidth - (state.stageMode ? 12 : 32));
+        const availH = Math.max(320, stageViewport.clientHeight - (state.stageMode ? 16 : 118));
+
+        let scale = state.customScale;
+        if (state.zoomMode === 'fit-page') {
+          scale = Math.min(availW / baseViewport.width, availH / baseViewport.height);
+        } else if (state.zoomMode === 'fit-width') {
+          scale = availW / baseViewport.width;
+        }
+        scale = Math.max(0.3, Math.min(4.0, scale));
+
+        const cssViewport = page.getViewport({ scale });
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        const renderViewport = page.getViewport({ scale: scale * dpr });
+
+        const offCanvas = document.createElement('canvas');
+        offCanvas.width = Math.floor(renderViewport.width);
+        offCanvas.height = Math.floor(renderViewport.height);
+        const offCtx = offCanvas.getContext('2d', { alpha: false });
+        offCtx.fillStyle = '#FFFFFF';
+        offCtx.fillRect(0, 0, offCanvas.width, offCanvas.height);
+
+        await page.render({
+          canvasContext: offCtx,
+          viewport: renderViewport
+        }).promise;
+
+        if (existing) {
+          evictPageCacheEntry(existing);
+          state.pageRenderCache.delete(cacheKey);
+        }
+
+        while (state.pageRenderCache.size >= MAX_CACHED_RENDERED_PAGES) {
+          const oldestKey = state.pageRenderCache.keys().next().value;
+          const oldestEntry = state.pageRenderCache.get(oldestKey);
+          evictPageCacheEntry(oldestEntry);
+          state.pageRenderCache.delete(oldestKey);
+        }
+
+        const entry = {
+          canvas: offCanvas,
+          cssWidth: cssViewport.width,
+          cssHeight: cssViewport.height,
+          scale,
+          layoutSignature
+        };
+        state.pageRenderCache.set(cacheKey, entry);
+        return entry;
+      }
+
+      async function applyRenderedPageEntryToStage(ctx, entry) {
+        const annKey = `${ctx.score.id}_p${ctx.realPage}`;
+        const savedAnn = await dbGet('annotations', annKey);
+
+        if (state.zoomMode !== 'custom') {
+          state.customScale = entry.scale;
+        }
+
+        sheetWrapper.style.width = `${Math.floor(entry.cssWidth)}px`;
+        sheetWrapper.style.height = `${Math.floor(entry.cssHeight)}px`;
+
+        pdfCanvas.width = entry.canvas.width;
+        pdfCanvas.height = entry.canvas.height;
+        pdfCtx.drawImage(entry.canvas, 0, 0);
+
+        drawCanvas.width = entry.canvas.width;
+        drawCanvas.height = entry.canvas.height;
+        state.lastRenderViewport = { width: entry.cssWidth, height: entry.cssHeight };
+
+        state.strokes = savedAnn && Array.isArray(savedAnn.strokes) ? savedAnn.strokes : [];
+        state.redoStack = [];
+        state.selectedIndex = -1;
+        hideSelectionFloatingBar();
+        redrawAnnotations();
+
+        updateReaderHeaderAndControls(ctx);
+
+        if (!ctx.isSetlist && ctx.score.lastPage !== ctx.realPage) {
+          ctx.score.lastPage = ctx.realPage;
+          await dbPut('scores', ctx.score);
+        }
+      }
+
+      function schedulePreloadNeighbors(centerPageNum, sessionId) {
+        if (!state.totalPages || state.totalPages <= 1) return;
+
+        const offsets = [1, 2, -1, 3, -2];
+        const targets = [];
+        for (const off of offsets) {
+          const p = centerPageNum + off;
+          if (p >= 1 && p <= state.totalPages) {
+            targets.push(p);
+          }
+        }
+
+        setTimeout(async () => {
+          const layoutSignature = getCurrentLayoutSignature();
+          for (const targetPage of targets) {
+            if (state.preloadSessionId !== sessionId) return;
+            if (viewReader.style.display === 'none') return;
+            if (state.isRendering) return;
+
+            const targetCtx = getPageContextAt(targetPage);
+            if (!targetCtx) continue;
+
+            const cacheKey = `${targetCtx.score.id}_p${targetCtx.realPage}`;
+            const cached = state.pageRenderCache.get(cacheKey);
+            if (cached && cached.layoutSignature === layoutSignature) {
+              continue;
+            }
+
+            try {
+              await renderPageToCache(targetCtx, layoutSignature);
+            } catch (err) {
+              console.warn('Pre-rendering pagina saltato:', targetPage, err);
+            }
+
+            await new Promise((r) => setTimeout(r, 25));
+          }
+        }, 45);
+      }
+
       async function renderCurrentPage() {
         const ctx = getCurrentPageContext();
         if (!ctx) return;
+
+        const sessionId = ++state.preloadSessionId;
+        const layoutSignature = getCurrentLayoutSignature();
+        const cacheKey = `${ctx.score.id}_p${ctx.realPage}`;
+        const cachedEntry = state.pageRenderCache.get(cacheKey);
+
+        if (cachedEntry && cachedEntry.layoutSignature === layoutSignature && !state.isRendering) {
+          state.pageRenderCache.delete(cacheKey);
+          state.pageRenderCache.set(cacheKey, cachedEntry);
+          await applyRenderedPageEntryToStage(ctx, cachedEntry);
+          schedulePreloadNeighbors(state.pageNum, sessionId);
+          return;
+        }
 
         if (state.isRendering) {
           state.pendingPage = state.pageNum;
@@ -2412,59 +2518,9 @@
         state.isRendering = true;
 
         try {
-          const pdf = await loadPdfDocumentForScore(ctx.score);
-          state.pdfDoc = pdf;
-          const page = await pdf.getPage(ctx.realPage);
-
-          const baseViewport = page.getViewport({ scale: 1 });
-          const availW = Math.max(280, stageViewport.clientWidth - (state.stageMode ? 12 : 32));
-          const availH = Math.max(320, stageViewport.clientHeight - (state.stageMode ? 16 : 118));
-
-          let scale = state.customScale;
-          if (state.zoomMode === 'fit-page') {
-            scale = Math.min(availW / baseViewport.width, availH / baseViewport.height);
-          } else if (state.zoomMode === 'fit-width') {
-            scale = availW / baseViewport.width;
-          }
-          scale = Math.max(0.3, Math.min(4.0, scale));
-          state.customScale = scale;
-
-          const cssViewport = page.getViewport({ scale });
-          const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-          const renderViewport = page.getViewport({ scale: scale * dpr });
-
-          sheetWrapper.style.width = `${Math.floor(cssViewport.width)}px`;
-          sheetWrapper.style.height = `${Math.floor(cssViewport.height)}px`;
-
-          pdfCanvas.width = Math.floor(renderViewport.width);
-          pdfCanvas.height = Math.floor(renderViewport.height);
-          drawCanvas.width = Math.floor(renderViewport.width);
-          drawCanvas.height = Math.floor(renderViewport.height);
-
-          state.lastRenderViewport = { width: cssViewport.width, height: cssViewport.height };
-
-          await page.render({
-            canvasContext: pdfCtx,
-            viewport: renderViewport
-          }).promise;
-
-          // Carica annotazioni salvate per (score.id, realPage)
-          const annKey = `${ctx.score.id}_p${ctx.realPage}`;
-          const savedAnn = await dbGet('annotations', annKey);
-          state.strokes = savedAnn && Array.isArray(savedAnn.strokes) ? savedAnn.strokes : [];
-          state.redoStack = [];
-          state.selectedIndex = -1;
-          hideSelectionFloatingBar();
-          redrawAnnotations();
-
-          // Aggiorna intestazione & slider
-          updateReaderHeaderAndControls(ctx);
-
-          // Salva ultima pagina letta se singolo brano
-          if (!ctx.isSetlist && ctx.score.lastPage !== ctx.realPage) {
-            ctx.score.lastPage = ctx.realPage;
-            await dbPut('scores', ctx.score);
-          }
+          const entry = await renderPageToCache(ctx, layoutSignature);
+          await applyRenderedPageEntryToStage(ctx, entry);
+          schedulePreloadNeighbors(state.pageNum, sessionId);
         } catch (err) {
           console.error('Errore rendering pagina:', err);
         } finally {
@@ -2511,14 +2567,12 @@
         document.getElementById('btn-prev-page').disabled = state.pageNum <= 1;
         document.getElementById('btn-next-page').disabled = state.pageNum >= state.totalPages;
 
-        // Stella pagina preferita
         const isStarred = (ctx.score.bookmarks || []).includes(ctx.realPage);
         const starBtn = document.getElementById('btn-reader-star');
         starBtn.innerHTML = isStarred ? '&#9733;' : '&#9734;';
         starBtn.classList.toggle('mono-btn-solid', isStarred);
         starBtn.classList.toggle('mono-btn', !isStarred);
 
-        // Conteggio preferite
         const bms = (ctx.score.bookmarks || []).slice().sort((a, b) => a - b);
         document.getElementById('reader-bm-count').textContent = bms.length;
         renderBookmarksPopoverList(ctx, bms);
@@ -2593,7 +2647,6 @@
         goToPage(parseInt(e.target.value, 10));
       });
 
-      // Zoom
       document.getElementById('btn-zoom-in').addEventListener('click', () => {
         state.zoomMode = 'custom';
         state.customScale = Math.min(4.0, state.customScale + 0.2);
@@ -2618,7 +2671,6 @@
         showToast(state.zoomMode === 'fit-width' ? 'Adattato alla larghezza' : 'Adattato alla pagina');
       });
 
-      // Stella pagina preferita & Popover preferite
       document.getElementById('btn-reader-star').addEventListener('click', async () => {
         const ctx = getCurrentPageContext();
         if (!ctx) return;
@@ -2659,11 +2711,11 @@
         if (viewReader.style.display === 'none') return;
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
+          clearPageRenderCache();
           renderCurrentPage();
         }, 120);
       });
 
-      // Modalità Palco (nasconde/mostra solo le barre dell'app) & Full Screen Browser Reale
       function setStageMode(enabled) {
         state.stageMode = enabled;
         document.body.classList.toggle('stage-mode', enabled);
@@ -2672,6 +2724,7 @@
           labelEl.textContent = enabled || isBrowserFullscreen() ? 'Esci Full Screen' : 'Schermo Intero';
         }
         if (viewReader.style.display !== 'none') {
+          clearPageRenderCache();
           setTimeout(() => renderCurrentPage(), 60);
         }
       }
@@ -2764,7 +2817,6 @@
         'touchmove',
         (e) => {
           if (touchSwipeMulti || !touchSwipeStart || e.touches.length !== 1) return;
-          // Se siamo in drawMode con Solo Pencil disattivato, il dito disegna invece di fare swipe
           if (state.drawMode && !state.pencilOnly) return;
 
           const t = e.touches[0];
@@ -2800,7 +2852,6 @@
           const dt = Date.now() - touchSwipeStart.time;
           touchSwipeStart = null;
 
-          // Swipe orizzontale (gira 1 pagina)
           if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3 && dt < 700) {
             if (dx < 0) {
               nextPage(false);
@@ -2810,7 +2861,6 @@
             return;
           }
 
-          // Tap breve (se non stiamo disegnando)
           if (!state.drawMode && Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 320) {
             handleReaderTapZone(t.clientX);
           }
@@ -2818,7 +2868,6 @@
         { passive: true }
       );
 
-      // Click mouse desktop (ignora i click sintetici generati subito dopo un tocco touch)
       stageViewport.addEventListener('click', (e) => {
         if (Date.now() - lastTouchEndTime < 600) return;
         if (state.drawMode) return;
@@ -3054,7 +3103,6 @@
         drawCanvas.setPointerCapture(e.pointerId);
         const pt = getNormalizedPoint(e);
 
-        // Posizionamento timbro
         if (state.activeStamp) {
           const stampObj = {
             type: 'stamp',
@@ -3073,7 +3121,6 @@
           return;
         }
 
-        // Strumento Seleziona / Sposta
         if (state.tool === 'select') {
           const hit = hitTestStroke(pt);
           state.selectedIndex = hit;
@@ -3089,7 +3136,6 @@
           return;
         }
 
-        // Gomma
         if (state.tool === 'eraser') {
           const hit = hitTestStroke(pt);
           if (hit >= 0) {
@@ -3102,7 +3148,6 @@
           return;
         }
 
-        // Penna o Evidenziatore
         state.isDrawing = true;
         state.currentStroke = {
           type: state.tool,
@@ -3163,7 +3208,7 @@
         }
       });
 
-      async function finishPointerAction(e) {
+      async function finishPointerAction() {
         if (state.isDraggingSelection) {
           state.isDraggingSelection = false;
           state.dragLastNorm = null;
@@ -3185,7 +3230,6 @@
       drawCanvas.addEventListener('pointerup', finishPointerAction);
       drawCanvas.addEventListener('pointercancel', finishPointerAction);
 
-      // Duplica / Elimina elemento selezionato
       document.getElementById('btn-sel-duplicate').addEventListener('click', async () => {
         if (state.selectedIndex < 0 || !state.strokes[state.selectedIndex]) return;
         const orig = state.strokes[state.selectedIndex];
@@ -3215,7 +3259,6 @@
         await saveCurrentPageAnnotations();
       });
 
-      // Undo & Pulisci pagina
       document.getElementById('btn-undo').addEventListener('click', async () => {
         if (!state.strokes.length) return;
         const popped = state.strokes.pop();
@@ -3281,7 +3324,6 @@
             }
           }
 
-          // Riquadro tratteggiato selezione
           if (idx === state.selectedIndex) {
             const b = getItemBounds(item);
             drawCtx.globalAlpha = 1;
@@ -3335,7 +3377,6 @@
           const outDoc = await PDFDocument.create();
           const stampFont = await outDoc.embedFont(StandardFonts.TimesRomanBold);
 
-          // Sequenza pagine da esportare (tutto il brano oppure l'intera scaletta)
           const pagesPlan = ctx.isSetlist
             ? state.virtualPages.map((vp) => ({ score: vp.score, realPage: vp.realPage }))
             : Array.from({ length: state.totalPages }, (_, i) => ({
@@ -3472,6 +3513,60 @@
         };
       }
 
+      // Salva leggio-db.json (iPadOS Share Sheet senza doppio file / Desktop Save Picker / Download)
+      document.getElementById('btn-export-notes-db').addEventListener('click', async () => {
+        const statusEl = document.getElementById('backup-status-msg');
+        try {
+          const payload = await buildLightweightDbObject();
+          const jsonText = JSON.stringify(payload, null, 2);
+
+          if (isIPadOS && navigator.share && navigator.canShare) {
+            const fileObj = new File([jsonText], 'leggio-db.json', {
+              type: 'application/octet-stream'
+            });
+            if (navigator.canShare({ files: [fileObj] })) {
+              await navigator.share({ files: [fileObj] });
+              markBackupDirty(false);
+              statusEl.textContent = 'leggio-db.json pronto per "Salva su File".';
+              return;
+            }
+          }
+
+          if (!isIPadOS && typeof window.showSaveFilePicker === 'function') {
+            try {
+              const handle = await window.showSaveFilePicker({
+                suggestedName: 'leggio-db.json',
+                types: [
+                  {
+                    description: 'Database Leggio PDF',
+                    accept: { 'application/json': ['.json'] }
+                  }
+                ]
+              });
+              const writable = await handle.createWritable();
+              await writable.write(jsonText);
+              await writable.close();
+              markBackupDirty(false);
+              statusEl.textContent = 'leggio-db.json salvato nella cartella.';
+              return;
+            } catch (pickerErr) {
+              if (pickerErr && pickerErr.name === 'AbortError') return;
+            }
+          }
+
+          triggerBinaryDownload(
+            new Blob([jsonText], { type: 'application/json' }),
+            'leggio-db.json'
+          );
+          markBackupDirty(false);
+          statusEl.textContent = 'leggio-db.json scaricato.';
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          console.error('Errore salvataggio leggio-db.json:', err);
+          statusEl.textContent = 'Errore durante il salvataggio di leggio-db.json.';
+        }
+      });
+
       // Auto-Sync Desktop
       document.getElementById('btn-connect-local-dir').addEventListener('click', async () => {
         try {
@@ -3553,7 +3648,6 @@
             if (!dbFile) throw new Error('leggio-db.json non trovato nello ZIP');
             const payload = JSON.parse(await dbFile.async('string'));
 
-            // Ripristina anche eventuali PDF binari mancanti nello ZIP
             for (const meta of payload.scoresMeta || []) {
               const exists = state.scores.find((s) => s.id === meta.id || s.fileName === meta.fileName);
               const pdfEntry = zip.file(`pdfs/${meta.id}.pdf`);
@@ -3626,12 +3720,10 @@
         let ignoredScores = 0;
         const oldIdToLocalScore = new Map();
 
-        // Cartelle
         for (const f of payload.folders || []) {
           if (f && f.name) await ensureFolderByName(f.name);
         }
 
-        // Metadati e Preferiti brani
         for (const meta of payload.scoresMeta || []) {
           const localScore = matchScoreFromMeta(meta, meta.id);
           if (!localScore) {
@@ -3652,7 +3744,6 @@
           await dbPut('scores', localScore);
         }
 
-        // Annotazioni per pagina
         for (const ann of payload.annotations || []) {
           const localScore =
             oldIdToLocalScore.get(ann.scoreId) || matchScoreFromMeta(ann.scoreMeta, ann.scoreId);
@@ -3667,7 +3758,6 @@
           });
         }
 
-        // Scalette Concerto
         for (const sl of payload.setlists || []) {
           const mappedItems = [];
           for (const it of sl.items || []) {
@@ -3692,7 +3782,6 @@
           }
         }
 
-        // Conserva il payload in attesa se alcuni PDF non erano ancora stati importati in questo browser
         if (ignoredScores > 0) {
           try {
             localStorage.setItem('leggio_pending_db', JSON.stringify(payload));
