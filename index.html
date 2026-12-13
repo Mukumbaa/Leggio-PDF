@@ -757,26 +757,15 @@
       <div id="ipados-autosync-notice" style="display: none;" class="w-full p-3 rounded-xl border text-left mono-subtle">
         <div class="text-xs font-bold">Auto-Sync automatico: solo su PC / Mac</div>
         <div class="text-[11px] mt-0.5 leading-relaxed" style="color: var(--text-muted)">
-          Per sicurezza Apple blocca su iPadOS la scrittura automatica nelle cartelle di File. Su iPad usa i pulsanti qui sotto per salvare <code class="px-1 rounded border" style="border-color: var(--border-line)">leggio-db.json</code> nella tua cartella.
+          Per sicurezza Apple blocca su iPadOS la scrittura automatica nelle cartelle di File. Usa il pulsante qui sotto per salvare <code class="px-1 rounded border" style="border-color: var(--border-line)">leggio-db.json</code> nella tua cartella.
         </div>
       </div>
 
-      <!-- Condivisione diretta iPadOS -->
-      <button type="button" id="btn-share-notes-db" style="display: none;" class="w-full mono-btn-solid p-3 rounded-xl text-left flex items-center justify-between gap-3">
-        <div>
-          <div class="text-xs sm:text-sm font-bold">Salva leggio-db.json nella Cartella (Condividi)</div>
-          <div class="text-[11px] opacity-80 mt-0.5">Apre "Salva su File" su iPad per scegliere la cartella dei tuoi PDF</div>
-        </div>
-        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M9 8.25H7.5a2.25 2.25 0 00-2.25 2.25v9a2.25 2.25 0 002.25 2.25h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25H15m0-3l-3-3m0 0l-3 3m3-3V15" />
-        </svg>
-      </button>
-
-      <!-- Backup Leggero -->
+      <!-- Salva leggio-db.json (Unico pulsante adattivo iPadOS / Desktop) -->
       <button type="button" id="btn-export-notes-db" class="w-full mono-btn-solid p-3 rounded-xl text-left flex items-center justify-between gap-3">
         <div>
-          <div class="text-xs sm:text-sm font-bold">Salva Solo Note, Scalette e Preferiti (leggio-db.json)</div>
-          <div class="text-[11px] opacity-80 mt-0.5">File leggerissimo (pochi KB) da mettere nella cartella dei tuoi PDF</div>
+          <div id="export-notes-title" class="text-xs sm:text-sm font-bold">Salva Solo Note, Scalette e Preferiti (leggio-db.json)</div>
+          <div id="export-notes-desc" class="text-[11px] opacity-80 mt-0.5">File leggerissimo (pochi KB) da mettere nella cartella dei tuoi PDF</div>
         </div>
         <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
@@ -1125,7 +1114,93 @@
       // =====================================================================
       // CARICAMENTO ARCHIVIO & GESTIONE CARTELLE
       // =====================================================================
+      async function deduplicateExistingScores() {
+        const allScores = await dbGetAll('scores');
+        const allAnnotations = await dbGetAll('annotations');
+        const allSetlists = await dbGetAll('setlists');
+
+        const seenByFile = new Map();
+        const duplicateMap = new Map(); // dupId -> keepId
+
+        // Dai priorità agli spartiti che hanno già pagine preferite o una cartella assegnata
+        allScores.sort((a, b) => {
+          const bmDiff = (b.bookmarks || []).length - (a.bookmarks || []).length;
+          if (bmDiff !== 0) return bmDiff;
+          const folderDiff = (b.folderId ? 1 : 0) - (a.folderId ? 1 : 0);
+          if (folderDiff !== 0) return folderDiff;
+          return (a.updatedAt || 0) - (b.updatedAt || 0);
+        });
+
+        for (const sc of allScores) {
+          const normName = normalizeText(sc.fileName || sc.title);
+          if (!normName) continue;
+
+          if (!seenByFile.has(normName)) {
+            seenByFile.set(normName, [sc]);
+          } else {
+            const candidates = seenByFile.get(normName);
+            const byteLen = sc.data ? sc.data.byteLength : 0;
+            const keeper = candidates.find((c) => {
+              const cLen = c.data ? c.data.byteLength : 0;
+              return (
+                (byteLen > 0 && cLen === byteLen) ||
+                (c.folderId || null) === (sc.folderId || null) ||
+                !c.folderId ||
+                !sc.folderId ||
+                (c.bookmarks || []).length > 0 ||
+                (sc.bookmarks || []).length > 0
+              );
+            });
+
+            if (keeper) {
+              duplicateMap.set(sc.id, keeper.id);
+              const mergedBm = new Set([...(keeper.bookmarks || []), ...(sc.bookmarks || [])]);
+              keeper.bookmarks = Array.from(mergedBm).sort((a, b) => a - b);
+              if (!keeper.folderId && sc.folderId) keeper.folderId = sc.folderId;
+              if (sc.relativePath && sc.relativePath.includes('/')) keeper.relativePath = sc.relativePath;
+              keeper.lastPage = Math.max(keeper.lastPage || 1, sc.lastPage || 1);
+              await dbPut('scores', keeper);
+              await dbDelete('scores', sc.id);
+            } else {
+              candidates.push(sc);
+            }
+          }
+        }
+
+        if (duplicateMap.size > 0) {
+          for (const ann of allAnnotations) {
+            const targetId = duplicateMap.get(ann.scoreId);
+            if (targetId) {
+              const newKey = `${targetId}_p${ann.page}`;
+              const existingTargetAnn = await dbGet('annotations', newKey);
+              if (!existingTargetAnn) {
+                await dbPut('annotations', {
+                  ...ann,
+                  key: newKey,
+                  scoreId: targetId
+                });
+              }
+              await dbDelete('annotations', ann.key);
+            }
+          }
+
+          for (const sl of allSetlists) {
+            let changed = false;
+            for (const it of sl.items || []) {
+              const targetId = duplicateMap.get(it.scoreId);
+              if (targetId) {
+                it.scoreId = targetId;
+                changed = true;
+              }
+            }
+            if (changed) await dbPut('setlists', sl);
+          }
+        }
+        return duplicateMap.size;
+      }
+
       async function refreshLibraryData() {
+        await deduplicateExistingScores();
         state.folders = await dbGetAll('folders');
         state.scores = await dbGetAll('scores');
         state.setlists = await dbGetAll('setlists');
@@ -1282,19 +1357,16 @@
         if (files.length) await handleImportedFiles(files, true);
       });
 
-      function isLeggioDbFile(name) {
-        return /^leggio-db(\s*[\(\-]?\d+[\)]?)?\.json$/i.test((name || '').trim());
-      }
-
-      async function pickNewestDbPayloadFromFiles(dbFiles) {
+      async function pickNewestDbPayloadFromFiles(jsonFiles) {
         const parsedList = [];
-        for (const f of dbFiles) {
+        for (const f of jsonFiles) {
           try {
             const obj = JSON.parse(await f.text());
-            const ts = obj && obj.exportedAt ? Date.parse(obj.exportedAt) || 0 : f.lastModified || 0;
+            if (!obj || obj.app !== 'LeggioPDF') continue;
+            const ts = obj.exportedAt ? Date.parse(obj.exportedAt) || 0 : f.lastModified || 0;
             parsedList.push({ obj, ts });
           } catch (err) {
-            console.warn('File leggio-db ignorato:', f.name, err);
+            console.warn('File JSON ignorato:', f.name, err);
           }
         }
         parsedList.sort((a, b) => b.ts - a.ts);
@@ -1303,9 +1375,9 @@
 
       async function handleImportedFiles(fileList, isFolderImport) {
         const pdfFiles = fileList.filter((f) => f.name.toLowerCase().endsWith('.pdf'));
-        const dbCandidates = fileList.filter((f) => isLeggioDbFile(f.name));
+        const jsonCandidates = fileList.filter((f) => f.name.toLowerCase().endsWith('.json'));
 
-        if (!pdfFiles.length && !dbCandidates.length) {
+        if (!pdfFiles.length && !jsonCandidates.length) {
           showToast('Nessun file PDF trovato nella selezione');
           return;
         }
@@ -1322,6 +1394,8 @@
 
         for (const file of pdfFiles) {
           try {
+            const arrayBuf = await file.arrayBuffer();
+            const cleanTitle = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim();
             const relPath = file.webkitRelativePath || file.name;
             let folderId = targetFolderWhenSingle;
 
@@ -1336,15 +1410,17 @@
               }
             }
 
-            const arrayBuf = await file.arrayBuffer();
-            const cleanTitle = file.name.replace(/\.pdf$/i, '');
-
-            // Evita duplicati se re-importi la stessa cartella
-            const existing = state.scores.find(
-              (s) =>
-                (s.relativePath && s.relativePath === relPath) ||
-                (s.fileName && s.fileName === file.name && (s.folderId || null) === (folderId || null))
+            // Evita duplicati: cerca prima per percorso relativo, poi per stesso nome file
+            const normRel = normalizeText(relPath);
+            const normFile = normalizeText(file.name);
+            const sameNameMatches = state.scores.filter(
+              (s) => normalizeText(s.fileName || `${s.title}.pdf`) === normFile
             );
+            const existing =
+              state.scores.find((s) => s.relativePath && normalizeText(s.relativePath) === normRel) ||
+              sameNameMatches.find((s) => (s.folderId || null) === (folderId || null)) ||
+              sameNameMatches.find((s) => s.data && s.data.byteLength === arrayBuf.byteLength) ||
+              (sameNameMatches.length === 1 ? sameNameMatches[0] : null);
 
             if (existing) {
               existing.data = arrayBuf;
@@ -1378,14 +1454,14 @@
 
         await refreshLibraryData();
 
-        // Se nella cartella c'era leggio-db.json (o varianti numerate), applica il più recente
-        if (dbCandidates.length > 0) {
-          const newestPayload = await pickNewestDbPayloadFromFiles(dbCandidates);
+        // Se nella cartella c'era leggio-db.json (o varianti numerate come leggio-db 2.json), applica il più recente
+        if (jsonCandidates.length > 0) {
+          const newestPayload = await pickNewestDbPayloadFromFiles(jsonCandidates);
           if (newestPayload) {
             const stats = await applyLightweightDbPayload(newestPayload);
             await refreshLibraryData();
             showToast(
-              `Importati ${importedCount} PDF (${updatedCount} agg.) • Ripristinate note su ${stats.matchedScores} brani`
+              `Importati ${importedCount} nuovi, ${updatedCount} aggiornati • Ripristinate note su ${stats.matchedScores} brani`
             );
             return;
           }
@@ -1398,27 +1474,38 @@
             const pendingPayload = JSON.parse(pendingRaw);
             const stats = await applyLightweightDbPayload(pendingPayload);
             await refreshLibraryData();
-            if (stats.matchedScores > 0) {
-              showToast(
-                `Importati ${importedCount} PDF • Collegate automaticamente le note su ${stats.matchedScores} brani`
-              );
-              return;
-            }
-          } catch (err) {
-            localStorage.removeItem('leggio_pending_db');
-          }
+            showToast(`Importati ${importedCount} PDF • Collegate note su ${stats.matchedScores} brani`);
+            return;
+          } catch (e) {}
         }
 
-        if (importedCount > 0 || updatedCount > 0) {
-          showToast(`Importati ${importedCount} nuovi PDF${updatedCount ? ` (${updatedCount} aggiornati)` : ''}`);
-        }
+        showToast(`Importati ${importedCount} nuovi PDF${updatedCount ? `, ${updatedCount} aggiornati` : ''}`);
       }
-      // Scarica / Salva leggio-db.json
+
+      document.getElementById('btn-add-demo-lib').addEventListener('click', createDemoScore);
+
+      // Scarica / Salva leggio-db.json (Unico file senza creare Testo 2.json)
       document.getElementById('btn-export-notes-db').addEventListener('click', async () => {
         const payload = await buildLightweightDbObject();
         const jsonStr = JSON.stringify(payload, null, 2);
 
-        // Su browser desktop che supportano showSaveFilePicker (Chrome/Edge), chiede dove salvare e se sostituire
+        // Su iPadOS passa SOLO files (senza title/text) per evitare che iOS crei un secondo file "Testo 2.json"
+        if (isIPadOS && navigator.share) {
+          try {
+            const file = new File([jsonStr], 'leggio-db.json', { type: 'application/json' });
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+              await navigator.share({ files: [file] });
+              markBackupDirty(false);
+              document.getElementById('backup-status-msg').textContent =
+                'File salvato. Anche se iPadOS lo chiama "leggio-db 2.json", verrà letto automaticamente.';
+              return;
+            }
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+          }
+        }
+
+        // Su browser desktop che supportano showSaveFilePicker (Chrome/Edge/Brave), sovrascrive direttamente
         if (!isIPadOS && typeof window.showSaveFilePicker === 'function') {
           try {
             const fileHandle = await window.showSaveFilePicker({
@@ -3263,20 +3350,19 @@
 
         const connectBtn = document.getElementById('btn-connect-local-dir');
         const ipadNotice = document.getElementById('ipados-autosync-notice');
-        const shareBtn = document.getElementById('btn-share-notes-db');
+        const exportTitle = document.getElementById('export-notes-title');
+        const exportDesc = document.getElementById('export-notes-desc');
 
         if (!isIPadOS && typeof window.showDirectoryPicker === 'function') {
           connectBtn.style.display = 'flex';
           ipadNotice.style.display = 'none';
+          exportTitle.textContent = 'Salva Solo Note, Scalette e Preferiti (leggio-db.json)';
+          exportDesc.textContent = 'Scegli dove salvare o sovrascrivere il file nella tua cartella';
         } else {
           connectBtn.style.display = 'none';
           ipadNotice.style.display = 'block';
-        }
-
-        if (navigator.share) {
-          shareBtn.style.display = 'flex';
-        } else {
-          shareBtn.style.display = 'none';
+          exportTitle.textContent = 'Salva leggio-db.json nella Cartella';
+          exportDesc.textContent = 'Apre "Salva su File" per salvare note, preferiti e scalette';
         }
 
         openModal('modal-backup');
@@ -3350,39 +3436,6 @@
           console.error('Errore Auto-Sync:', err);
         }
       }
-
-      // Condividi leggio-db.json su iPadOS (usa application/octet-stream così iPadOS non rinomina in text2)
-      document.getElementById('btn-share-notes-db').addEventListener('click', async () => {
-        try {
-          const payload = await buildLightweightDbObject();
-          const jsonStr = JSON.stringify(payload, null, 2);
-          const file = new File([jsonStr], 'leggio-db.json', { type: 'application/octet-stream' });
-          if (navigator.canShare && navigator.canShare({ files: [file] })) {
-            await navigator.share({
-              files: [file],
-              title: 'leggio-db.json'
-            });
-            markBackupDirty(false);
-            document.getElementById('backup-status-msg').textContent = 'leggio-db.json condiviso correttamente.';
-          } else {
-            triggerBinaryDownload(new Blob([jsonStr], { type: 'application/json' }), 'leggio-db.json');
-            markBackupDirty(false);
-          }
-        } catch (err) {
-          if (err && err.name !== 'AbortError') {
-            showToast('Condivisione annullata o non riuscita');
-          }
-        }
-      });
-
-      // Scarica leggio-db.json
-      document.getElementById('btn-export-notes-db').addEventListener('click', async () => {
-        const payload = await buildLightweightDbObject();
-        const jsonStr = JSON.stringify(payload, null, 2);
-        triggerBinaryDownload(new Blob([jsonStr], { type: 'application/json' }), 'leggio-db.json');
-        markBackupDirty(false);
-        document.getElementById('backup-status-msg').textContent = 'Scaricato leggio-db.json.';
-      });
 
       // Esporta Backup Completo ZIP con PDF
       document.getElementById('btn-export-backup').addEventListener('click', async () => {
