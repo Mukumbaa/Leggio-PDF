@@ -739,7 +739,7 @@
         <div id="pedal-test-result" class="text-xs mt-1" style="color: var(--text-muted)"></div>
       </div>
       <div class="mt-3">
-        <input id="pedal-focus-trap" type="text" inputmode="none" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Se non rileva nulla, tocca qui e premi il pedale..." class="w-full px-3 py-2 rounded-lg text-xs text-center border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)" />
+        <input id="pedal-focus-trap" type="text" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Tocca qui e premi il pedale..." class="w-full px-3 py-2 rounded-lg text-xs text-center border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)" />
       </div>
       <div class="mt-4 flex justify-end">
         <button type="button" class="close-modals mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Chiudi</button>
@@ -2938,13 +2938,60 @@
         document.getElementById('pedal-test-key').textContent = 'In attesa di pressione...';
         document.getElementById('pedal-test-result').textContent = '';
         const trap = document.getElementById('pedal-focus-trap');
-        if (trap) trap.value = '';
         openModal('modal-pedal');
-        setTimeout(() => {
-          const mp = document.getElementById('modal-pedal');
-          if (mp) mp.focus({ preventScroll: true });
-        }, 30);
+        if (trap) {
+          trap.value = '';
+          trap.focus({ preventScroll: true });
+        }
       });
+
+      const pedalTrapInput = document.getElementById('pedal-focus-trap');
+      if (pedalTrapInput) {
+        pedalTrapInput.addEventListener('beforeinput', (e) => {
+          if (e.inputType === 'insertLineBreak') {
+            e.preventDefault();
+            document.getElementById('pedal-test-key').textContent = 'Segnale (beforeinput): "Enter"';
+            document.getElementById('pedal-test-result').textContent = 'Azione mappata: Pagina Successiva';
+          } else if (e.data === ' ') {
+            e.preventDefault();
+            document.getElementById('pedal-test-key').textContent = 'Segnale (beforeinput): "Space"';
+            document.getElementById('pedal-test-result').textContent = 'Azione mappata: Pagina Successiva';
+          }
+        });
+
+        pedalTrapInput.addEventListener('input', () => {
+          const val = pedalTrapInput.value;
+          pedalTrapInput.value = '';
+          if (!val) return;
+          document.getElementById('pedal-test-key').textContent = `Testo ricevuto (input): "${val}"`;
+          const lower = val.trim().toLowerCase();
+          if (lower === 'e') {
+            document.getElementById('pedal-test-result').textContent = 'Azione mappata: Pagina Successiva';
+          } else if (lower === 'q') {
+            document.getElementById('pedal-test-result').textContent = 'Azione mappata: Pagina Precedente';
+          } else {
+            document.getElementById('pedal-test-result').textContent = 'Carattere rilevato dal pedale';
+          }
+        });
+      }
+
+      const modalPedalEl = document.getElementById('modal-pedal');
+      if (modalPedalEl) {
+        modalPedalEl.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          document.getElementById('pedal-test-key').textContent = 'Segnale ricevuto: Click Destro Mouse';
+          document.getElementById('pedal-test-result').textContent =
+            'Sei in Modo 4 Rosso (Mouse): passa al Modo 1, 2 o 3 Rosso.';
+        });
+      }
+
+      window.addEventListener('wheel', () => {
+        const modalPedal = document.getElementById('modal-pedal');
+        if (!modalPedal || modalPedal.style.display !== 'block') return;
+        document.getElementById('pedal-test-key').textContent = 'Segnale ricevuto: Scroll / Rotellina Mouse';
+        document.getElementById('pedal-test-result').textContent =
+          'Il pedale è in modalità Mouse/Scroll: usa Modo 1, 2 o 3 Rosso.';
+      }, { passive: true });
 
       const PEDAL_NEXT_KEYS = new Set([
         'ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter', 'e', 'E',
