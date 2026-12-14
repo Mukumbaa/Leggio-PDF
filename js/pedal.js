@@ -95,7 +95,7 @@ export function initPedal({ nextPage, prevPage, setStageMode }) {
   }, { passive: true });
 
   document.getElementById('btn-reader-pedal').addEventListener('click', () => {
-    document.getElementById('pedal-test-key').textContent = 'In attesa di pressione...';
+    document.getElementById('pedal-test-key').textContent = 'Waiting for pedal press...';
     document.getElementById('pedal-test-result').textContent = '';
     const trap = document.getElementById('pedal-focus-trap');
     openModal('modal-pedal');
@@ -110,23 +110,23 @@ export function initPedal({ nextPage, prevPage, setStageMode }) {
     pedalTrapInput.addEventListener('beforeinput', (e) => {
       if (e.inputType === 'insertLineBreak') {
         e.preventDefault();
-        document.getElementById('pedal-test-key').textContent = 'Segnale (beforeinput): "Enter"';
-        document.getElementById('pedal-test-result').textContent = 'Azione mappata: Pagina Successiva';
+        document.getElementById('pedal-test-key').textContent = 'Signal (beforeinput): "Enter"';
+        document.getElementById('pedal-test-result').textContent = 'Mapped action: Next Page';
       } else if (e.data === ' ') {
         e.preventDefault();
-        document.getElementById('pedal-test-key').textContent = 'Segnale (beforeinput): "Space"';
-        document.getElementById('pedal-test-result').textContent = 'Azione mappata: Pagina Successiva';
+        document.getElementById('pedal-test-key').textContent = 'Signal (beforeinput): "Space"';
+        document.getElementById('pedal-test-result').textContent = 'Mapped action: Next Page';
       }
     });
     pedalTrapInput.addEventListener('input', () => {
       const val = pedalTrapInput.value;
       pedalTrapInput.value = '';
       if (!val) return;
-      document.getElementById('pedal-test-key').textContent = `Testo ricevuto (input): "${val}"`;
+      document.getElementById('pedal-test-key').textContent = `Text received (input): "${val}"`;
       const lower = val.trim().toLowerCase();
-      if (lower === 'e') document.getElementById('pedal-test-result').textContent = 'Azione mappata: Pagina Successiva';
-      else if (lower === 'q') document.getElementById('pedal-test-result').textContent = 'Azione mappata: Pagina Precedente';
-      else document.getElementById('pedal-test-result').textContent = 'Carattere rilevato dal pedale';
+      if (lower === 'e') document.getElementById('pedal-test-result').textContent = 'Mapped action: Next Page';
+      else if (lower === 'q') document.getElementById('pedal-test-result').textContent = 'Mapped action: Previous Page';
+      else document.getElementById('pedal-test-result').textContent = 'Character detected from pedal';
     });
   }
 
@@ -134,16 +134,16 @@ export function initPedal({ nextPage, prevPage, setStageMode }) {
   if (modalPedalEl) {
     modalPedalEl.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      document.getElementById('pedal-test-key').textContent = 'Segnale ricevuto: Click Destro Mouse';
-      document.getElementById('pedal-test-result').textContent = 'Sei in Modo 4 Rosso (Mouse): passa al Modo 1, 2 o 3 Rosso.';
+      document.getElementById('pedal-test-key').textContent = 'Signal received: Mouse Right-Click';
+      document.getElementById('pedal-test-result').textContent = 'You are in Red Mode 4 (Mouse): switch to Red Mode 1, 2 or 3.';
     });
   }
 
   window.addEventListener('wheel', () => {
     const modalPedal = document.getElementById('modal-pedal');
     if (!modalPedal || modalPedal.style.display !== 'block') return;
-    document.getElementById('pedal-test-key').textContent = 'Segnale ricevuto: Scroll / Rotellina Mouse';
-    document.getElementById('pedal-test-result').textContent = 'Il pedale è in modalità Mouse/Scroll: usa Modo 1, 2 o 3 Rosso.';
+    document.getElementById('pedal-test-key').textContent = 'Signal received: Mouse Scroll / Wheel';
+    document.getElementById('pedal-test-result').textContent = 'Pedal is in Mouse/Scroll mode: use Red Mode 1, 2 or 3.';
   }, { passive: true });
 
   const activePedalKeys = new Set();
@@ -174,10 +174,10 @@ export function initPedal({ nextPage, prevPage, setStageMode }) {
       if (isTrapInput) e.target.value = '';
       const keyLabel = e.key === ' ' ? 'Space' : (e.key || e.code || `keyCode ${e.keyCode}`);
       document.getElementById('pedal-test-key').textContent =
-        `Segnale (${e.type}): "${keyLabel}"` + (e.code ? ` [${e.code}]` : '');
-      if (action === 'next') document.getElementById('pedal-test-result').textContent = 'Azione mappata: Pagina Successiva';
-      else if (action === 'prev') document.getElementById('pedal-test-result').textContent = 'Azione mappata: Pagina Precedente';
-      else document.getElementById('pedal-test-result').textContent = 'Tasto rilevato (non assegnato al cambio pagina)';
+        `Signal (${e.type}): "${keyLabel}"` + (e.code ? ` [${e.code}]` : '');
+      if (action === 'next') document.getElementById('pedal-test-result').textContent = 'Mapped action: Next Page';
+      else if (action === 'prev') document.getElementById('pedal-test-result').textContent = 'Mapped action: Previous Page';
+      else document.getElementById('pedal-test-result').textContent = 'Key detected (not mapped to page turn)';
       return;
     }
 

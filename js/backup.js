@@ -66,19 +66,36 @@ export async function buildLightweightDbObject() {
   };
 }
 
-export async function applyLightweightDbPayload(payload) {
+export async function applyLightweightDbPayload(payload, onProgress) {
   let matchedScores = 0;
   let ignoredScores = 0;
   const oldIdToLocalScore = new Map();
 
-  for (const f of payload.folders || []) {
-    if (f && f.name && ensureFolderByNameFn) await ensureFolderByNameFn(f.name);
-  }
+  const folders = payload.folders || [];
+  const scoresMeta = payload.scoresMeta || [];
+  const annotations = payload.annotations || [];
+  const setlists = payload.setlists || [];
+  const totalSteps = Math.max(1, folders.length + scoresMeta.length + annotations.length + setlists.length);
+  let doneSteps = 0;
 
-  for (const meta of payload.scoresMeta || []) {
+  const report = async (label, force = false) => {
+    if (!onProgress) return;
+    if (force || doneSteps % 8 === 0 || doneSteps >= totalSteps) {
+      await onProgress({ done: doneSteps, total: totalSteps, label });
+    }
+  };
+
+  for (const f of folders) {
+    if (f && f.name && ensureFolderByNameFn) await ensureFolderByNameFn(f.name);
+    doneSteps++;
+  }
+  await report('Syncing folders...', true);
+
+  for (const meta of scoresMeta) {
     const localScore = matchScoreFromMeta(meta, meta.id);
     if (!localScore) {
       ignoredScores++;
+      doneSteps++;
       continue;
     }
     matchedScores++;
@@ -92,21 +109,26 @@ export async function applyLightweightDbPayload(payload) {
     }
     if (meta.lastPage) localScore.lastPage = meta.lastPage;
     await dbPut('scores', localScore);
+    doneSteps++;
+    await report(`Syncing favorites (${matchedScores} scores)...`);
   }
 
-  for (const ann of payload.annotations || []) {
+  for (const ann of annotations) {
     const localScore = oldIdToLocalScore.get(ann.scoreId) || matchScoreFromMeta(ann.scoreMeta, ann.scoreId);
-    if (!localScore) continue;
-    await dbPut('annotations', {
-      key: `${localScore.id}_p${ann.page}`,
-      scoreId: localScore.id,
-      page: ann.page,
-      strokes: ann.strokes || [],
-      updatedAt: ann.updatedAt || Date.now()
-    });
+    if (localScore) {
+      await dbPut('annotations', {
+        key: `${localScore.id}_p${ann.page}`,
+        scoreId: localScore.id,
+        page: ann.page,
+        strokes: ann.strokes || [],
+        updatedAt: ann.updatedAt || Date.now()
+      });
+    }
+    doneSteps++;
+    await report(`Restoring annotations (${doneSteps}/${totalSteps})...`);
   }
 
-  for (const sl of payload.setlists || []) {
+  for (const sl of setlists) {
     const mappedItems = [];
     for (const it of sl.items || []) {
       const localScore = oldIdToLocalScore.get(it.scoreId) || matchScoreFromMeta(it.scoreMeta, it.scoreId);
@@ -122,11 +144,13 @@ export async function applyLightweightDbPayload(payload) {
     if (mappedItems.length > 0) {
       await dbPut('setlists', {
         id: sl.id || 'setlist_' + Date.now(),
-        name: sl.name || 'Scaletta',
+        name: sl.name || 'Setlist',
         items: mappedItems,
         updatedAt: sl.updatedAt || Date.now()
       });
     }
+    doneSteps++;
+    await report(`Restoring setlist: ${sl.name || 'Setlist'}...`, true);
   }
 
   if (ignoredScores > 0) {
@@ -137,7 +161,7 @@ export async function applyLightweightDbPayload(payload) {
     localStorage.removeItem('leggio_pending_db');
   }
 
-  return { matchedScores, ignoredScores };
+  return { matchedScores, ignoredScores, syncedSetlists: setlists.length };
 }
 
 export async function autoSyncDirectoryIfConnected() {
@@ -165,13 +189,13 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
     if (!isIPadOS && typeof window.showDirectoryPicker === 'function') {
       connectBtn.style.display = 'flex';
       ipadNotice.style.display = 'none';
-      exportTitle.textContent = 'Salva Solo Note, Scalette e Preferiti (leggio-db.json)';
-      exportDesc.textContent = 'Scegli dove salvare o sovrascrivere il file nella tua cartella';
+      exportTitle.textContent = 'Save Notes, Setlists & Favorites Only (leggio-db.json)';
+      exportDesc.textContent = 'Choose where to save or overwrite the file in your folder';
     } else {
       connectBtn.style.display = 'none';
       ipadNotice.style.display = 'block';
-      exportTitle.textContent = 'Salva leggio-db.json nella Cartella';
-      exportDesc.textContent = 'Apre "Salva su File" per salvare note, preferiti e scalette';
+      exportTitle.textContent = 'Save leggio-db.json to Folder';
+      exportDesc.textContent = 'Opens "Save to Files" to save notes, favorites and setlists';
     }
     openModal('modal-backup');
   });
@@ -186,7 +210,7 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
         if (navigator.canShare({ files: [fileObj] })) {
           await navigator.share({ files: [fileObj] });
           markBackupDirty(false);
-          statusEl.textContent = 'leggio-db.json pronto per "Salva su File".';
+          statusEl.textContent = 'leggio-db.json ready for "Save to Files".';
           return;
         }
       }
@@ -195,13 +219,13 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
         try {
           const handle = await window.showSaveFilePicker({
             suggestedName: 'leggio-db.json',
-            types: [{ description: 'Database Leggio PDF', accept: { 'application/json': ['.json'] } }]
+            types: [{ description: 'Leggio PDF Database', accept: { 'application/json': ['.json'] } }]
           });
           const writable = await handle.createWritable();
           await writable.write(jsonText);
           await writable.close();
           markBackupDirty(false);
-          statusEl.textContent = 'leggio-db.json salvato nella cartella.';
+          statusEl.textContent = 'leggio-db.json saved to folder.';
           return;
         } catch (pickerErr) {
           if (pickerErr && pickerErr.name === 'AbortError') return;
@@ -210,10 +234,10 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
 
       triggerBinaryDownload(new Blob([jsonText], { type: 'application/json' }), 'leggio-db.json');
       markBackupDirty(false);
-      statusEl.textContent = 'leggio-db.json scaricato.';
+      statusEl.textContent = 'leggio-db.json downloaded.';
     } catch (err) {
       if (err && err.name === 'AbortError') return;
-      statusEl.textContent = 'Errore durante il salvataggio di leggio-db.json.';
+      statusEl.textContent = 'Error saving leggio-db.json.';
     }
   });
 
@@ -221,18 +245,18 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
     try {
       const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
       state.localDirHandle = handle;
-      document.getElementById('local-dir-title').textContent = `Cartella collegata: ${handle.name}`;
-      document.getElementById('local-dir-desc').textContent = 'Auto-Sync attivo su leggio-db.json';
+      document.getElementById('local-dir-title').textContent = `Connected folder: ${handle.name}`;
+      document.getElementById('local-dir-desc').textContent = 'Auto-Sync active on leggio-db.json';
       await autoSyncDirectoryIfConnected();
-      showToast(`Auto-Sync collegato a "${handle.name}"`);
+      showToast(`Auto-Sync connected to "${handle.name}"`);
     } catch (err) {
-      if (err && err.name !== 'AbortError') showToast('Impossibile collegare la cartella locale');
+      if (err && err.name !== 'AbortError') showToast('Unable to connect local folder');
     }
   });
 
   document.getElementById('btn-export-backup').addEventListener('click', async () => {
     const statusEl = document.getElementById('backup-status-msg');
-    statusEl.textContent = 'Creazione archivio ZIP completo...';
+    statusEl.textContent = 'Creating full ZIP archive...';
     try {
       const payload = await buildLightweightDbObject();
       if (window.JSZip) {
@@ -245,13 +269,13 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
           `leggio-backup-${new Date().toISOString().slice(0, 10)}.zip`
         );
         markBackupDirty(false);
-        statusEl.textContent = 'Backup ZIP completo esportato.';
+        statusEl.textContent = 'Full ZIP backup exported.';
       } else {
         triggerBinaryDownload(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), 'leggio-db.json');
-        statusEl.textContent = 'JSZip offline: esportato leggio-db.json.';
+        statusEl.textContent = 'JSZip offline: exported leggio-db.json.';
       }
     } catch (err) {
-      statusEl.textContent = 'Errore durante la creazione del backup.';
+      statusEl.textContent = 'Error creating backup.';
     }
   });
 
@@ -265,13 +289,13 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
     const file = (e.target.files || [])[0];
     if (!file) return;
     const statusEl = document.getElementById('backup-status-msg');
-    statusEl.textContent = 'Ripristino in corso...';
+    statusEl.textContent = 'Restoring backup...';
 
     try {
       if (file.name.toLowerCase().endsWith('.zip') && window.JSZip) {
         const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
         const dbFile = zip.file('leggio-db.json');
-        if (!dbFile) throw new Error('leggio-db.json non trovato');
+        if (!dbFile) throw new Error('leggio-db.json not found');
         const payload = JSON.parse(await dbFile.async('string'));
 
         for (const meta of payload.scoresMeta || []) {
@@ -294,21 +318,21 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
         if (refreshLibraryDataFn) await refreshLibraryDataFn();
         const stats = await applyLightweightDbPayload(payload);
         if (refreshLibraryDataFn) await refreshLibraryDataFn();
-        statusEl.textContent = `Ripristino ZIP completato: ${stats.matchedScores} brani aggiornati.`;
+        statusEl.textContent = `ZIP restore complete: ${stats.matchedScores} scores updated.`;
       } else {
         const stats = await applyLightweightDbPayload(JSON.parse(await file.text()));
         if (refreshLibraryDataFn) await refreshLibraryDataFn();
         if (state.scores.length === 0 && stats.ignoredScores > 0) {
-          statusEl.textContent = `Note di ${stats.ignoredScores} brani pronte! Ora clicca "Importa Cartella" (o "Carica PDF") per selezionare i PDF: si collegheranno in automatico.`;
+          statusEl.textContent = `Notes for ${stats.ignoredScores} scores ready! Now click "Import Folder" (or "Load PDF") to select your PDFs: they will link automatically.`;
         } else {
-          statusEl.textContent = `Ripristino completato: ${stats.matchedScores} brani aggiornati${
-            stats.ignoredScores > 0 ? ` (${stats.ignoredScores} PDF non presenti in libreria ignorati)` : ''
+          statusEl.textContent = `Restore complete: ${stats.matchedScores} scores updated${
+            stats.ignoredScores > 0 ? ` (${stats.ignoredScores} missing PDFs skipped)` : ''
           }.`;
         }
       }
       markBackupDirty(false);
     } catch (err) {
-      statusEl.textContent = 'File di backup non valido o danneggiato.';
+      statusEl.textContent = 'Invalid or corrupted backup file.';
     }
   });
 }

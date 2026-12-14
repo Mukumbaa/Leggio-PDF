@@ -228,9 +228,9 @@ export function initAnnotations({ getCurrentPageContext }) {
     state.pencilOnly = !state.pencilOnly;
     btnPencilOnly.classList.toggle('mono-btn-solid', state.pencilOnly);
     btnPencilOnly.classList.toggle('mono-btn', !state.pencilOnly);
-    document.getElementById('label-pencil-only').textContent = state.pencilOnly ? 'Solo Pencil' : 'Pencil + Dito';
+    document.getElementById('label-pencil-only').textContent = state.pencilOnly ? 'Pencil Only' : 'Pencil + Touch';
     syncDrawCanvasTouchPolicy();
-    showToast(state.pencilOnly ? 'Solo Apple Pencil scrive • Le dita scorrono e zoomano' : 'Scrittura attiva anche con il dito');
+    showToast(state.pencilOnly ? 'Apple Pencil only writes • Fingers scroll and zoom' : 'Drawing enabled with finger as well');
   });
 
   function updateToolButtonsUI() {
@@ -292,6 +292,7 @@ export function initAnnotations({ getCurrentPageContext }) {
       await applyColorToSelection(btn.dataset.ink);
     });
   });
+
   document.querySelectorAll('.stamp-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.activeStamp = state.activeStamp === btn.dataset.stamp ? null : btn.dataset.stamp;
@@ -485,8 +486,8 @@ export function initAnnotations({ getCurrentPageContext }) {
   document.getElementById('btn-clear-page').addEventListener('click', () => {
     if (!state.strokes.length) return;
     openConfirmModal(
-      'Cancella Annotazioni Pagina',
-      'Vuoi eliminare tutte le annotazioni e i timbri presenti su questa pagina?',
+      'Clear Page Annotations',
+      'Delete all annotations and stamps on this page?',
       async () => {
         state.strokes = [];
         state.redoStack = [];
@@ -494,7 +495,7 @@ export function initAnnotations({ getCurrentPageContext }) {
         hideSelectionFloatingBar();
         redrawAnnotations();
         await saveCurrentPageAnnotations();
-        showToast('Annotazioni della pagina cancellate');
+        showToast('Page annotations cleared');
       }
     );
   });
@@ -503,10 +504,10 @@ export function initAnnotations({ getCurrentPageContext }) {
     const ctx = getCurrentPageContextFn ? getCurrentPageContextFn() : null;
     if (!ctx) return;
     if (!window.PDFLib) {
-      showToast('Libreria esportazione PDF non disponibile offline');
+      showToast('PDF export library unavailable offline');
       return;
     }
-    showToast('Generazione PDF annotato in corso...');
+    showToast('Generating annotated PDF...');
     try {
       const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
       const outDoc = await PDFDocument.create();
@@ -564,12 +565,12 @@ export function initAnnotations({ getCurrentPageContext }) {
       }
 
       const baseName = ctx.isSetlist ? ctx.setlist.name : ctx.score.title;
-      const fileName = `${baseName.replace(/[^\w\s-]/g, '').trim() || 'spartito'}-annotato.pdf`;
+      const fileName = `${baseName.replace(/[^\w\s-]/g, '').trim() || 'score'}-annotated.pdf`;
       triggerBinaryDownload(new Blob([await outDoc.save()], { type: 'application/pdf' }), fileName);
-      showToast(`Esportato "${fileName}"`);
+      showToast(`Exported "${fileName}"`);
     } catch (err) {
-      console.error('Errore esportazione PDF:', err);
-      showToast('Errore durante la creazione del PDF');
+      console.error('PDF export error:', err);
+      showToast('Error creating PDF');
     }
   });
 }

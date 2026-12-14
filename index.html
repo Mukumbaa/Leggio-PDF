@@ -1,448 +1,489 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+  <meta id="meta-status-bar-style" name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta id="meta-theme-color" name="theme-color" content="#FAFAFA" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" id="meta-status-bar-style" />
   <meta name="apple-mobile-web-app-title" content="Leggio PDF" />
-  <meta name="theme-color" content="#FAFAFA" id="meta-theme-color" />
   <title>Leggio PDF</title>
-  <link rel="manifest" id="pwa-manifest" href="./manifest.webmanifest" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" crossorigin="anonymous"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./css/style.css" />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 </head>
-<body class="h-[100dvh] w-screen overflow-hidden flex flex-col">
+<body class="antialiased">
   <div id="ios-statusbar-strip" aria-hidden="true"></div>
-  <input type="file" id="input-import-files" accept=".pdf,application/pdf" multiple style="display: none;" />
-  <input type="file" id="input-import-folder" webkitdirectory directory multiple style="display: none;" />
-  <input type="file" id="input-restore-backup" accept=".zip,.json,.txt,application/zip,application/json,text/plain" style="display: none;" />
 
-  <!-- VISTA 1: LIBRERIA -->
-  <section id="view-library" class="flex-1 flex flex-col h-full w-full overflow-hidden">
-    <header class="mono-surface border-b px-4 sm:px-6 pt-[calc(0.75rem+var(--safe-top))] pb-3 flex flex-wrap items-center justify-between gap-3 z-20">
+  <!-- =========================================================
+       VIEW 1: SHEET MUSIC LIBRARY, FOLDERS & SETLISTS
+       ========================================================= -->
+  <div id="view-library" class="w-full h-full flex flex-col">
+    <header class="mono-surface border-b px-4 sm:px-6 pb-3 flex flex-wrap items-center justify-between gap-3 shrink-0 z-20" style="padding-top: calc(0.75rem + var(--safe-top));">
       <div class="flex items-center gap-3">
-        <button type="button" id="btn-toggle-sidebar" class="lg:hidden mono-btn p-2.5 rounded-lg" title="Mostra/Nascondi Cartelle">
+        <button type="button" id="btn-toggle-sidebar" aria-label="Library menu" class="md:hidden mono-btn p-2.5 rounded-lg" title="Open folders and setlists menu">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" /></svg>
         </button>
-        <div class="flex items-center gap-2.5">
-          <div class="w-9 h-9 rounded-lg mono-btn-solid flex items-center justify-center font-bold text-base tracking-tighter">LP</div>
-          <div>
-            <h1 class="text-base sm:text-lg font-bold tracking-tight leading-none">Leggio PDF</h1>
-          </div>
+        <div class="w-9 h-9 rounded-lg mono-btn-solid flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" /></svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight leading-none">Leggio PDF</h1>
         </div>
       </div>
 
       <div class="order-3 md:order-2 w-full md:w-auto md:flex-1 md:max-w-md relative">
-        <svg class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" style="color: var(--text-muted)" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 104.5 4.5a7.5 7.5 0 0012.15 12.15z" /></svg>
-        <input id="library-search-input" type="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Cerca titolo o cartella (es. Tarrega, Bach, Studi)..." class="w-full pl-10 pr-9 py-2.5 rounded-lg text-sm border focus:outline-none transition" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)" />
-        <button type="button" id="btn-clear-search" style="display: none; color: var(--text-muted)" class="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md items-center justify-center text-sm font-bold hover:opacity-75" title="Cancella ricerca">&times;</button>
+        <svg class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style="color: var(--text-muted)" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" /></svg>
+        <input type="text" id="library-search-input" placeholder="Search title or folder (e.g. Tarrega, Bach, Studies)..." class="w-full pl-9 pr-8 py-2 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+        <button type="button" id="btn-clear-search" style="display: none; color: var(--text-muted)" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold px-1" title="Clear search">&times;</button>
       </div>
 
-      <div class="order-2 md:order-3 flex items-center gap-1.5 sm:gap-2">
-        <button type="button" id="btn-nav-setlists" class="mono-btn px-3 py-2.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5" title="Gestisci e suona le Scalette Concerto">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM3.75 12h.007v.008H3.75V12zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm-.375 5.25h.007v.008H3.75v-.008zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" /></svg>
-          <span>Scalette</span>
-          <span id="header-setlists-count" class="text-[11px] font-bold px-1.5 py-0.2 rounded mono-subtle">0</span>
+      <div class="order-2 md:order-3 flex items-center gap-2">
+        <button type="button" id="btn-nav-setlists" data-filter="setlists" class="nav-folder-btn mono-btn px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Manage Concert Setlists">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z" /></svg>
+          <span class="hidden sm:inline">Setlists</span>
+          <span id="header-setlists-count" class="text-[11px] font-bold px-1.5 py-0.2 rounded-full mono-subtle">0</span>
         </button>
 
-        <button type="button" id="btn-open-backup-modal" class="mono-btn px-3 py-2.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 relative" title="Esporta o Ripristina Backup completo">
+        <button type="button" id="btn-open-backup-modal" class="mono-btn px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 relative" title="Sync and Backup">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125" /></svg>
-          <span>Backup</span>
-          <span id="backup-unsaved-dot" style="display: none;" class="w-2 h-2 rounded-full bg-neutral-900 dark:bg-neutral-100" title="Nuove annotazioni da salvare in leggio-db.json"></span>
+          <span class="hidden sm:inline">Backup</span>
+          <span id="backup-unsaved-dot" style="display: none;" class="w-2 h-2 rounded-full bg-neutral-900 dark:bg-white"></span>
         </button>
 
-        <button type="button" id="btn-trigger-import-folder" class="mono-btn px-3 py-2.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5" title="Importa un'intera cartella di PDF dal dispositivo">
+        <button type="button" id="btn-trigger-import-folder" class="mono-btn px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Import an entire folder of PDFs (preserves subfolder names)">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" /></svg>
-          <span class="hidden sm:inline">Importa Cartella</span>
-          <span class="sm:hidden">Cartella</span>
+          <span class="hidden lg:inline">Import Folder</span>
+          <span class="lg:hidden">Folder</span>
         </button>
 
-        <button type="button" id="btn-trigger-import-files" class="mono-btn-solid px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Carica uno o più file PDF">
+        <button type="button" id="btn-trigger-import-files" class="mono-btn-solid px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Load one or more PDF files">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
-          <span>Carica PDF</span>
+          <span>Load PDF</span>
         </button>
 
-        <button type="button" id="btn-theme-toggle-lib" class="mono-btn p-2.5 rounded-lg" title="Cambia Tema Chiaro / Scuro">
-          <svg class="icon-sun hidden w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" /></svg>
+        <button type="button" id="btn-theme-toggle-lib" class="mono-btn p-2.5 rounded-lg" title="Toggle Light / Dark Theme">
+          <svg class="icon-sun w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" /></svg>
           <svg class="icon-moon w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" /></svg>
         </button>
       </div>
+
+      <input type="file" id="input-import-files" accept=".pdf,application/pdf" multiple class="hidden" />
+      <input type="file" id="input-import-folder" webkitdirectory directory multiple class="hidden" />
+      <input type="file" id="input-restore-backup" accept=".json,.zip,application/json,application/zip" class="hidden" />
     </header>
 
-    <div class="flex-1 flex overflow-hidden relative">
-      <div id="sidebar-backdrop" style="display: none;" class="lg:hidden fixed inset-0 bg-black/50 z-20"></div>
-      <aside id="library-sidebar" class="mono-surface border-r w-72 shrink-0 flex flex-col h-full z-30 fixed lg:static inset-y-0 left-0 transform -translate-x-full lg:translate-x-0 transition-transform duration-200">
-        <div class="p-4 border-b flex items-center justify-between" style="border-color: var(--border-line)">
-          <span class="text-xs font-bold uppercase tracking-wider" style="color: var(--text-muted)">Organizzazione</span>
-          <button type="button" id="btn-new-folder" class="mono-btn px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1"><span>+ Nuova Cartella</span></button>
-        </div>
-        <div class="flex-1 overflow-y-auto p-3 space-y-5">
-          <div class="space-y-1">
-            <button type="button" data-filter="all" class="nav-folder-btn w-full px-3 py-2.5 rounded-lg text-sm font-medium flex items-center justify-between transition">
-              <span class="flex items-center gap-2.5">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z" /></svg>
-                Tutti gli spartiti
-              </span>
-              <span id="count-all" class="text-xs font-semibold px-2 py-0.5 rounded-full">0</span>
-            </button>
-            <button type="button" data-filter="favorites" class="nav-folder-btn w-full px-3 py-2.5 rounded-lg text-sm font-medium flex items-center justify-between transition">
-              <span class="flex items-center gap-2.5"><span class="text-base leading-none">&#9733;</span>Con pagine preferite</span>
-              <span id="count-favorites" class="text-xs font-semibold px-2 py-0.5 rounded-full">0</span>
-            </button>
-            <button type="button" data-filter="uncategorized" class="nav-folder-btn folder-drop-target w-full px-3 py-2.5 rounded-lg text-sm font-medium flex items-center justify-between transition" data-drop-folder="">
-              <span class="flex items-center gap-2.5">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>
-                Senza cartella
-              </span>
-              <span id="count-uncategorized" class="text-xs font-semibold px-2 py-0.5 rounded-full">0</span>
-            </button>
-          </div>
+    <div class="flex-1 flex min-h-0 overflow-hidden relative">
+      <div id="sidebar-backdrop" style="display: none;" class="fixed inset-0 bg-black/40 z-20 md:hidden"></div>
+
+      <aside id="library-sidebar" class="mono-surface border-r w-64 shrink-0 flex flex-col justify-between p-4 overflow-y-auto fixed md:static inset-y-0 left-0 z-30 transform -translate-x-full md:translate-x-0 transition-transform duration-200 ease-out">
+        <div class="space-y-4">
           <div>
-            <div class="px-3 mb-2 flex items-center justify-between">
-              <span class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Scalette Concerto</span>
-              <button type="button" id="btn-new-setlist-sidebar" class="mono-btn px-2 py-0.5 rounded text-[11px] font-semibold">+ Nuova</button>
+            <div class="text-[11px] font-bold uppercase tracking-wider mb-2 px-2" style="color: var(--text-muted)">Organization</div>
+            <button type="button" id="btn-new-folder" class="w-full mono-btn py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 mb-3">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+              <span>New Folder</span>
+            </button>
+
+            <nav class="space-y-1">
+              <button type="button" data-filter="all" class="nav-folder-btn w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between mono-btn-solid">
+                <span class="flex items-center gap-2"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" /></svg>All scores</span>
+                <span id="count-all" class="text-[11px] font-bold">0</span>
+              </button>
+
+              <button type="button" data-filter="favorites" class="nav-folder-btn w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between mono-btn">
+                <span class="flex items-center gap-2"><span class="text-sm leading-none">&#9733;</span>With favorite pages</span>
+                <span id="count-favorites" class="text-[11px] font-bold">0</span>
+              </button>
+
+              <button type="button" data-filter="uncategorized" data-drop-folder="" class="nav-folder-btn folder-drop-target w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between mono-btn">
+                <span class="flex items-center gap-2"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>Uncategorized</span>
+                <span id="count-uncategorized" class="text-[11px] font-bold">0</span>
+              </button>
+            </nav>
+          </div>
+
+          <div class="pt-3 border-t" style="border-color: var(--border-line)">
+            <div class="flex items-center justify-between px-2 mb-2">
+              <span class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Concert Setlists</span>
+              <button type="button" id="btn-sidebar-new-setlist" class="text-[11px] font-bold underline hover:opacity-75">+ New</button>
             </div>
             <div id="custom-setlists-list" class="space-y-1"></div>
           </div>
-          <div>
-            <div class="px-3 mb-2 flex items-center justify-between">
-              <span class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Cartelle</span>
-              <span class="text-[10px]" style="color: var(--text-muted)">Trascina PDF qui</span>
+
+          <div class="pt-3 border-t" style="border-color: var(--border-line)">
+            <div class="text-[11px] font-bold uppercase tracking-wider mb-2 px-2 flex items-center justify-between" style="color: var(--text-muted)">
+              <span>Folders</span>
+              <span class="text-[10px] font-normal">Drag PDFs here</span>
             </div>
             <div id="custom-folders-list" class="space-y-1"></div>
           </div>
         </div>
-        <div class="p-3 border-t space-y-2" style="border-color: var(--border-line)">
-          <button type="button" id="btn-resume-active" style="display: none;" class="w-full mono-btn-solid py-2.5 px-3 rounded-lg text-xs font-semibold truncate">Torna al brano aperto</button>
-          <button type="button" id="btn-add-demo-lib" class="w-full mono-btn py-2 px-3 rounded-lg text-xs font-medium">+ Aggiungi spartito di prova</button>
+
+        <div class="pt-4 border-t mt-4 space-y-2" style="border-color: var(--border-line)">
+          <button type="button" id="btn-add-demo-lib" class="w-full mono-btn py-2 px-3 rounded-lg text-[11px] font-semibold text-center">+ Add sample score</button>
+          <button type="button" id="btn-resume-active" style="display: none;" class="w-full mono-btn-solid py-2 px-3 rounded-lg text-xs font-semibold text-center truncate">Resume score</button>
         </div>
       </aside>
 
-      <main class="flex-1 overflow-y-auto p-4 sm:p-6 pb-[calc(1.5rem+var(--safe-bottom))]">
-        <div class="flex flex-wrap items-center justify-between gap-2 pb-4 mb-5 border-b" style="border-color: var(--border-line)">
-          <div>
-            <h2 id="library-section-title" class="text-lg sm:text-xl font-bold tracking-tight">Tutti gli spartiti</h2>
-            <p id="library-section-subtitle" class="text-xs mt-0.5" style="color: var(--text-muted)">0 spartiti in archivio</p>
+      <main class="flex-1 overflow-y-auto p-4 sm:p-6">
+        <div class="max-w-6xl mx-auto">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div>
+              <h2 id="library-section-title" class="text-lg sm:text-xl font-bold tracking-tight">All scores</h2>
+              <p id="library-section-subtitle" class="text-xs mt-0.5" style="color: var(--text-muted)">0 scores in library</p>
+            </div>
+
+            <div id="active-folder-actions" style="display: none;" class="flex items-center gap-2">
+              <button type="button" id="btn-rename-current-folder" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-medium">Rename folder</button>
+              <button type="button" id="btn-delete-current-folder" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-medium">Delete folder</button>
+            </div>
+
+            <div id="active-setlist-actions" style="display: none;" class="flex items-center gap-2">
+              <button type="button" id="btn-header-new-setlist" class="mono-btn-solid px-3.5 py-2 rounded-lg text-xs font-semibold">+ New Setlist</button>
+            </div>
           </div>
-          <div id="active-folder-actions" style="display: none;" class="items-center gap-2">
-            <button type="button" id="btn-rename-current-folder" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-medium">Rinomina cartella</button>
-            <button type="button" id="btn-delete-current-folder" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-medium">Elimina cartella</button>
-          </div>
-          <div id="active-setlist-actions" style="display: none;" class="items-center gap-2">
-            <button type="button" id="btn-new-setlist-main" class="mono-btn-solid px-3.5 py-2 rounded-lg text-xs font-semibold">+ Nuova Scaletta</button>
-          </div>
+
+          <div id="library-content-area" class="space-y-8"></div>
         </div>
-        <div id="library-content-area" class="space-y-8"></div>
       </main>
     </div>
-  </section>
+  </div>
 
-  <!-- VISTA 2: LETTORE SPARTITI -->
-  <section id="view-reader" tabindex="-1" style="display: none; background-color: var(--stage-bg);" class="flex-1 flex-col h-full w-full overflow-hidden outline-none">
-    <input id="reader-pedal-input" type="text" inputmode="none" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-hidden="true" style="position: fixed; top: 0; left: 0; width: 2px; height: 2px; opacity: 0.001; pointer-events: none; font-size: 16px; border: 0; padding: 0; margin: 0; outline: none; box-shadow: none; background: transparent; color: transparent; caret-color: transparent;" />
+  <!-- =========================================================
+       VIEW 2: SHEET MUSIC READER & PERFORMANCE STAND
+       ========================================================= -->
+  <div id="view-reader" tabindex="-1" style="display: none;" class="w-full h-full flex flex-col outline-none">
+    <input type="text" id="reader-pedal-input" inputmode="none" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-hidden="true" tabindex="-1" style="position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none;" />
 
-    <header class="top-reader-bar reader-bar relative shrink-0 z-30 border-b px-3 sm:px-5 pt-[calc(0.75rem+var(--safe-top))] pb-2.5 flex items-center justify-between gap-2">
-      <div class="flex items-center gap-2">
-        <button type="button" id="btn-back-library" class="mono-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Torna alla Libreria">
+    <header class="top-reader-bar reader-bar border-b px-3 sm:px-5 pb-2.5 flex items-center justify-between gap-2 shrink-0 z-20" style="padding-top: calc(0.625rem + var(--safe-top));">
+      <div class="flex items-center gap-2 min-w-0">
+        <button type="button" id="btn-back-library" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0" title="Back to Library">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" /></svg>
-          <span>Libreria</span>
+          <span>Library</span>
         </button>
-      </div>
 
-      <div class="flex flex-col items-center justify-center min-w-0 flex-1 px-2 text-center">
-        <h2 id="reader-doc-title" class="text-sm sm:text-base font-bold truncate max-w-full">Titolo Spartito</h2>
-        <div class="flex items-center gap-2 text-xs" style="color: var(--text-muted)">
-          <span id="reader-folder-badge" style="display: none;"></span>
-          <span id="reader-folder-dot" style="display: none;">&bull;</span>
-          <span id="reader-page-info">Pagina 1 / 1</span>
-        </div>
-      </div>
-
-      <div class="flex items-center gap-1.5">
-        <button type="button" id="btn-reader-add-to-setlist" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1" title="Aggiungi questo brano/pagina a una Scaletta"><span>+ Scaletta</span></button>
-        <button type="button" id="btn-reader-star" class="mono-btn px-2.5 py-2 rounded-lg text-base leading-none font-bold" title="Segna/Rimuovi pagina corrente dai preferiti">&#9734;</button>
-        <div class="relative">
-          <button type="button" id="btn-reader-bookmarks" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1" title="Salta alle pagine preferite">
-            <span>Preferite</span>
-            <span id="reader-bm-count" class="px-1.5 py-0.5 rounded text-[10px] font-bold mono-subtle">0</span>
-          </button>
-          <div id="popover-bookmarks" style="display: none;" class="absolute right-0 mt-2 w-64 rounded-xl border shadow-xl p-2 z-50 mono-surface">
-            <div class="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider border-b mb-1" style="color: var(--text-muted); border-color: var(--border-line)">Pagine Preferite nel brano</div>
-            <div id="reader-bookmarks-list" class="max-h-60 overflow-y-auto space-y-1"></div>
+        <div class="min-w-0 pl-1">
+          <h2 id="reader-doc-title" class="text-sm sm:text-base font-bold tracking-tight truncate">Score Title</h2>
+          <div class="flex items-center gap-2 text-[11px]" style="color: var(--text-muted)">
+            <span id="reader-folder-badge" style="display: none;">Folder</span>
+            <span id="reader-folder-dot" style="display: none;">&bull;</span>
+            <span id="reader-page-info" class="font-medium">Page 1 / 1</span>
           </div>
         </div>
-        <button type="button" id="btn-reader-draw" class="mono-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Annotazioni con Apple Pencil">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" /></svg>
+      </div>
+
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button type="button" id="btn-reader-add-to-setlist" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-semibold hidden md:flex items-center gap-1" title="Add this score to a Setlist">
+          <span>+ Setlist</span>
         </button>
-        <button type="button" id="btn-reader-export-pdf" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Scarica PDF reale con tutte le annotazioni fuse dentro">
+
+        <button type="button" id="btn-reader-star" class="mono-btn px-2.5 py-2 rounded-lg text-sm font-bold leading-none" title="Mark/Unmark current page as Favorite">&#9734;</button>
+
+        <div class="relative">
+          <button type="button" id="btn-reader-bookmarks" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1" title="Favorite pages of this score">
+            <span class="hidden sm:inline">Favorites</span>
+            <span id="reader-bm-count" class="text-[11px] font-bold px-1.5 py-0.2 rounded-full mono-subtle">0</span>
+          </button>
+
+          <div id="popover-bookmarks" style="display: none;" class="absolute right-0 mt-2 w-60 rounded-xl border p-2.5 shadow-2xl z-30 mono-surface">
+            <div class="text-[11px] font-bold uppercase tracking-wider px-2 py-1 mb-1 border-b" style="color: var(--text-muted); border-color: var(--border-line);">Favorite Pages in Score</div>
+            <div id="reader-bookmarks-list" class="max-h-56 overflow-y-auto space-y-1"></div>
+          </div>
+        </div>
+
+        <button type="button" id="btn-reader-export-pdf" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium hidden sm:flex items-center gap-1.5" title="Export PDF with embedded annotations">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>
+          <span>PDF</span>
         </button>
-        <button type="button" id="btn-reader-pedal" class="mono-btn p-2 rounded-lg" title="Stato e Test Pedale Bluetooth">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+
+        <button type="button" id="btn-reader-pedal" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5" title="Test Bluetooth Pedal">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" /></svg>
+          <span class="hidden md:inline">Pedal</span>
         </button>
-        <button type="button" id="btn-theme-toggle-reader" class="mono-btn p-2 rounded-lg" title="Inverti Tema Chiaro / Scuro">
-          <svg class="icon-sun hidden w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" /></svg>
+
+        <button type="button" id="btn-reader-draw" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5" title="Pen &amp; Annotations">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" /></svg>
+        </button>
+
+        <button type="button" id="btn-reader-fullscreen" class="mono-btn-solid px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Stage Full Screen">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" /></svg>
+        </button>
+
+        <button type="button" id="btn-theme-toggle-reader" class="mono-btn p-2 rounded-lg" title="Toggle Light / Dark Theme">
+          <svg class="icon-sun w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" /></svg>
           <svg class="icon-moon w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" /></svg>
-        </button>
-        <button type="button" id="btn-reader-fullscreen" class="mono-btn-solid px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5" title="Schermo Intero reale del browser">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" /></svg>
         </button>
       </div>
     </header>
 
-<aside id="annotation-palette" style="display: none;" class="annotation-palette mono-surface fixed left-3 top-20 bottom-20 z-20 w-20 sm:w-24 rounded-xl border px-1.5 py-2 flex-col items-center gap-2 overflow-y-auto shadow-lg">
-      <button type="button" id="btn-pencil-only" class="w-full py-2 px-1 rounded-lg mono-btn-solid flex flex-col items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-center" title="Attivo: solo Apple Pencil scrive, le dita scorrono e girano pagina">
+    <aside id="annotation-palette" style="display: none;" class="annotation-palette mono-surface fixed left-3 top-20 bottom-20 z-20 w-20 sm:w-24 rounded-xl border px-1.5 py-2 flex-col items-center gap-2 overflow-y-auto shadow-lg">
+      <button type="button" id="btn-pencil-only" class="w-full py-2 px-1 rounded-lg mono-btn-solid flex flex-col items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-center" title="Active: only Apple Pencil writes, fingers scroll and turn pages">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
-        <span id="label-pencil-only">Solo Pencil</span>
+        <span id="label-pencil-only">Pencil Only</span>
       </button>
       <div class="w-full h-px" style="background-color: var(--border-line)"></div>
-      <button type="button" data-tool="select" class="tool-btn mono-btn w-11 h-10 rounded-lg flex items-center justify-center" title="Seleziona e Sposta annotazione o timbro"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.042 21.672L13.684 16.6m0 0l-2.51 2.225.569-9.47 5.227 7.917-3.286-.672zM12 2.25V4.5m5.834.166l-1.591 1.591M20.25 10.5H18M7.757 14.743l-1.59 1.59M6 10.5H3.75m4.007-4.243l-1.59-1.59" /></svg></button>
-      <button type="button" data-tool="pen" class="tool-btn mono-btn-solid w-11 h-10 rounded-lg flex items-center justify-center" title="Penna"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" /></svg></button>
-      <button type="button" data-tool="highlighter" class="tool-btn mono-btn w-11 h-10 rounded-lg flex items-center justify-center" title="Evidenziatore"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.53 16.122a3 3 0 00-5.78 1.128 2.25 2.25 0 01-2.4 2.245 4.5 4.5 0 008.4-2.245c0-.399-.078-.78-.22-1.128zm0 0a15.998 15.998 0 003.388-1.62m-5.043-.025a15.994 15.994 0 011.622-3.395m3.42 3.42a15.995 15.995 0 004.764-4.648l3.876-5.814a1.151 1.151 0 00-1.597-1.597L14.146 6.32a15.996 15.996 0 00-4.649 4.763m3.42 3.42a6.776 6.776 0 00-3.42-3.42" /></svg></button>
-      <button type="button" data-tool="eraser" class="tool-btn mono-btn w-11 h-10 rounded-lg flex items-center justify-center" title="Gomma"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 20H8.5l-4.21-4.3a1 1 0 010-1.41l10-10a1 1 0 011.41 0l5 5a1 1 0 010 1.41L11.5 20" /></svg></button>
+      <button type="button" data-tool="select" class="tool-btn mono-btn w-11 h-10 rounded-lg flex items-center justify-center" title="Select and Move annotation or stamp"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.042 21.672L13.684 16.6m0 0l-2.51 2.225.569-9.47 5.227 7.917-3.286-.672zM12 2.25V4.5m5.834.166l-1.591 1.591M20.25 10.5H18M7.757 14.743l-1.59 1.59M6 10.5H3.75m4.007-4.243l-1.59-1.59" /></svg></button>
+      <button type="button" data-tool="pen" class="tool-btn mono-btn-solid w-11 h-10 rounded-lg flex items-center justify-center" title="Pen"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" /></svg></button>
+      <button type="button" data-tool="highlighter" class="tool-btn mono-btn w-11 h-10 rounded-lg flex items-center justify-center" title="Highlighter"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.53 16.122a3 3 0 00-5.78 1.128 2.25 2.25 0 01-2.4 2.245 4.5 4.5 0 008.4-2.245c0-.399-.078-.78-.22-1.128zm0 0a15.998 15.998 0 003.388-1.62m-5.043-.025a15.994 15.994 0 011.622-3.395m3.42 3.42a15.995 15.995 0 004.764-4.648l3.876-5.814a1.151 1.151 0 00-1.597-1.597L14.146 6.32a15.996 15.996 0 00-4.649 4.763m3.42 3.42a6.776 6.776 0 00-3.42-3.42" /></svg></button>
+      <button type="button" data-tool="eraser" class="tool-btn mono-btn w-11 h-10 rounded-lg flex items-center justify-center" title="Eraser"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 20H8.5l-4.21-4.3a1 1 0 010-1.41l10-10a1 1 0 011.41 0l5 5a1 1 0 010 1.41L11.5 20" /></svg></button>
       <div class="w-full flex items-center justify-center gap-1">
-        <button type="button" data-size="2" class="size-btn mono-btn-solid w-[18px] sm:w-6 h-6 rounded flex items-center justify-center shrink-0" title="Tratto sottile"><span class="w-1.5 h-1.5 rounded-full bg-current"></span></button>
-        <button type="button" data-size="4" class="size-btn mono-btn w-[18px] sm:w-6 h-6 rounded flex items-center justify-center shrink-0" title="Tratto medio"><span class="w-2.5 h-2.5 rounded-full bg-current"></span></button>
-        <button type="button" data-size="7" class="size-btn mono-btn w-[18px] sm:w-6 h-6 rounded flex items-center justify-center shrink-0" title="Tratto spesso"><span class="w-3.5 h-3.5 rounded-full bg-current"></span></button>
+        <button type="button" data-size="2" class="size-btn mono-btn-solid w-[18px] sm:w-6 h-6 rounded flex items-center justify-center shrink-0" title="Thin stroke"><span class="w-1.5 h-1.5 rounded-full bg-current"></span></button>
+        <button type="button" data-size="4" class="size-btn mono-btn w-[18px] sm:w-6 h-6 rounded flex items-center justify-center shrink-0" title="Medium stroke"><span class="w-2.5 h-2.5 rounded-full bg-current"></span></button>
+        <button type="button" data-size="7" class="size-btn mono-btn w-[18px] sm:w-6 h-6 rounded flex items-center justify-center shrink-0" title="Thick stroke"><span class="w-3.5 h-3.5 rounded-full bg-current"></span></button>
       </div>
       <div class="w-full flex items-center justify-center gap-1 py-0.5">
-        <button type="button" data-ink="#0A0A0A" class="ink-btn w-4 h-4 sm:w-5 sm:h-5 rounded-full border-2 border-neutral-900 bg-neutral-950 shrink-0" title="Inchiostro Nero"></button>
-        <button type="button" data-ink="#DC2626" class="ink-btn w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-red-700 bg-red-600 shrink-0" title="Inchiostro Rosso"></button>
-        <button type="button" data-ink="#16A34A" class="ink-btn w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-green-700 bg-green-600 shrink-0" title="Inchiostro Verde"></button>
+        <button type="button" data-ink="#0A0A0A" class="ink-btn w-4 h-4 sm:w-5 sm:h-5 rounded-full border-2 border-neutral-900 bg-neutral-950 shrink-0" title="Black Ink"></button>
+        <button type="button" data-ink="#DC2626" class="ink-btn w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-red-700 bg-red-600 shrink-0" title="Red Ink"></button>
+        <button type="button" data-ink="#16A34A" class="ink-btn w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-green-700 bg-green-600 shrink-0" title="Green Ink"></button>
       </div>
       <div class="w-full h-px" style="background-color: var(--border-line)"></div>
-      <span class="text-[9px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Timbri</span>
+      <span class="text-[9px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Stamps</span>
       <div class="grid grid-cols-2 gap-1 w-full">
-        <button type="button" data-stamp="p" class="stamp-btn mono-btn py-1 rounded text-xs font-serif font-bold">p</button>
-        <button type="button" data-stamp="i" class="stamp-btn mono-btn py-1 rounded text-xs font-serif font-bold">i</button>
-        <button type="button" data-stamp="m" class="stamp-btn mono-btn py-1 rounded text-xs font-serif font-bold">m</button>
-        <button type="button" data-stamp="a" class="stamp-btn mono-btn py-1 rounded text-xs font-serif font-bold">a</button>
-        <button type="button" data-stamp="1" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">1</button>
-        <button type="button" data-stamp="2" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">2</button>
-        <button type="button" data-stamp="3" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">3</button>
-        <button type="button" data-stamp="4" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">4</button>
-        <button type="button" data-stamp="①" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">&#9312;</button>
-        <button type="button" data-stamp="②" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">&#9313;</button>
-        <button type="button" data-stamp="③" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">&#9314;</button>
-        <button type="button" data-stamp="④" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">&#9315;</button>
-        <button type="button" data-stamp="⑤" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">&#9316;</button>
-        <button type="button" data-stamp="⑥" class="stamp-btn mono-btn py-1 rounded text-xs font-bold">&#9317;</button>
+        <button type="button" data-stamp="p" class="stamp-btn mono-btn h-7 rounded text-xs font-serif italic font-bold">p</button>
+        <button type="button" data-stamp="mf" class="stamp-btn mono-btn h-7 rounded text-xs font-serif italic font-bold">mf</button>
+        <button type="button" data-stamp="f" class="stamp-btn mono-btn h-7 rounded text-xs font-serif italic font-bold">f</button>
+        <button type="button" data-stamp="ff" class="stamp-btn mono-btn h-7 rounded text-xs font-serif italic font-bold">ff</button>
+        <button type="button" data-stamp="rit." class="stamp-btn mono-btn h-7 rounded text-[11px] font-serif italic font-bold">rit.</button>
+        <button type="button" data-stamp="V" class="stamp-btn mono-btn h-7 rounded text-xs font-bold">V</button>
+        <button type="button" data-stamp="1" class="stamp-btn mono-btn h-7 rounded text-xs font-bold">1</button>
+        <button type="button" data-stamp="2" class="stamp-btn mono-btn h-7 rounded text-xs font-bold">2</button>
+        <button type="button" data-stamp="3" class="stamp-btn mono-btn h-7 rounded text-xs font-bold">3</button>
+        <button type="button" data-stamp="4" class="stamp-btn mono-btn h-7 rounded text-xs font-bold">4</button>
       </div>
-      <div class="grid grid-cols-1 gap-1 w-full">
-        <button type="button" data-stamp="C I" class="stamp-btn mono-btn py-1 rounded text-[10px] font-bold">C I</button>
-        <button type="button" data-stamp="C II" class="stamp-btn mono-btn py-1 rounded text-[10px] font-bold">C II</button>
-        <button type="button" data-stamp="C III" class="stamp-btn mono-btn py-1 rounded text-[10px] font-bold">C III</button>
-        <button type="button" data-stamp="C V" class="stamp-btn mono-btn py-1 rounded text-[10px] font-bold">C V</button>
-        <button type="button" data-stamp="C VII" class="stamp-btn mono-btn py-1 rounded text-[10px] font-bold">C VII</button>
-      </div>
-      <div class="w-full h-px" style="background-color: var(--border-line)"></div>
-      <button type="button" id="btn-undo" class="mono-btn w-11 h-9 rounded-lg flex items-center justify-center" title="Annulla ultima azione"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" /></svg></button>
-      <button type="button" id="btn-clear-page" class="mono-btn w-11 h-9 rounded-lg flex items-center justify-center" title="Cancella annotazioni della pagina"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg></button>
+      <div class="w-full h-px mt-auto" style="background-color: var(--border-line)"></div>
+      <button type="button" id="btn-undo" class="mono-btn w-11 h-9 rounded-lg flex items-center justify-center" title="Undo"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" /></svg></button>
+      <button type="button" id="btn-clear-page" class="mono-btn w-11 h-9 rounded-lg flex items-center justify-center" title="Clear all annotations on this page"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg></button>
     </aside>
 
-    <main id="stage-viewport" class="flex-1 w-full min-h-0 overflow-auto relative">
+    <main id="stage-viewport" class="flex-1 relative overflow-auto p-3 sm:p-5">
       <div id="sheet-wrapper">
         <canvas id="pdf-canvas"></canvas>
-        <canvas id="draw-canvas"></canvas>
+        <canvas id="draw-canvas" style="pointer-events: none;"></canvas>
+
         <div id="selection-floating-bar" style="display: none; filter: none;" class="absolute z-30 items-center gap-1 p-1 rounded-lg border shadow-xl mono-surface">
           <div class="flex items-center gap-1 px-1.5 border-r" style="border-color: var(--border-line)">
-            <button type="button" data-sel-ink="#0A0A0A" class="sel-ink-btn w-4 h-4 rounded-full border border-neutral-500 bg-neutral-950" title="Nero"></button>
-            <button type="button" data-sel-ink="#DC2626" class="sel-ink-btn w-4 h-4 rounded-full border border-red-700 bg-red-600" title="Rosso"></button>
-            <button type="button" data-sel-ink="#16A34A" class="sel-ink-btn w-4 h-4 rounded-full border border-green-700 bg-green-600" title="Verde"></button>
+            <button type="button" data-sel-ink="#0A0A0A" class="sel-ink-btn w-4 h-4 rounded-full border border-neutral-500 bg-neutral-950" title="Black"></button>
+            <button type="button" data-sel-ink="#DC2626" class="sel-ink-btn w-4 h-4 rounded-full border border-red-700 bg-red-600" title="Red"></button>
+            <button type="button" data-sel-ink="#16A34A" class="sel-ink-btn w-4 h-4 rounded-full border border-green-700 bg-green-600" title="Green"></button>
           </div>
-          <button type="button" id="btn-sel-smaller" class="mono-btn px-2 py-1 rounded text-[11px] font-bold items-center justify-center" title="Riduci dimensione timbro">A&minus;</button>
-          <button type="button" id="btn-sel-larger" class="mono-btn px-2 py-1 rounded text-[11px] font-bold items-center justify-center" title="Aumenta dimensione timbro">A+</button>
-          <button type="button" id="btn-sel-duplicate" class="mono-btn px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1" title="Duplica elemento selezionato">
+          <button type="button" id="btn-sel-smaller" class="mono-btn px-2 py-1 rounded text-[11px] font-bold items-center justify-center" title="Decrease stamp size">A&minus;</button>
+          <button type="button" id="btn-sel-larger" class="mono-btn px-2 py-1 rounded text-[11px] font-bold items-center justify-center" title="Increase stamp size">A+</button>
+          <button type="button" id="btn-sel-duplicate" class="mono-btn px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1" title="Duplicate selected item">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 01-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 011.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 00-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 01-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 00-3.375-3.375h-1.5a1.125 1.125 0 01-1.125-1.125v-1.5a3.375 3.375 0 00-3.375-3.375H9.75" /></svg>
-            <span>Duplica</span>
+            <span>Duplicate</span>
           </button>
-          <button type="button" id="btn-sel-delete" class="mono-btn-solid px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1" title="Elimina elemento selezionato">
+          <button type="button" id="btn-sel-delete" class="mono-btn-solid px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1" title="Delete selected item">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg>
-            <span>Elimina</span>
+            <span>Delete</span>
           </button>
         </div>
       </div>
 
-      <div id="pedal-flash-badge" class="pointer-events-none fixed bottom-20 right-5 z-40 opacity-0 px-3.5 py-2 rounded-lg text-xs font-bold shadow-md mono-btn-solid flex items-center gap-2">
-        <span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
-        <span id="pedal-flash-text">Pedale: Avanti</span>
+      <div id="pedal-flash-badge" class="fixed bottom-20 right-5 z-30 px-3.5 py-2 rounded-lg text-xs font-semibold tracking-wide pointer-events-none opacity-0 mono-btn-solid shadow-md">
+        <span id="pedal-flash-text">Pedal: Next</span>
       </div>
     </main>
 
-    <footer class="bottom-reader-bar reader-bar relative shrink-0 z-30 border-t px-2.5 sm:px-5 pt-2 pb-[calc(0.5rem+var(--safe-bottom))] flex items-center justify-between gap-2">
-      <button type="button" id="btn-prev-page" class="mono-btn px-2.5 sm:px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1 shrink-0" title="Pagina Precedente">
+    <footer class="bottom-reader-bar reader-bar border-t px-4 sm:px-6 pt-2.5 flex items-center justify-between gap-3 shrink-0 z-20" style="padding-bottom: calc(0.625rem + var(--safe-bottom));">
+      <button type="button" id="btn-prev-page" class="mono-btn px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Previous Page">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" /></svg>
-        <span class="hidden md:inline">Precedente</span>
+        <span class="hidden sm:inline">Previous</span>
       </button>
 
-      <div class="flex-1 max-w-2xl flex items-center gap-2 sm:gap-3 min-w-0">
-        <input id="reader-page-slider" type="range" min="1" max="1" value="1" class="flex-1 min-w-[50px] h-1.5 rounded-lg cursor-pointer accent-neutral-900 dark:accent-neutral-100" />
-        <div class="flex items-center gap-1 border-l pl-2 sm:pl-3 shrink-0" style="border-color: var(--border-line)">
-          <button type="button" id="btn-zoom-out" class="mono-btn w-7 h-7 rounded text-xs font-bold flex items-center justify-center" title="Riduci Zoom">&minus;</button>
-          <button type="button" id="btn-zoom-100" class="mono-btn px-2 h-7 rounded text-[11px] font-semibold tabular-nums" title="Tocca per rimettere lo spartito intero">100%</button>
-          <button type="button" id="btn-zoom-in" class="mono-btn w-7 h-7 rounded text-xs font-bold flex items-center justify-center" title="Aumenta Zoom">+</button>
-          <button type="button" id="btn-zoom-fit" class="mono-btn px-2.5 h-7 rounded text-[11px] font-semibold" title="Ripristina adattamento / Alterna Pagina Intera o Larghezza">Pag.</button>
-        </div>
+      <div class="flex items-center gap-3 flex-1 max-w-md mx-auto">
+        <input type="range" id="reader-page-slider" min="1" max="1" value="1" class="w-full accent-neutral-800 dark:accent-neutral-200 cursor-pointer h-1.5 rounded-lg" />
       </div>
 
-      <button type="button" id="btn-next-page" class="mono-btn px-2.5 sm:px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1 shrink-0" title="Pagina Successiva">
-        <span class="hidden md:inline">Successiva</span>
+      <div class="flex items-center gap-1.5">
+        <button type="button" id="btn-zoom-out" class="mono-btn p-2 rounded-lg" title="Zoom Out"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 12h-15" /></svg></button>
+        <button type="button" id="btn-zoom-100" class="mono-btn px-2 py-1.5 rounded-lg text-xs font-mono font-semibold" title="Fit to page (100%)">100%</button>
+        <button type="button" id="btn-zoom-in" class="mono-btn p-2 rounded-lg" title="Zoom In"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg></button>
+        <button type="button" id="btn-zoom-fit" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-medium" title="Toggle Fit Page / Fit Width">Page</button>
+      </div>
+
+      <button type="button" id="btn-next-page" class="mono-btn-solid px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Next Page">
+        <span class="hidden sm:inline">Next</span>
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" /></svg>
       </button>
     </footer>
-  </section>
+  </div>
 
-  <!-- MODALI -->
-  <div id="modal-backdrop" style="display: none;" class="fixed inset-0 bg-black/60 z-50"></div>
+  <!-- =========================================================
+       MODALS (Prompt, Confirm, Pedal, Backup, Setlist Editor)
+       ========================================================= -->
+  <div id="modal-backdrop" style="display: none;" class="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-40"></div>
 
-  <div id="modal-prompt" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[92%] max-w-sm rounded-xl border p-5 z-50 shadow-2xl mono-surface">
-    <h3 id="prompt-title" class="text-base font-bold">Nuova Cartella</h3>
-    <p id="prompt-desc" class="text-xs mt-1" style="color: var(--text-muted)">Inserisci un nome per organizzare i tuoi spartiti</p>
-    <input id="prompt-input" type="text" class="mt-3.5 w-full px-3.5 py-2.5 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)" />
-    <div class="mt-4 flex justify-end gap-2">
-      <button type="button" class="close-modals mono-btn px-3.5 py-2 rounded-lg text-xs font-semibold">Annulla</button>
-      <button type="button" id="btn-prompt-confirm" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Conferma</button>
+  <div id="modal-prompt" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface">
+    <h3 id="prompt-title" class="text-base font-bold">Title</h3>
+    <p id="prompt-desc" class="text-xs mt-1" style="color: var(--text-muted)">Description</p>
+    <input type="text" id="prompt-input" class="w-full mt-4 px-3 py-2.5 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+    <div class="flex justify-end gap-2 mt-5">
+      <button type="button" class="close-modals mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Cancel</button>
+      <button type="button" id="btn-prompt-confirm" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Confirm</button>
     </div>
   </div>
 
-  <div id="modal-confirm" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[92%] max-w-sm rounded-xl border p-5 z-50 shadow-2xl mono-surface">
-    <h3 id="confirm-title" class="text-base font-bold">Conferma</h3>
-    <p id="confirm-desc" class="text-xs mt-1.5 leading-relaxed" style="color: var(--text-secondary)"></p>
-    <div class="mt-5 flex justify-end gap-2">
-      <button type="button" class="close-modals mono-btn px-3.5 py-2 rounded-lg text-xs font-semibold">Annulla</button>
-      <button type="button" id="btn-confirm-yes" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Procedi</button>
+  <div id="modal-confirm" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface">
+    <h3 id="confirm-title" class="text-base font-bold">Confirm action</h3>
+    <p id="confirm-desc" class="text-xs mt-1.5 leading-relaxed" style="color: var(--text-secondary)">Are you sure?</p>
+    <div class="flex justify-end gap-2 mt-5">
+      <button type="button" class="close-modals mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Cancel</button>
+      <button type="button" id="btn-confirm-yes" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Proceed</button>
     </div>
   </div>
 
-  <div id="modal-pedal" tabindex="-1" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[92%] max-w-md rounded-xl border p-5 z-50 shadow-2xl mono-surface outline-none">
-    <div class="flex items-center justify-between">
-      <h3 class="text-base font-bold">Test Pedale Bluetooth</h3>
-      <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-md text-xs font-bold">&times;</button>
+  <div id="modal-pedal" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface">
+    <div class="flex items-center justify-between mb-3">
+      <h3 class="text-base font-bold">Bluetooth Pedal Test</h3>
+      <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold">Close</button>
     </div>
-    <p class="text-xs mt-1.5 leading-relaxed" style="color: var(--text-secondary)">
-      Premi un pedale per verificare il segnale inviato all'iPad.
-      <br /><strong>Sul pedale P2:</strong> usa il <strong>LED ROSSO</strong> (1° PageUp/Down, 2° Frecce &lt;--&gt;, 3° Su/Giù) oppure il <strong>1° LED VERDE (Q/E)</strong>. Evita le modalità Slide/Mouse.
-    </p>
-    <div class="mt-4 p-4 rounded-xl border text-center mono-subtle">
-      <div id="pedal-test-key" class="text-sm font-bold">In attesa di pressione...</div>
-      <div id="pedal-test-result" class="text-xs mt-1" style="color: var(--text-muted)"></div>
+    <div class="p-3.5 rounded-xl border text-center my-3 mono-subtle">
+      <div id="pedal-test-key" class="text-sm font-mono font-bold">Waiting for pedal press...</div>
+      <div id="pedal-test-result" class="text-xs mt-1 font-medium" style="color: var(--text-secondary)"></div>
+      <input type="text" id="pedal-focus-trap" inputmode="none" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Tap here and press the pedal..." class="mt-2.5 w-full text-center text-xs px-3 py-1.5 rounded-lg border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);" />
     </div>
-    <div class="mt-3">
-      <input id="pedal-focus-trap" type="text" inputmode="none" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Tocca qui e premi il pedale..." class="w-full px-3 py-2 rounded-lg text-xs text-center border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)" />
-    </div>
-    <div class="mt-4 flex justify-end">
-      <button type="button" class="close-modals mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Chiudi</button>
+    <div class="p-3 rounded-xl border text-xs leading-relaxed" style="border-color: var(--border-line); color: var(--text-secondary);">
+      <div class="font-bold mb-1" style="color: var(--text-primary)">PageFlip Butterfly / Dragonfly on iPad:</div>
+      If the pedal is in <strong>Mode 1, 2 or 3 (Red LED)</strong>, it sends keyboard arrows or PageUp/PageDown and turns pages without tapping the screen. If it is in <strong>Mode 4 or 5 (Mouse/Click)</strong>, tap the left (22%) or right (78%) edge of the sheet music.
     </div>
   </div>
 
-  <div id="modal-backup" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[92%] max-w-md rounded-xl border p-5 z-50 shadow-2xl mono-surface">
-    <div class="flex items-center justify-between">
-      <h3 class="text-base font-bold">Database, Sincronizzazione e Backup</h3>
-      <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-md text-xs font-bold">&times;</button>
+  <div id="modal-backup" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-lg rounded-2xl border p-5 shadow-2xl mono-surface">
+    <div class="flex items-center justify-between mb-3">
+      <h3 class="text-base font-bold">Database, Sync &amp; Backup</h3>
+      <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold">Close</button>
     </div>
-    <p class="text-xs mt-1.5 leading-relaxed" style="color: var(--text-secondary)">
-      <strong>Su un nuovo browser/dispositivo:</strong> usa direttamente <strong>Importa Cartella</strong> sulla tua cartella PDF: carica insieme sia gli spartiti sia <code class="px-1 py-0.5 rounded mono-subtle">leggio-db.json</code> (anche se nominato <code class="px-1 py-0.5 rounded mono-subtle">leggio-db (2).json</code> o <code class="px-1 py-0.5 rounded mono-subtle">leggio-db 2.json</code>).
-    </p>
-    <div class="mt-4 space-y-2.5">
-      <button type="button" id="btn-connect-local-dir" style="display: none;" class="w-full mono-btn p-3 rounded-xl text-left flex items-center justify-between gap-3">
+    <div id="ipados-autosync-notice" style="display: none; border-color: var(--border-line); color: var(--text-secondary);" class="p-3 rounded-xl border mb-3 text-xs leading-relaxed">
+      <div class="font-bold mb-0.5" style="color: var(--text-primary)">iPadOS Safari / Web App:</div>
+      Use <strong>Save leggio-db.json to Folder</strong> and choose your iCloud Drive / On My iPad folder where the PDFs are stored. When you import that folder again, notes and setlists will re-link automatically.
+    </div>
+    <div class="space-y-2.5">
+      <button type="button" id="btn-connect-local-dir" class="w-full mono-btn p-3 rounded-xl text-left flex items-center justify-between gap-3">
         <div>
-          <div id="local-dir-title" class="text-xs sm:text-sm font-bold">Collega Cartella Locale (Auto-Sync)</div>
-          <div id="local-dir-desc" class="text-[11px] mt-0.5" style="color: var(--text-muted)">Scrive automaticamente leggio-db.json nella cartella ad ogni modifica</div>
+          <div id="local-dir-title" class="text-xs font-bold">Connect Local Folder (Auto-Sync)</div>
+          <div id="local-dir-desc" class="text-[11px] mt-0.5" style="color: var(--text-muted)">Automatically writes leggio-db.json into the folder on every change</div>
         </div>
-        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" /></svg>
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" /></svg>
       </button>
-      <div id="ipados-autosync-notice" style="display: none;" class="w-full p-3 rounded-xl border text-left mono-subtle">
-        <div class="text-xs font-bold">Auto-Sync automatico: solo su PC / Mac</div>
-        <div class="text-[11px] mt-0.5 leading-relaxed" style="color: var(--text-muted)">
-          Per sicurezza Apple blocca su iPadOS la scrittura automatica nelle cartelle di File. Usa il pulsante qui sotto per salvare <code class="px-1 rounded border" style="border-color: var(--border-line)">leggio-db.json</code> nella tua cartella.
-        </div>
-      </div>
+
       <button type="button" id="btn-export-notes-db" class="w-full mono-btn-solid p-3 rounded-xl text-left flex items-center justify-between gap-3">
         <div>
-          <div id="export-notes-title" class="text-xs sm:text-sm font-bold">Salva Solo Note, Scalette e Preferiti (leggio-db.json)</div>
-          <div id="export-notes-desc" class="text-[11px] opacity-80 mt-0.5">File leggerissimo (pochi KB) da mettere nella cartella dei tuoi PDF</div>
+          <div id="export-notes-title" class="text-xs font-bold">Save Notes, Setlists &amp; Favorites Only (leggio-db.json)</div>
+          <div id="export-notes-desc" class="text-[11px] mt-0.5 opacity-80">Lightweight file (a few KB) to keep inside your PDF folder</div>
         </div>
-        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>
       </button>
+
       <button type="button" id="btn-trigger-restore-backup" class="w-full mono-btn p-3 rounded-xl text-left flex items-center justify-between gap-3">
         <div>
-          <div class="text-xs sm:text-sm font-bold">Ripristina da leggio-db.json o Backup ZIP</div>
-          <div class="text-[11px] mt-0.5" style="color: var(--text-muted)">Applica note/preferiti/scalette ai PDF presenti (ignora i mancanti)</div>
+          <div class="text-xs font-bold">Restore from leggio-db.json or ZIP Backup</div>
+          <div class="text-[11px] mt-0.5" style="color: var(--text-muted)">Applies notes/favorites/setlists to matching PDFs (skips missing ones)</div>
         </div>
-        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" /></svg>
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" /></svg>
       </button>
+
       <button type="button" id="btn-export-backup" class="w-full mono-btn p-3 rounded-xl text-left flex items-center justify-between gap-3">
         <div>
-          <div class="text-xs sm:text-sm font-bold">Esporta Backup Completo con PDF (.zip)</div>
-          <div class="text-[11px] mt-0.5" style="color: var(--text-muted)">Opzionale: include anche tutti i file PDF binari nell'archivio</div>
+          <div class="text-xs font-bold">Export Full Backup with PDFs (.zip)</div>
+          <div class="text-[11px] mt-0.5" style="color: var(--text-muted)">Optional: includes all binary PDF files inside the archive</div>
         </div>
-        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" /></svg>
       </button>
     </div>
-    <div id="backup-status-msg" class="mt-3 text-xs font-medium text-center min-h-[18px]" style="color: var(--text-secondary)"></div>
+    <p id="backup-status-msg" class="text-xs mt-3 text-center font-medium" style="color: var(--text-secondary)"></p>
   </div>
 
-  <div id="modal-setlist-editor" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[95%] max-w-2xl max-h-[90dvh] rounded-xl border p-4 sm:p-5 z-50 shadow-2xl mono-surface flex-col overflow-hidden">
+  <div id="modal-setlist-editor" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[94%] max-w-2xl max-h-[90dvh] rounded-2xl border p-5 shadow-2xl mono-surface flex-col">
     <div class="flex items-center justify-between pb-3 border-b shrink-0" style="border-color: var(--border-line)">
       <div>
-        <h3 id="setlist-editor-heading" class="text-base font-bold">Nuova Scaletta Concerto</h3>
-        <p class="text-[11px] mt-0.5" style="color: var(--text-muted)">Combina pagine e intervalli da più libri PDF senza duplicare i file</p>
+        <h3 id="setlist-editor-heading" class="text-base font-bold">New Concert Setlist</h3>
+        <p class="text-[11px]" style="color: var(--text-muted)">Combine pages and ranges from multiple PDF books without duplicating files</p>
       </div>
-      <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-md text-xs font-bold">&times;</button>
+      <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold">Close</button>
     </div>
-    <div class="flex-1 overflow-y-auto py-3.5 space-y-4">
+
+    <div class="overflow-y-auto py-4 space-y-4 flex-1">
       <div>
-        <label for="setlist-name-input" class="block text-xs font-bold mb-1">Nome Scaletta</label>
-        <input id="setlist-name-input" type="text" placeholder="es. Concerto Primaverile, Esame, Repertorio Bach..." class="w-full px-3.5 py-2 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)" />
+        <label class="block text-xs font-bold mb-1" for="setlist-name-input">Setlist Name</label>
+        <input type="text" id="setlist-name-input" placeholder="e.g. Spring Concert, Exam, Bach Repertoire..." class="w-full px-3 py-2 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
       </div>
-      <div class="p-3 rounded-xl border space-y-2.5 mono-subtle">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold">Aggiungi brano o intervallo di pagine</span>
-          <span id="setlist-selected-pdf-pages" class="text-[11px]" style="color: var(--text-muted)"></span>
-        </div>
+
+      <div class="p-3.5 rounded-xl border space-y-3" style="border-color: var(--border-line)">
+        <div class="text-xs font-bold">Add piece or page range</div>
         <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
-          <div class="sm:col-span-6">
-            <select id="setlist-add-score" class="w-full px-2.5 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary)">
-              <option value="">Seleziona uno spartito PDF...</option>
-            </select>
+          <select id="sl-add-score-select" class="sm:col-span-6 px-2.5 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);">
+            <option value="">Select a PDF score...</option>
+          </select>
+          <div class="sm:col-span-3 flex items-center gap-1">
+            <span class="text-[11px]" style="color: var(--text-muted)">From:</span>
+            <input type="number" id="sl-add-from-page" min="1" value="1" class="w-full px-2 py-2 rounded-lg text-xs border text-center focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
           </div>
-          <div class="sm:col-span-3 flex items-center gap-1.5">
-            <label for="setlist-add-from" class="text-[11px] shrink-0" style="color: var(--text-muted)">Da:</label>
-            <input id="setlist-add-from" type="number" min="1" value="1" class="w-full px-2 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary)" />
-          </div>
-          <div class="sm:col-span-3 flex items-center gap-1.5">
-            <label for="setlist-add-to" class="text-[11px] shrink-0" style="color: var(--text-muted)">A:</label>
-            <input id="setlist-add-to" type="number" min="1" value="1" class="w-full px-2 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary)" />
+          <div class="sm:col-span-3 flex items-center gap-1">
+            <span class="text-[11px]" style="color: var(--text-muted)">To:</span>
+            <input type="number" id="sl-add-to-page" min="1" value="1" class="w-full px-2 py-2 rounded-lg text-xs border text-center focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
           </div>
         </div>
         <div class="flex flex-col sm:flex-row gap-2">
-          <input id="setlist-add-piece-title" type="text" placeholder="Titolo brano in scaletta (opzionale, es. Studio n. 5)" class="flex-1 px-3 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary)" />
-          <button type="button" id="btn-setlist-add-item" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold shrink-0">+ Aggiungi Pagine</button>
+          <input type="text" id="sl-add-piece-title" placeholder="Piece title in setlist (optional, e.g. Study No. 5)" class="flex-1 px-3 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+          <button type="button" id="btn-sl-add-item" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold shrink-0">+ Add Pages</button>
         </div>
       </div>
+
       <div>
         <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-bold">Sequenza pagine nella scaletta</span>
-          <span id="setlist-total-virtual-pages" class="text-xs font-semibold" style="color: var(--text-muted)">0 pagine totali</span>
+          <span class="text-xs font-bold">Page sequence in setlist</span>
+          <span id="sl-total-pages-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full mono-subtle">0 pages</span>
         </div>
-        <div id="setlist-editor-items" class="space-y-2"></div>
+        <div id="sl-editor-items-list" class="space-y-1.5"></div>
       </div>
     </div>
-    <div class="pt-3 border-t flex flex-wrap items-center justify-end gap-2 shrink-0" style="border-color: var(--border-line)">
-      <button type="button" class="close-modals mono-btn px-3.5 py-2 rounded-lg text-xs font-semibold">Annulla</button>
-      <button type="button" id="btn-setlist-save" class="mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Salva Scaletta</button>
-      <button type="button" id="btn-setlist-save-play" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Salva e Suona</button>
+
+    <div class="pt-3 border-t flex items-center justify-end gap-2 shrink-0" style="border-color: var(--border-line)">
+      <button type="button" class="close-modals mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Cancel</button>
+      <button type="button" id="btn-sl-save-only" class="mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Save Setlist</button>
+      <button type="button" id="btn-sl-save-and-play" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Save &amp; Play</button>
     </div>
   </div>
 
-  <div id="toast-notification" class="pointer-events-none fixed bottom-20 left-1/2 -translate-x-1/2 z-50 opacity-0 transition-opacity duration-200 px-4 py-2 rounded-lg text-xs font-semibold shadow-lg mono-btn-solid">Messaggio</div>
+  <div id="toast-notification" class="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-xs font-semibold tracking-wide pointer-events-none opacity-0 transition-opacity duration-200 mono-btn-solid shadow-lg">Message</div>
+<!-- =========================================================
+       IMPORT & SYNC PROGRESS OVERLAY
+       ========================================================= -->
+  <div id="import-progress-overlay" style="display: none;" class="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-50 flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl border p-5 shadow-2xl mono-surface space-y-3.5">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <h3 id="import-progress-title" class="text-base font-bold tracking-tight">Importing Scores...</h3>
+          <p id="import-progress-subtitle" class="text-xs mt-0.5" style="color: var(--text-muted)">Preparing files...</p>
+        </div>
+        <span id="import-progress-pct" class="text-xs font-mono font-bold px-2.5 py-1 rounded-full mono-subtle shrink-0">0%</span>
+      </div>
+
+      <div class="w-full h-2.5 rounded-full overflow-hidden border" style="background-color: var(--bg-subtle); border-color: var(--border-line);">
+        <div id="import-progress-bar" class="h-full transition-all duration-150 ease-out" style="width: 0%; background-color: var(--text-primary);"></div>
+      </div>
+
+      <div class="flex items-center justify-between gap-2 text-[11px]" style="color: var(--text-secondary)">
+        <span id="import-progress-current-file" class="truncate font-medium">Scanning folder...</span>
+        <span id="import-progress-counter" class="font-mono shrink-0">0 / 0</span>
+      </div>
+
+      <div id="import-progress-stats" class="pt-2.5 border-t flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium" style="border-color: var(--border-line); color: var(--text-muted)">
+        <span>New PDFs: <strong id="stat-imp-new" style="color: var(--text-primary)">0</strong></span>
+        <span>&bull;</span>
+        <span>Updated: <strong id="stat-imp-upd" style="color: var(--text-primary)">0</strong></span>
+        <span id="stat-imp-db-sep" style="display: none;">&bull;</span>
+        <span id="stat-imp-db-wrap" style="display: none;">DB Sync: <strong id="stat-imp-db" style="color: var(--text-primary)">Waiting</strong></span>
+      </div>
+    </div>
+  </div>
 
   <script type="module" src="./js/app.js"></script>
 </body>

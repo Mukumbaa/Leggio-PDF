@@ -41,7 +41,7 @@ function getCurrentLayoutSignature() {
 
 export async function loadPdfDocumentForScore(score) {
   if (state.pdfCache.has(score.id)) return state.pdfCache.get(score.id);
-  if (!window.pdfjsLib) throw new Error('PDF.js non caricato');
+  if (!window.pdfjsLib) throw new Error('PDF.js not loaded');
   const pdf = await window.pdfjsLib.getDocument({ data: score.data.slice(0) }).promise;
   state.pdfCache.set(score.id, pdf);
   return pdf;
@@ -97,10 +97,10 @@ export async function openScoreInReader(scoreId, initialPage) {
     state.lastRenderedPageKey = null;
     await renderCurrentPage();
   } catch (err) {
-    console.error('Errore apertura PDF:', err);
+    console.error('Error opening PDF:', err);
     viewReader.style.display = 'none';
     viewLibrary.style.display = 'flex';
-    showToast('Impossibile aprire questo PDF');
+    showToast('Unable to open this PDF');
   }
 }
 
@@ -167,11 +167,11 @@ function updateZoomControlsUI() {
   if (pctEl) pctEl.textContent = `${Math.round((state.customScale || 1) * 100)}%`;
   if (fitBtn) {
     if (state.zoomMode === 'custom') {
-      fitBtn.textContent = 'Adatta';
+      fitBtn.textContent = 'Fit';
       fitBtn.classList.add('mono-btn-solid');
       fitBtn.classList.remove('mono-btn');
     } else {
-      fitBtn.textContent = state.zoomMode === 'fit-width' ? 'Largh.' : 'Pag.';
+      fitBtn.textContent = state.zoomMode === 'fit-width' ? 'Width' : 'Page';
       fitBtn.classList.remove('mono-btn-solid');
       fitBtn.classList.add('mono-btn');
     }
@@ -269,7 +269,7 @@ export async function renderCurrentPage() {
     await applyRenderedPageEntryToStage(ctx, entry);
     schedulePreloadNeighbors(state.pageNum, sessionId);
   } catch (err) {
-    console.error('Errore rendering pagina:', err);
+    console.error('Page render error:', err);
   } finally {
     state.isRendering = false;
     if (state.pendingPage !== null) {
@@ -289,7 +289,7 @@ function updateReaderHeaderAndControls(ctx) {
   if (ctx.isSetlist) {
     titleEl.textContent = `${ctx.setlist.name} — ${ctx.pieceTitle}`;
     folderBadge.style.display = 'inline';
-    folderBadge.textContent = `${ctx.score.title} (Pag. ${ctx.realPage})`;
+    folderBadge.textContent = `${ctx.score.title} (Page ${ctx.realPage})`;
     folderDot.style.display = 'inline';
   } else {
     titleEl.textContent = ctx.score.title;
@@ -304,7 +304,7 @@ function updateReaderHeaderAndControls(ctx) {
     }
   }
 
-  document.getElementById('reader-page-info').textContent = `Pagina ${state.pageNum} / ${state.totalPages}`;
+  document.getElementById('reader-page-info').textContent = `Page ${state.pageNum} / ${state.totalPages}`;
   const slider = document.getElementById('reader-page-slider');
   slider.min = 1;
   slider.max = Math.max(1, state.totalPages);
@@ -327,13 +327,13 @@ function updateReaderHeaderAndControls(ctx) {
 function renderBookmarksPopoverList(ctx, bms) {
   const listEl = document.getElementById('reader-bookmarks-list');
   if (!bms.length) {
-    listEl.innerHTML = `<div class="px-2.5 py-2 text-xs" style="color: var(--text-muted)">Nessuna pagina preferita in questo brano. Tocca &#9734; per aggiungerla.</div>`;
+    listEl.innerHTML = `<div class="px-2.5 py-2 text-xs" style="color: var(--text-muted)">No favorite pages in this score yet. Tap &#9734; to add one.</div>`;
     return;
   }
   listEl.innerHTML = bms
     .map(
       (p) =>
-        `<button type="button" data-jump-real-page="${p}" class="w-full px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between mono-btn"><span>&#9733; Pagina ${p}</span><span style="color: var(--text-muted)">Vai &rarr;</span></button>`
+        `<button type="button" data-jump-real-page="${p}" class="w-full px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between mono-btn"><span>&#9733; Page ${p}</span><span style="color: var(--text-muted)">Go &rarr;</span></button>`
     )
     .join('');
 
@@ -362,18 +362,18 @@ export function goToPage(target) {
 export function nextPage(fromPedal) {
   if (state.pageNum < state.totalPages) {
     goToPage(state.pageNum + 1);
-    if (fromPedal) triggerPedalBadge('Pedale: Avanti');
+    if (fromPedal) triggerPedalBadge('Pedal: Next');
   } else if (fromPedal) {
-    triggerPedalBadge('Fine brano');
+    triggerPedalBadge('End of score');
   }
 }
 
 export function prevPage(fromPedal) {
   if (state.pageNum > 1) {
     goToPage(state.pageNum - 1);
-    if (fromPedal) triggerPedalBadge('Pedale: Indietro');
+    if (fromPedal) triggerPedalBadge('Pedal: Previous');
   } else if (fromPedal) {
-    triggerPedalBadge('Inizio brano');
+    triggerPedalBadge('Start of score');
   }
 }
 
@@ -396,7 +396,7 @@ export function setStageMode(enabled) {
   refreshIosStatusBarStrip();
 
   const labelEl = document.getElementById('label-reader-fullscreen');
-  if (labelEl) labelEl.textContent = enabled || isBrowserFullscreen() ? 'Esci Full Screen' : 'Schermo Intero';
+  if (labelEl) labelEl.textContent = enabled || isBrowserFullscreen() ? 'Exit Full Screen' : 'Full Screen';
 
   if (viewReader.style.display !== 'none') {
     clearPageRenderCache();
@@ -463,7 +463,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     await renderCurrentPage();
     stageViewport.scrollTop = 0;
     stageViewport.scrollLeft = 0;
-    showToast('Spartito adattato alla pagina');
+    showToast('Fit to page');
   }
 
   document.getElementById('btn-zoom-in').addEventListener('click', () => {
@@ -482,7 +482,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     await renderCurrentPage();
     stageViewport.scrollTop = 0;
     stageViewport.scrollLeft = 0;
-    showToast(state.zoomMode === 'fit-width' ? 'Adattato alla larghezza' : 'Adattato alla pagina intera');
+    showToast(state.zoomMode === 'fit-width' ? 'Fit to width' : 'Fit to full page');
   });
 
   document.getElementById('btn-reader-star').addEventListener('click', async () => {
@@ -491,10 +491,10 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     const bms = new Set(ctx.score.bookmarks || []);
     if (bms.has(ctx.realPage)) {
       bms.delete(ctx.realPage);
-      showToast(`Pagina ${ctx.realPage} rimossa dalle preferite`);
+      showToast(`Page ${ctx.realPage} removed from favorites`);
     } else {
       bms.add(ctx.realPage);
-      showToast(`Pagina ${ctx.realPage} aggiunta alle preferite`);
+      showToast(`Page ${ctx.realPage} added to favorites`);
     }
     ctx.score.bookmarks = Array.from(bms).sort((a, b) => a - b);
     ctx.score.updatedAt = Date.now();
@@ -570,7 +570,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     if (active) {
       enteredBrowserFullscreenAt = Date.now();
       const labelEl = document.getElementById('label-reader-fullscreen');
-      if (labelEl) labelEl.textContent = 'Esci Full Screen';
+      if (labelEl) labelEl.textContent = 'Exit Full Screen';
       if (viewReader.style.display !== 'none') setTimeout(() => renderCurrentPage(), 80);
       return;
     }
@@ -578,13 +578,13 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     if (isIPadOS && state.stageMode && fullscreenAttemptTime > 0 && livedMs < 800) {
       browserFullscreenBlocked = true;
       const labelEl = document.getElementById('label-reader-fullscreen');
-      if (labelEl) labelEl.textContent = 'Esci Full Screen';
+      if (labelEl) labelEl.textContent = 'Exit Full Screen';
       focusReaderPedalInput();
       return;
     }
     fullscreenAttemptTime = 0;
     const labelEl = document.getElementById('label-reader-fullscreen');
-    if (labelEl) labelEl.textContent = 'Schermo Intero';
+    if (labelEl) labelEl.textContent = 'Full Screen';
     if (state.stageMode) setStageMode(false);
     else if (viewReader.style.display !== 'none') setTimeout(() => renderCurrentPage(), 80);
   }
@@ -593,7 +593,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   document.addEventListener('webkitfullscreenchange', onBrowserFullscreenChange);
   document.getElementById('btn-reader-fullscreen').addEventListener('click', () => toggleBrowserFullscreen());
 
-  // Gesture Touch: Pinch-to-zoom, Swipe giro pagina, Tap zone laterali/centrale
+  // Touch Gestures: Pinch-to-zoom, Page turn swipe, Lateral/Center tap zones
   let touchSwipeStart = null;
   let touchSwipeMulti = false;
   let lastTouchEndTime = 0;

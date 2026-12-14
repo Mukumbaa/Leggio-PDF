@@ -97,7 +97,7 @@ export async function refreshLibraryData() {
 
 async function createDemoScore() {
   if (!window.PDFLib) {
-    showToast('Libreria PDF non disponibile offline');
+    showToast('PDF library unavailable offline');
     return;
   }
   try {
@@ -106,8 +106,8 @@ async function createDemoScore() {
     const fontBold = await doc.embedFont(StandardFonts.TimesRomanBold);
     const fontItalic = await doc.embedFont(StandardFonts.TimesRomanItalic);
     const titles = [
-      { title: 'Estudio en Mi Menor (Pagina 1)', sub: 'Francisco Tarrega — Trascrizione per Chitarra Classica' },
-      { title: 'Estudio en Mi Menor (Pagina 2)', sub: 'Sezione Centrale — Arpeggio p - i - m - a' }
+      { title: 'Estudio en Mi Menor (Page 1)', sub: 'Francisco Tarrega — Classical Guitar Transcription' },
+      { title: 'Estudio en Mi Menor (Page 2)', sub: 'Middle Section — Arpeggio p - i - m - a' }
     ];
 
     for (let p = 0; p < 2; p++) {
@@ -137,12 +137,12 @@ async function createDemoScore() {
     }
 
     const bytes = await doc.save();
-    const folderId = await ensureFolderByName('Repertorio di Prova');
+    const folderId = await ensureFolderByName('Sample Repertoire');
     await dbPut('scores', {
       id: 'score_demo_' + Date.now(),
       title: 'Estudio en Mi Menor (Demo)',
       fileName: 'Estudio-en-Mi-Menor-Demo.pdf',
-      relativePath: 'Repertorio di Prova/Estudio-en-Mi-Menor-Demo.pdf',
+      relativePath: 'Sample Repertoire/Estudio-en-Mi-Menor-Demo.pdf',
       folderId,
       data: bytes.buffer,
       lastPage: 1,
@@ -150,11 +150,47 @@ async function createDemoScore() {
       updatedAt: Date.now()
     });
     await refreshLibraryData();
-    showToast('Spartito di prova aggiunto');
+    showToast('Sample score added');
   } catch (err) {
-    console.error('Errore creazione demo:', err);
-    showToast('Impossibile creare lo spartito di prova');
+    console.error('Error creating demo score:', err);
+    showToast('Unable to create sample score');
   }
+}
+
+const yieldToUI = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function updateImportProgress({ title, subtitle, pct, currentFile, counter, newCount, updCount, dbStatus }) {
+  const overlay = document.getElementById('import-progress-overlay');
+  if (!overlay) return;
+  overlay.style.display = 'flex';
+
+  if (title !== undefined) document.getElementById('import-progress-title').textContent = title;
+  if (subtitle !== undefined) document.getElementById('import-progress-subtitle').textContent = subtitle;
+  if (pct !== undefined) {
+    const clamped = Math.min(100, Math.max(0, Math.round(pct)));
+    document.getElementById('import-progress-pct').textContent = `${clamped}%`;
+    document.getElementById('import-progress-bar').style.width = `${clamped}%`;
+  }
+  if (currentFile !== undefined) document.getElementById('import-progress-current-file').textContent = currentFile;
+  if (counter !== undefined) document.getElementById('import-progress-counter').textContent = counter;
+  if (newCount !== undefined) document.getElementById('stat-imp-new').textContent = newCount;
+  if (updCount !== undefined) document.getElementById('stat-imp-upd').textContent = updCount;
+
+  const dbWrap = document.getElementById('stat-imp-db-wrap');
+  const dbSep = document.getElementById('stat-imp-db-sep');
+  if (dbStatus) {
+    dbWrap.style.display = 'inline';
+    dbSep.style.display = 'inline';
+    document.getElementById('stat-imp-db').textContent = dbStatus;
+  } else if (dbStatus === null) {
+    dbWrap.style.display = 'none';
+    dbSep.style.display = 'none';
+  }
+}
+
+function hideImportProgress() {
+  const overlay = document.getElementById('import-progress-overlay');
+  if (overlay) overlay.style.display = 'none';
 }
 
 async function handleImportedFileList(fileList, isFolderImport) {
@@ -165,96 +201,172 @@ async function handleImportedFileList(fileList, isFolderImport) {
   const jsonCandidates = files.filter(
     (f) => f.name.toLowerCase().endsWith('.json') && normalizeText(f.name).includes('leggio-db')
   );
+
+  if (!pdfFiles.length && !jsonCandidates.length) {
+    showToast('No PDFs found in selection');
+    return;
+  }
+
   let addedCount = 0;
   let updatedCount = 0;
+  const hasDb = jsonCandidates.length > 0;
+  const pdfWeight = hasDb ? 75 : 90;
 
-  for (const file of pdfFiles) {
-    try {
-      const arrayBuf = await file.arrayBuffer();
-      const relPath = file.webkitRelativePath || file.name;
-      let folderId = null;
+  updateImportProgress({
+    title: isFolderImport ? 'Importing Folder...' : 'Loading PDFs...',
+    subtitle: 'Reading and saving scores to offline library',
+    pct: 2,
+    currentFile: pdfFiles[0] ? pdfFiles[0].name : 'leggio-db.json',
+    counter: `0 / ${pdfFiles.length}`,
+    newCount: 0,
+    updCount: 0,
+    dbStatus: hasDb ? 'Detected (pending)' : null
+  });
+  await yieldToUI();
 
-      if (isFolderImport && file.webkitRelativePath) {
-        const parts = file.webkitRelativePath.split('/').filter(Boolean);
-        if (parts.length >= 3) folderId = await ensureFolderByName(parts[parts.length - 2]);
-        else if (parts.length === 2) folderId = await ensureFolderByName(parts[0]);
-      } else if (
-        state.activeFilter &&
-        !['all', 'favorites', 'uncategorized', 'setlists'].includes(state.activeFilter) &&
-        !state.activeFilter.startsWith('setlist:')
-      ) {
-        folderId = state.activeFilter;
-      }
+  try {
+    for (let i = 0; i < pdfFiles.length; i++) {
+      const file = pdfFiles[i];
+      updateImportProgress({
+        pct: ((i + 0.5) / Math.max(1, pdfFiles.length)) * pdfWeight,
+        currentFile: file.name,
+        counter: `${i + 1} / ${pdfFiles.length}`,
+        newCount: addedCount,
+        updCount: updatedCount
+      });
+      await yieldToUI();
 
-      const cleanTitle = file.name.replace(/\.pdf$/i, '').trim();
-      const normFileName = normalizeText(file.name);
-      const existing = state.scores.find(
-        (s) => (relPath && s.relativePath === relPath) || normalizeText(s.fileName) === normFileName
-      );
-
-      if (existing) {
-        existing.data = arrayBuf;
-        existing.fileName = file.name;
-        existing.relativePath = relPath;
-        if (folderId) existing.folderId = folderId;
-        existing.updatedAt = Date.now();
-        await dbPut('scores', existing);
-        state.pdfCache.delete(existing.id);
-        evictScoreFromPageRenderCache(existing.id);
-        updatedCount++;
-      } else {
-        const newScore = {
-          id: 'score_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-          title: cleanTitle,
-          fileName: file.name,
-          relativePath: relPath,
-          folderId,
-          data: arrayBuf,
-          lastPage: 1,
-          bookmarks: [],
-          updatedAt: Date.now()
-        };
-        await dbPut('scores', newScore);
-        state.scores.push(newScore);
-        addedCount++;
-      }
-    } catch (err) {
-      console.error('Errore importazione PDF:', file.name, err);
-    }
-  }
-
-  await refreshLibraryData();
-
-  let restoredFromJson = false;
-  if (jsonCandidates.length > 0) {
-    let newestPayload = null;
-    let newestTimestamp = -1;
-    for (const jf of jsonCandidates) {
       try {
-        const parsed = JSON.parse(await jf.text());
-        if (parsed && parsed.app === 'LeggioPDF') {
-          const ts = parsed.exportedAt ? Date.parse(parsed.exportedAt) : jf.lastModified || 0;
-          if (ts >= newestTimestamp) {
-            newestTimestamp = ts;
-            newestPayload = parsed;
-          }
-        }
-      } catch (err) {}
-    }
-    if (newestPayload) {
-      await applyLightweightDbPayload(newestPayload);
-      await refreshLibraryData();
-      restoredFromJson = true;
-    }
-  }
+        const arrayBuf = await file.arrayBuffer();
+        const relPath = file.webkitRelativePath || file.name;
+        let folderId = null;
 
-  if (addedCount > 0 || updatedCount > 0 || restoredFromJson) {
-    let msg = `${addedCount} nuovi PDF importati`;
-    if (updatedCount > 0) msg += `, ${updatedCount} aggiornati`;
-    if (restoredFromJson) msg += ' • Note e preferiti sincronizzati';
-    showToast(msg);
-  } else {
-    showToast('Nessun PDF trovato nella selezione');
+        if (isFolderImport && file.webkitRelativePath) {
+          const parts = file.webkitRelativePath.split('/').filter(Boolean);
+          if (parts.length >= 3) folderId = await ensureFolderByName(parts[parts.length - 2]);
+          else if (parts.length === 2) folderId = await ensureFolderByName(parts[0]);
+        } else if (
+          state.activeFilter &&
+          !['all', 'favorites', 'uncategorized', 'setlists'].includes(state.activeFilter) &&
+          !state.activeFilter.startsWith('setlist:')
+        ) {
+          folderId = state.activeFilter;
+        }
+
+        const cleanTitle = file.name.replace(/\.pdf$/i, '').trim();
+        const normFileName = normalizeText(file.name);
+        const existing = state.scores.find(
+          (s) => (relPath && s.relativePath === relPath) || normalizeText(s.fileName) === normFileName
+        );
+
+        if (existing) {
+          existing.data = arrayBuf;
+          existing.fileName = file.name;
+          existing.relativePath = relPath;
+          if (folderId) existing.folderId = folderId;
+          existing.updatedAt = Date.now();
+          await dbPut('scores', existing);
+          state.pdfCache.delete(existing.id);
+          evictScoreFromPageRenderCache(existing.id);
+          updatedCount++;
+        } else {
+          const newScore = {
+            id: 'score_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+            title: cleanTitle,
+            fileName: file.name,
+            relativePath: relPath,
+            folderId,
+            data: arrayBuf,
+            lastPage: 1,
+            bookmarks: [],
+            updatedAt: Date.now()
+          };
+          await dbPut('scores', newScore);
+          state.scores.push(newScore);
+          addedCount++;
+        }
+      } catch (err) {
+        console.error('Error importing PDF:', file.name, err);
+      }
+    }
+
+    updateImportProgress({
+      subtitle: 'Indexing library and folders...',
+      pct: hasDb ? 78 : 94,
+      currentFile: 'Updating library index...',
+      newCount: addedCount,
+      updCount: updatedCount
+    });
+    await yieldToUI();
+    await refreshLibraryData();
+
+    let restoredFromJson = false;
+    let syncedSetlistsCount = 0;
+
+    if (hasDb) {
+      updateImportProgress({
+        title: 'Syncing Database...',
+        subtitle: 'Restoring annotations, favorites & concert setlists',
+        pct: 82,
+        currentFile: 'Reading leggio-db.json...',
+        dbStatus: 'In progress...'
+      });
+      await yieldToUI();
+
+      let newestPayload = null;
+      let newestTimestamp = -1;
+      for (const jf of jsonCandidates) {
+        try {
+          const parsed = JSON.parse(await jf.text());
+          if (parsed && parsed.app === 'LeggioPDF') {
+            const ts = parsed.exportedAt ? Date.parse(parsed.exportedAt) : jf.lastModified || 0;
+            if (ts >= newestTimestamp) {
+              newestTimestamp = ts;
+              newestPayload = parsed;
+            }
+          }
+        } catch (err) {}
+      }
+
+      if (newestPayload) {
+        const stats = await applyLightweightDbPayload(newestPayload, async ({ done, total, label }) => {
+          const syncPct = 82 + (done / Math.max(1, total)) * 15;
+          updateImportProgress({
+            pct: syncPct,
+            currentFile: label,
+            counter: `${done} / ${total}`,
+            dbStatus: `${Math.round((done / Math.max(1, total)) * 100)}%`
+          });
+          await yieldToUI();
+        });
+
+        syncedSetlistsCount = stats.syncedSetlists || 0;
+        await refreshLibraryData();
+        restoredFromJson = true;
+      }
+    }
+
+    updateImportProgress({
+      title: 'Import Complete',
+      subtitle: 'All files processed',
+      pct: 100,
+      currentFile: 'Done',
+      newCount: addedCount,
+      updCount: updatedCount,
+      dbStatus: restoredFromJson ? `Done (${syncedSetlistsCount} setlists)` : hasDb ? 'Skipped' : null
+    });
+    await new Promise((resolve) => setTimeout(resolve, 450));
+
+    if (addedCount > 0 || updatedCount > 0 || restoredFromJson) {
+      let msg = `${addedCount} new ${addedCount === 1 ? 'PDF' : 'PDFs'} imported`;
+      if (updatedCount > 0) msg += `, ${updatedCount} updated`;
+      if (restoredFromJson) msg += ` • Notes & ${syncedSetlistsCount} setlists synced`;
+      showToast(msg);
+    } else {
+      showToast('No PDFs found in selection');
+    }
+  } finally {
+    hideImportProgress();
   }
 }
 
@@ -270,8 +382,8 @@ export function renderLibraryUI() {
   if (state.activeSetlist || state.currentScore) {
     resumeBtn.style.display = 'block';
     resumeBtn.textContent = state.activeSetlist
-      ? `Torna a: ${state.activeSetlist.name}`
-      : `Torna a: ${state.currentScore.title}`;
+      ? `Resume: ${state.activeSetlist.name}`
+      : `Resume: ${state.currentScore.title}`;
   } else {
     resumeBtn.style.display = 'none';
   }
@@ -284,7 +396,7 @@ export function renderLibraryUI() {
 
   const setlistsSidebarEl = document.getElementById('custom-setlists-list');
   if (!state.setlists.length) {
-    setlistsSidebarEl.innerHTML = `<div class="px-3 py-1.5 text-[11px]" style="color: var(--text-muted)">Nessuna scaletta creata</div>`;
+    setlistsSidebarEl.innerHTML = `<div class="px-3 py-1.5 text-[11px]" style="color: var(--text-muted)">No setlists created</div>`;
   } else {
     setlistsSidebarEl.innerHTML = state.setlists
       .map((sl) => {
@@ -305,7 +417,7 @@ export function renderLibraryUI() {
 
   const foldersSidebarEl = document.getElementById('custom-folders-list');
   if (!state.folders.length) {
-    foldersSidebarEl.innerHTML = `<div class="px-3 py-1.5 text-[11px]" style="color: var(--text-muted)">Nessuna cartella</div>`;
+    foldersSidebarEl.innerHTML = `<div class="px-3 py-1.5 text-[11px]" style="color: var(--text-muted)">No folders</div>`;
   } else {
     foldersSidebarEl.innerHTML = state.folders
       .map((f) => {
@@ -335,8 +447,8 @@ export function renderLibraryUI() {
   setlistActions.style.display = 'none';
 
   if (state.activeFilter === 'setlists') {
-    titleEl.textContent = 'Scalette Concerto';
-    subEl.textContent = `${state.setlists.length} scalette salvate`;
+    titleEl.textContent = 'Concert Setlists';
+    subEl.textContent = `${state.setlists.length} saved ${state.setlists.length === 1 ? 'setlist' : 'setlists'}`;
     setlistActions.style.display = 'flex';
     renderSetlistsOverview(contentArea);
     return;
@@ -350,7 +462,7 @@ export function renderLibraryUI() {
       return;
     }
     titleEl.textContent = sl.name;
-    subEl.textContent = `${countSetlistVirtualPages(sl)} pagine totali da ${(sl.items || []).length} sezioni`;
+    subEl.textContent = `${countSetlistVirtualPages(sl)} total pages from ${(sl.items || []).length} sections`;
     renderSetlistDetailView(contentArea, sl);
     return;
   }
@@ -359,10 +471,10 @@ export function renderLibraryUI() {
   let filtered = state.scores.slice();
 
   if (state.activeFilter === 'favorites') {
-    titleEl.textContent = 'Con pagine preferite';
+    titleEl.textContent = 'With favorite pages';
     filtered = filtered.filter((s) => (s.bookmarks || []).length > 0);
   } else if (state.activeFilter === 'uncategorized') {
-    titleEl.textContent = 'Senza cartella';
+    titleEl.textContent = 'Uncategorized';
     filtered = filtered.filter((s) => !s.folderId);
   } else if (state.activeFilter !== 'all') {
     const folder = state.folders.find((f) => f.id === state.activeFilter);
@@ -372,10 +484,10 @@ export function renderLibraryUI() {
       filtered = filtered.filter((s) => s.folderId === folder.id);
     } else {
       state.activeFilter = 'all';
-      titleEl.textContent = 'Tutti gli spartiti';
+      titleEl.textContent = 'All scores';
     }
   } else {
-    titleEl.textContent = 'Tutti gli spartiti';
+    titleEl.textContent = 'All scores';
   }
 
   if (q) {
@@ -385,11 +497,11 @@ export function renderLibraryUI() {
     });
   }
 
-  subEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'spartito' : 'spartiti'}`;
+  subEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'score' : 'scores'}`;
 
   if (!filtered.length) {
-    contentArea.innerHTML = `<div class="rounded-2xl border p-8 text-center mono-surface"><div class="text-sm font-bold">Nessuno spartito trovato</div><p class="text-xs mt-1.5 max-w-md mx-auto" style="color: var(--text-muted)">${
-      q ? 'Prova a modificare il termine di ricerca.' : 'Usa "Importa Cartella" o "Carica PDF" in alto per aggiungere i tuoi spartiti.'
+    contentArea.innerHTML = `<div class="rounded-2xl border p-8 text-center mono-surface"><div class="text-sm font-bold">No scores found</div><p class="text-xs mt-1.5 max-w-md mx-auto" style="color: var(--text-muted)">${
+      q ? 'Try changing your search term.' : 'Use "Import Folder" or "Load PDF" at the top to add your sheet music.'
     }</p></div>`;
     return;
   }
@@ -408,7 +520,7 @@ export function renderLibraryUI() {
     }
     const uncategorizedScores = filtered.filter((s) => !s.folderId);
     if (uncategorizedScores.length > 0) {
-      html += `<section class="space-y-3"><div class="flex items-center gap-2 py-1.5 px-2"><h3 class="text-sm font-bold uppercase tracking-wider" style="color: var(--text-muted)">Senza cartella</h3><span class="text-xs px-2 py-0.5 rounded-full mono-subtle">${uncategorizedScores.length}</span></div>${renderScoreCardsGrid(uncategorizedScores)}</section>`;
+      html += `<section class="space-y-3"><div class="flex items-center gap-2 py-1.5 px-2"><h3 class="text-sm font-bold uppercase tracking-wider" style="color: var(--text-muted)">Uncategorized</h3><span class="text-xs px-2 py-0.5 rounded-full mono-subtle">${uncategorizedScores.length}</span></div>${renderScoreCardsGrid(uncategorizedScores)}</section>`;
     }
     contentArea.innerHTML = html;
     contentArea.querySelectorAll('[data-toggle-collapse]').forEach((btn) => {
@@ -428,7 +540,7 @@ export function renderLibraryUI() {
 
 function renderScoreCardsGrid(scoresList) {
   const folderOptionsHtml = (selectedId) => {
-    let opts = `<option value="" ${!selectedId ? 'selected' : ''}>Senza cartella</option>`;
+    let opts = `<option value="" ${!selectedId ? 'selected' : ''}>Uncategorized</option>`;
     for (const f of state.folders) {
       opts += `<option value="${f.id}" ${selectedId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`;
     }
@@ -443,18 +555,18 @@ function renderScoreCardsGrid(scoresList) {
         <button type="button" data-open-score="${sc.id}" class="text-left flex-1 min-w-0 group">
           <h4 class="text-sm font-bold leading-snug line-clamp-2 group-hover:underline">${escapeHtml(sc.title)}</h4>
           <div class="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]" style="color: var(--text-muted)">
-            <span>Ultima pag. ${sc.lastPage || 1}</span>${bmCount > 0 ? `<span>&bull; &#9733; ${bmCount} preferite</span>` : ''}
+            <span>Last page ${sc.lastPage || 1}</span>${bmCount > 0 ? `<span>&bull; &#9733; ${bmCount} ${bmCount === 1 ? 'favorite' : 'favorites'}</span>` : ''}
           </div>
         </button>
-        <button type="button" data-delete-score="${sc.id}" class="mono-btn p-1.5 rounded-lg text-xs shrink-0" title="Elimina spartito">
+        <button type="button" data-delete-score="${sc.id}" class="mono-btn p-1.5 rounded-lg text-xs shrink-0" title="Delete score">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg>
         </button>
       </div>
       <div class="pt-2.5 border-t flex items-center justify-between gap-2" style="border-color: var(--border-line)">
-        <select data-move-score="${sc.id}" aria-label="Sposta in cartella" class="text-[11px] px-2 py-1.5 rounded-lg border max-w-[145px] truncate focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)">${folderOptionsHtml(sc.folderId)}</select>
+        <select data-move-score="${sc.id}" aria-label="Move to folder" class="text-[11px] px-2 py-1.5 rounded-lg border max-w-[145px] truncate focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)">${folderOptionsHtml(sc.folderId)}</select>
         <div class="flex items-center gap-1.5">
-          <button type="button" data-add-score-setlist="${sc.id}" class="mono-btn px-2.5 py-1.5 rounded-lg text-[11px] font-semibold" title="Aggiungi a una Scaletta">+ Scaletta</button>
-          <button type="button" data-open-score="${sc.id}" class="mono-btn-solid px-3 py-1.5 rounded-lg text-xs font-semibold">Apri</button>
+          <button type="button" data-add-score-setlist="${sc.id}" class="mono-btn px-2.5 py-1.5 rounded-lg text-[11px] font-semibold" title="Add to a Setlist">+ Setlist</button>
+          <button type="button" data-open-score="${sc.id}" class="mono-btn-solid px-3 py-1.5 rounded-lg text-xs font-semibold">Open</button>
         </div>
       </div>
     </article>`;
@@ -479,7 +591,7 @@ function bindScoreCardsEvents() {
       markBackupDirty(true);
       await autoSyncDirectoryIfConnected();
       await refreshLibraryData();
-      showToast('Spartito spostato');
+      showToast('Score moved');
     });
   });
   document.querySelectorAll('[data-drag-score]').forEach((card) =>
@@ -489,7 +601,7 @@ function bindScoreCardsEvents() {
     btn.addEventListener('click', () => {
       const sc = state.scores.find((s) => s.id === btn.dataset.deleteScore);
       if (!sc) return;
-      openConfirmModal(`Elimina "${sc.title}"`, 'Vuoi rimuovere questo spartito dall’archivio del browser?', async () => {
+      openConfirmModal(`Delete "${sc.title}"`, 'Remove this score from your browser library?', async () => {
         await dbDelete('scores', sc.id);
         state.pdfCache.delete(sc.id);
         evictScoreFromPageRenderCache(sc.id);
@@ -500,7 +612,7 @@ function bindScoreCardsEvents() {
         markBackupDirty(true);
         await autoSyncDirectoryIfConnected();
         await refreshLibraryData();
-        showToast('Spartito eliminato');
+        showToast('Score deleted');
       });
     });
   });
@@ -524,7 +636,7 @@ function bindFolderDropTargets() {
       markBackupDirty(true);
       await autoSyncDirectoryIfConnected();
       await refreshLibraryData();
-      showToast('Spartito spostato nella cartella');
+      showToast('Score moved to folder');
     });
   });
 }
@@ -557,8 +669,8 @@ export function initLibrary() {
 
   document.getElementById('btn-new-folder').addEventListener('click', () => {
     openPromptModal(
-      'Nuova Cartella',
-      'Inserisci il nome della cartella (es. Bach, Tarrega, Studi, Concerti)',
+      'New Folder',
+      'Enter folder name (e.g. Bach, Tarrega, Studies, Concerts)',
       '',
       async (val) => {
         const name = String(val || '').trim();
@@ -567,7 +679,7 @@ export function initLibrary() {
         markBackupDirty(true);
         await autoSyncDirectoryIfConnected();
         await refreshLibraryData();
-        showToast(`Cartella "${name}" creata`);
+        showToast(`Folder "${name}" created`);
       }
     );
   });
@@ -575,7 +687,7 @@ export function initLibrary() {
   document.getElementById('btn-rename-current-folder').addEventListener('click', () => {
     const folder = state.folders.find((f) => f.id === state.activeFilter);
     if (!folder) return;
-    openPromptModal('Rinomina Cartella', 'Modifica il nome della cartella', folder.name, async (val) => {
+    openPromptModal('Rename Folder', 'Edit folder name', folder.name, async (val) => {
       const name = String(val || '').trim();
       if (!name || name === folder.name) return;
       folder.name = name;
@@ -583,7 +695,7 @@ export function initLibrary() {
       markBackupDirty(true);
       await autoSyncDirectoryIfConnected();
       await refreshLibraryData();
-      showToast('Cartella rinominata');
+      showToast('Folder renamed');
     });
   });
 
@@ -591,8 +703,8 @@ export function initLibrary() {
     const folder = state.folders.find((f) => f.id === state.activeFilter);
     if (!folder) return;
     openConfirmModal(
-      `Elimina "${folder.name}"`,
-      'La cartella verrà rimossa; gli spartiti contenuti passeranno in "Senza cartella".',
+      `Delete "${folder.name}"`,
+      'The folder will be removed; scores inside will move to "Uncategorized".',
       async () => {
         for (const sc of state.scores) {
           if (sc.folderId === folder.id) {
@@ -605,7 +717,7 @@ export function initLibrary() {
         markBackupDirty(true);
         await autoSyncDirectoryIfConnected();
         await refreshLibraryData();
-        showToast('Cartella eliminata');
+        showToast('Folder deleted');
       }
     );
   });
