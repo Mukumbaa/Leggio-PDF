@@ -35,6 +35,7 @@
     /* VARIABILI TEMA MONOCROMATICHE (BIANCO / NERO / SCALA DI GRIGI)        */
     /* ===================================================================== */
     :root {
+      color-scheme: light;
       --bg-app: #FAFAFA;
       --bg-surface: #FFFFFF;
       --bg-subtle: #F2F2F2;
@@ -52,6 +53,7 @@
     }
 
     html.dark {
+      color-scheme: dark;
       --bg-app: #0A0A0A;
       --bg-surface: #141414;
       --bg-subtle: #1F1F1F;
@@ -143,12 +145,14 @@
       top: 0;
       left: 0;
       right: 0;
-      height: 12px;
+      height: 11px;
       z-index: 45;
       pointer-events: none;
       background-color: var(--bg-surface);
+      -webkit-background-clip: text;
+      background-clip: text;
     }
-    /* Barre lettore & Modalità Palco Full Screen */
+
     body.stage-mode #ios-statusbar-strip {
       background-color: var(--stage-bg);
     }
@@ -170,7 +174,8 @@
     }
 
     body.stage-mode #stage-viewport {
-      margin-top: max(12px, var(--safe-top));
+      /* margin-top: max(12px, var(--safe-top)); */
+      padding-top: var(--safe-top);
       padding-bottom: var(--safe-bottom);
     }
 
@@ -245,7 +250,7 @@
   <section id="view-library" class="flex-1 flex flex-col h-full w-full overflow-hidden">
 
     <!-- Header Libreria -->
-    <header class="sticky top-0 mono-surface border-b px-4 sm:px-6 pt-[calc(0.75rem+var(--safe-top))] pb-3 flex flex-wrap items-center justify-between gap-3 z-20">
+    <header class="mono-surface border-b px-4 sm:px-6 pt-[calc(0.75rem+var(--safe-top))] pb-3 flex flex-wrap items-center justify-between gap-3 z-20">
       <div class="flex items-center gap-3">
         <button type="button" id="btn-toggle-sidebar" class="lg:hidden mono-btn p-2.5 rounded-lg" title="Mostra/Nascondi Cartelle">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -1049,6 +1054,17 @@
       // =====================================================================
       // TEMA MONOCROMATICO (CHIARO / SCURO)
       // =====================================================================
+        let stripRefreshRaf = null;
+      function refreshIosStatusBarStrip() {
+        const strip = document.getElementById('ios-statusbar-strip');
+        if (!strip) return;
+        if (stripRefreshRaf) cancelAnimationFrame(stripRefreshRaf);
+        strip.style.display = 'none';
+        stripRefreshRaf = requestAnimationFrame(() => {
+          strip.style.display = 'block';
+          stripRefreshRaf = null;
+        });
+      }
       function applyTheme(isDark) {
         document.documentElement.classList.toggle('dark', isDark);
         localStorage.setItem('leggio_theme', isDark ? 'dark' : 'light');
@@ -1061,6 +1077,8 @@
 
         const themeMeta = document.getElementById('meta-theme-color');
         if (themeMeta) themeMeta.setAttribute('content', isDark ? '#0A0A0A' : '#FAFAFA');
+
+        refreshIosStatusBarStrip();
       }
 
       document.getElementById('btn-theme-toggle-lib').addEventListener('click', () => {
@@ -2725,6 +2743,7 @@
       function setStageMode(enabled) {
         state.stageMode = enabled;
         document.body.classList.toggle('stage-mode', enabled);
+        refreshIosStatusBarStrip();
         const labelEl = document.getElementById('label-reader-fullscreen');
         if (labelEl) {
           labelEl.textContent = enabled || isBrowserFullscreen() ? 'Esci Full Screen' : 'Schermo Intero';
