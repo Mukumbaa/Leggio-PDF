@@ -795,7 +795,6 @@ export function initLibrary() {
     );
   });
 
-  document.getElementById('btn-add-demo-lib').addEventListener('click', createDemoScore);
 
   const inputImportFiles = document.getElementById('input-import-files');
   const inputImportFolder = document.getElementById('input-import-folder');
