@@ -29,8 +29,16 @@ export function showSelectionFloatingBar(bounds, item) {
   const isStamp = !!(item && item.type === 'stamp');
   document.getElementById('btn-sel-smaller').style.display = isStamp ? 'inline-flex' : 'none';
   document.getElementById('btn-sel-larger').style.display = isStamp ? 'inline-flex' : 'none';
+
+  const currentColor = ((item && item.color) || '#0A0A0A').toUpperCase();
+  document.querySelectorAll('.sel-ink-btn').forEach((btn) => {
+    const isMatch = (btn.dataset.selInk || '').toUpperCase() === currentColor;
+    btn.style.outline = isMatch ? '2px solid var(--text-primary)' : 'none';
+    btn.style.outlineOffset = '1.5px';
+  });
+
   selectionFloatingBar.style.display = 'flex';
-  selectionFloatingBar.style.left = `${Math.min(isStamp ? 52 : 68, Math.max(2, bounds.minX * 100))}%`;
+  selectionFloatingBar.style.left = `${Math.min(isStamp ? 40 : 54, Math.max(2, bounds.minX * 100))}%`;
   const topPct = bounds.minY > 0.12 ? (bounds.minY - 0.075) * 100 : (bounds.maxY + 0.02) * 100;
   selectionFloatingBar.style.top = `${Math.min(88, Math.max(2, topPct))}%`;
 }
@@ -244,7 +252,29 @@ export function initAnnotations({ getCurrentPageContext }) {
       });
     });
   });
+  async function applyColorToSelection(color) {
+    if (state.selectedIndex < 0 || !state.strokes[state.selectedIndex]) return;
+    const item = state.strokes[state.selectedIndex];
+    item.color = color;
+    showSelectionFloatingBar(getItemBounds(item), item);
+    redrawAnnotations();
+    await saveCurrentPageAnnotations();
+  }
 
+  document.querySelectorAll('.sel-ink-btn').forEach((btn) => {
+    btn.addEventListener('click', () => applyColorToSelection(btn.dataset.selInk));
+  });
+
+  document.querySelectorAll('.ink-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      state.strokeColor = btn.dataset.ink;
+      document.querySelectorAll('.ink-btn').forEach((b) => {
+        b.style.outline = b === btn ? '2px solid var(--text-primary)' : 'none';
+        b.style.outlineOffset = '2px';
+      });
+      await applyColorToSelection(btn.dataset.ink);
+    });
+  });
   document.querySelectorAll('.stamp-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.activeStamp = state.activeStamp === btn.dataset.stamp ? null : btn.dataset.stamp;
