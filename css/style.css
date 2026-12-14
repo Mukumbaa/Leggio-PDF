@@ -20,6 +20,7 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 
 html, body {
   margin: 0; padding: 0; width: 100%; height: 100dvh; overflow: hidden;
+  overscroll-behavior: none;
   background-color: var(--bg-app); color: var(--text-primary);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   touch-action: manipulation; transition: background-color 0.2s ease, color 0.2s ease;
@@ -56,7 +57,12 @@ body.stage-mode .top-reader-bar,
 body.stage-mode .bottom-reader-bar,
 body.stage-mode .annotation-palette { display: none !important; }
 
-#stage-viewport { background-color: var(--stage-bg); display: flex; -webkit-overflow-scrolling: touch; }
+#stage-viewport {
+  background-color: var(--stage-bg);
+  display: flex;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: none;
+}
 body.stage-mode #stage-viewport { padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
 
 #sheet-wrapper {

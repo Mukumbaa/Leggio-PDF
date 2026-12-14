@@ -165,25 +165,51 @@ export function initAnnotations({ getCurrentPageContext }) {
   const btnReaderDraw = document.getElementById('btn-reader-draw');
   const btnPencilOnly = document.getElementById('btn-pencil-only');
 
-  window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'pen') isStylusActive = true; }, true);
-  window.addEventListener('pointerup', (e) => { if (e.pointerType === 'pen') isStylusActive = false; }, true);
-  window.addEventListener('pointercancel', (e) => { if (e.pointerType === 'pen') isStylusActive = false; }, true);
+  function hasStylusTouch(e) {
+    if (isStylusActive) return true;
+    for (const list of [e.touches, e.changedTouches]) {
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].touchType === 'stylus') return true;
+      }
+    }
+    return false;
+  }
+
+  window.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'pen') {
+      isStylusActive = true;
+      if (state.drawMode) drawCanvas.style.touchAction = 'none';
+    }
+  }, true);
+
+  function resetStylusState(e) {
+    if (!e || e.pointerType === 'pen' || !hasStylusTouch(e)) {
+      isStylusActive = false;
+      syncDrawCanvasTouchPolicy();
+    }
+  }
+  window.addEventListener('pointerup', resetStylusState, true);
+  window.addEventListener('pointercancel', resetStylusState, true);
 
   function onDrawCanvasTouch(e) {
     if (!state.drawMode) return;
     if (!state.pencilOnly) {
       e.preventDefault();
+      e.stopPropagation();
       return;
     }
-    for (let i = 0; i < e.touches.length; i++) {
-      if (e.touches[i].touchType === 'stylus' || isStylusActive) {
-        e.preventDefault();
-        return;
-      }
+    if (hasStylusTouch(e)) {
+      isStylusActive = true;
+      drawCanvas.style.touchAction = 'none';
+      e.preventDefault();
+      e.stopPropagation();
     }
   }
   drawCanvas.addEventListener('touchstart', onDrawCanvasTouch, { passive: false });
   drawCanvas.addEventListener('touchmove', onDrawCanvasTouch, { passive: false });
+  drawCanvas.addEventListener('touchend', resetStylusState, { passive: true });
+  drawCanvas.addEventListener('touchcancel', resetStylusState, { passive: true });
 
   btnReaderDraw.addEventListener('click', () => {
     state.drawMode = !state.drawMode;
@@ -243,15 +269,6 @@ export function initAnnotations({ getCurrentPageContext }) {
     });
   });
 
-  document.querySelectorAll('.ink-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.strokeColor = btn.dataset.ink;
-      document.querySelectorAll('.ink-btn').forEach((b) => {
-        b.style.outline = b === btn ? '2px solid var(--text-primary)' : 'none';
-        b.style.outlineOffset = '2px';
-      });
-    });
-  });
   async function applyColorToSelection(color) {
     if (state.selectedIndex < 0 || !state.strokes[state.selectedIndex]) return;
     const item = state.strokes[state.selectedIndex];
