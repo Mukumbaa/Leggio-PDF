@@ -7,7 +7,7 @@
   <meta id="meta-theme-color" name="theme-color" content="#FAFAFA" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Leggio PDF" />
-  <title>Leggio PDF</title>
+  <title>Leggio PDF — Sheet Music Reader &amp; Concert Setlists</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
@@ -17,6 +17,43 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./css/style.css" />
+  <style>
+/* High-contrast circular counter badge inside Setlists button */
+    #btn-nav-setlists #header-setlists-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      min-width: 18px;
+      height: 18px;
+      padding: 1px 4px 0 4px;
+      border-radius: 9999px;
+      background-color: var(--text-primary);
+      color: var(--bg-surface);
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    #btn-nav-setlists.mono-btn-solid #header-setlists-count {
+      background-color: var(--bg-surface);
+      color: var(--text-primary);
+    }
+
+    /* High-visibility unsaved changes indicator on Backup button */
+    #backup-unsaved-dot {
+      position: absolute;
+      top: -3px;
+      right: -3px;
+      width: 10px;
+      height: 10px;
+      border-radius: 9999px;
+      background-color: #DC2626;
+      border: 2px solid var(--bg-surface);
+      box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.35);
+    }
+  </style>
 </head>
 <body class="antialiased">
   <div id="ios-statusbar-strip" aria-hidden="true"></div>
@@ -35,6 +72,7 @@
         </div>
         <div>
           <h1 class="text-base sm:text-lg font-bold tracking-tight leading-none">Leggio PDF</h1>
+          <p class="text-xs mt-1 hidden sm:block" style="color: var(--text-muted)">Offline Archive &amp; Concert Setlists</p>
         </div>
       </div>
 
@@ -48,13 +86,13 @@
         <button type="button" id="btn-nav-setlists" data-filter="setlists" class="nav-folder-btn mono-btn px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Manage Concert Setlists">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z" /></svg>
           <span class="hidden sm:inline">Setlists</span>
-          <span id="header-setlists-count" class="text-[11px] font-bold px-1.5 py-0.2 rounded-full mono-subtle">0</span>
+          <span id="header-setlists-count" class="text-[11px] font-bold px-1.5 py-1.5 rounded-full">0</span>
         </button>
 
         <button type="button" id="btn-open-backup-modal" class="mono-btn px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 relative" title="Sync and Backup">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125" /></svg>
           <span class="hidden sm:inline">Backup</span>
-          <span id="backup-unsaved-dot" style="display: none;" class="w-2 h-2 rounded-full bg-neutral-900 dark:bg-white"></span>
+          <span id="backup-unsaved-dot" style="display: none;" aria-label="Unsaved changes"></span>
         </button>
 
         <button type="button" id="btn-trigger-import-folder" class="mono-btn px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Import an entire folder of PDFs (preserves subfolder names)">
@@ -166,6 +204,7 @@
       <div class="flex items-center gap-2 min-w-0">
         <button type="button" id="btn-back-library" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0" title="Back to Library">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" /></svg>
+          <span>Library</span>
         </button>
 
         <div class="min-w-0 pl-1">
@@ -199,6 +238,7 @@
 
         <button type="button" id="btn-reader-export-pdf" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium hidden sm:flex items-center gap-1.5" title="Export PDF with embedded annotations">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>
+          <span>PDF</span>
         </button>
 
         <button type="button" id="btn-reader-pedal" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5" title="Test Bluetooth Pedal">
@@ -208,10 +248,12 @@
 
         <button type="button" id="btn-reader-draw" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5" title="Pen &amp; Annotations">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" /></svg>
+          <span class="hidden sm:inline">Annotate</span>
         </button>
 
         <button type="button" id="btn-reader-fullscreen" class="mono-btn-solid px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Stage Full Screen">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" /></svg>
+          <span id="label-reader-fullscreen" class="hidden sm:inline">Full Screen</span>
         </button>
 
         <button type="button" id="btn-theme-toggle-reader" class="mono-btn p-2 rounded-lg" title="Toggle Light / Dark Theme">
