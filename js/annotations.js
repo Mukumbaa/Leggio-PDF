@@ -6,6 +6,15 @@ import { autoSyncDirectoryIfConnected } from './backup.js';
 let getCurrentPageContextFn = null;
 let isStylusActive = false;
 
+const CIRCLED_STRINGS = {
+  '①': '1',
+  '②': '2',
+  '③': '3',
+  '④': '4',
+  '⑤': '5',
+  '⑥': '6'
+};
+
 export function syncDrawCanvasTouchPolicy() {
   const drawCanvas = document.getElementById('draw-canvas');
   if (!state.drawMode) {
@@ -101,11 +110,31 @@ export function redrawAnnotations() {
     drawCtx.save();
     if (item.type === 'stamp') {
       const basePx = item.fontSize || 16;
-      drawCtx.font = `bold ${Math.max(10, Math.round(basePx * scaleFactor))}px Georgia, serif`;
-      drawCtx.fillStyle = item.color || '#0A0A0A';
-      drawCtx.textAlign = 'center';
-      drawCtx.textBaseline = 'middle';
-      drawCtx.fillText(item.text, item.x * w, item.y * h);
+      const sz = Math.max(10, Math.round(basePx * scaleFactor));
+      const cx = item.x * w;
+      const cy = item.y * h;
+      const stringDigit = CIRCLED_STRINGS[item.text];
+
+      if (stringDigit) {
+        const r = sz * 0.52;
+        drawCtx.strokeStyle = item.color || '#0A0A0A';
+        drawCtx.lineWidth = Math.max(1.2, sz * 0.09);
+        drawCtx.beginPath();
+        drawCtx.arc(cx, cy, r, 0, Math.PI * 2);
+        drawCtx.stroke();
+
+        drawCtx.font = `bold ${Math.max(8, Math.round(sz * 0.72))}px Inter, sans-serif`;
+        drawCtx.fillStyle = item.color || '#0A0A0A';
+        drawCtx.textAlign = 'center';
+        drawCtx.textBaseline = 'middle';
+        drawCtx.fillText(stringDigit, cx, cy + 0.5);
+      } else {
+        drawCtx.font = `bold ${sz}px Georgia, serif`;
+        drawCtx.fillStyle = item.color || '#0A0A0A';
+        drawCtx.textAlign = 'center';
+        drawCtx.textBaseline = 'middle';
+        drawCtx.fillText(item.text, cx, cy);
+      }
     } else {
       const pts = item.points || [];
       if (pts.length > 0) {
@@ -540,13 +569,37 @@ export function initAnnotations({ getCurrentPageContext }) {
           );
           if (item.type === 'stamp') {
             const sz = (item.fontSize || 16) * (width / 800);
-            copiedPage.drawText(item.text, {
-              x: item.x * width - sz * 0.3,
-              y: height - item.y * height - sz * 0.3,
-              size: sz,
-              font: stampFont,
-              color: col
-            });
+            const cx = item.x * width;
+            const cy = height - item.y * height;
+            const stringDigit = CIRCLED_STRINGS[item.text];
+
+            if (stringDigit) {
+              const r = sz * 0.52;
+              copiedPage.drawCircle({
+                x: cx,
+                y: cy,
+                size: r,
+                borderColor: col,
+                borderWidth: Math.max(0.8, sz * 0.08)
+              });
+              const innerSz = sz * 0.72;
+              const textW = stampFont.widthOfTextAtSize(stringDigit, innerSz);
+              copiedPage.drawText(stringDigit, {
+                x: cx - textW / 2,
+                y: cy - innerSz * 0.35,
+                size: innerSz,
+                font: stampFont,
+                color: col
+              });
+            } else {
+              copiedPage.drawText(item.text, {
+                x: cx - sz * 0.3,
+                y: cy - sz * 0.3,
+                size: sz,
+                font: stampFont,
+                color: col
+              });
+            }
           } else {
             const pts = item.points || [];
             const thickness = (item.size || 2) * (width / 800);

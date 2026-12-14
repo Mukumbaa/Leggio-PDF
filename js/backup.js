@@ -5,7 +5,30 @@ import { markBackupDirty, openModal, showToast } from './ui.js';
 let refreshLibraryDataFn = null;
 let ensureFolderByNameFn = null;
 
+export async function computePdfFingerprint(arrayBuffer) {
+  if (!arrayBuffer) return null;
+  const bytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
+  if (window.crypto && window.crypto.subtle) {
+    const hashBuffer = await window.crypto.subtle.digest('SHA-256', bytes);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return 'sha256:' + hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < bytes.length; i++) {
+    h1 ^= bytes[i];
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= bytes[bytes.length - 1 - i];
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `fnv:${bytes.length}_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
 export function matchScoreFromMeta(meta, fallbackId) {
+  if (meta && meta.contentHash) {
+    const byHash = state.scores.find((s) => s.contentHash && s.contentHash === meta.contentHash);
+    if (byHash) return byHash;
+  }
   if (fallbackId) {
     const byId = state.scores.find((s) => s.id === fallbackId);
     if (byId) return byId;
@@ -32,7 +55,9 @@ export async function buildLightweightDbObject() {
 
   state.scores.forEach((s) => {
     scoreIdToMeta.set(s.id, {
+      contentHash: s.contentHash || null,
       title: s.title,
+      customTitle: !!s.customTitle,
       fileName: s.fileName || `${s.title}.pdf`,
       relativePath: s.relativePath || s.fileName || `${s.title}.pdf`
     });
@@ -40,12 +65,14 @@ export async function buildLightweightDbObject() {
 
   return {
     app: 'LeggioPDF',
-    formatVersion: 2,
+    formatVersion: 3,
     exportedAt: new Date().toISOString(),
     folders: state.folders,
     scoresMeta: state.scores.map((s) => ({
       id: s.id,
+      contentHash: s.contentHash || null,
       title: s.title,
+      customTitle: !!s.customTitle,
       fileName: s.fileName || `${s.title}.pdf`,
       relativePath: s.relativePath || s.fileName || `${s.title}.pdf`,
       folderName: (state.folders.find((f) => f.id === s.folderId) || {}).name || null,
@@ -101,6 +128,13 @@ export async function applyLightweightDbPayload(payload, onProgress) {
     matchedScores++;
     oldIdToLocalScore.set(meta.id, localScore);
 
+    if (meta.contentHash && !localScore.contentHash) {
+      localScore.contentHash = meta.contentHash;
+    }
+    if (meta.customTitle && meta.title) {
+      localScore.title = meta.title;
+      localScore.customTitle = true;
+    }
     if (meta.folderName && !localScore.folderId && ensureFolderByNameFn) {
       localScore.folderId = await ensureFolderByNameFn(meta.folderName);
     }
@@ -299,16 +333,25 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
         const payload = JSON.parse(await dbFile.async('string'));
 
         for (const meta of payload.scoresMeta || []) {
-          const exists = state.scores.find((s) => s.id === meta.id || s.fileName === meta.fileName);
+          const exists = state.scores.find(
+            (s) =>
+              (meta.contentHash && s.contentHash === meta.contentHash) ||
+              s.id === meta.id ||
+              s.fileName === meta.fileName
+          );
           const pdfEntry = zip.file(`pdfs/${meta.id}.pdf`);
           if (!exists && pdfEntry) {
+            const rawBuf = await pdfEntry.async('arraybuffer');
             await dbPut('scores', {
               id: meta.id,
+              contentHash: meta.contentHash || (await computePdfFingerprint(rawBuf)),
               title: meta.title,
+              customTitle: !!meta.customTitle,
               fileName: meta.fileName,
+              originalFileName: meta.fileName,
               relativePath: meta.relativePath,
               folderId: meta.folderName && ensureFolderByNameFn ? await ensureFolderByNameFn(meta.folderName) : null,
-              data: await pdfEntry.async('arraybuffer'),
+              data: rawBuf,
               lastPage: meta.lastPage || 1,
               bookmarks: meta.bookmarks || [],
               updatedAt: Date.now()

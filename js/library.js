@@ -1,7 +1,7 @@
 import { state, normalizeText, escapeHtml } from './state.js';
 import { dbPut, dbGet, dbGetAll, dbDelete } from './db.js';
 import { markBackupDirty, openPromptModal, openConfirmModal, showToast } from './ui.js';
-import { applyLightweightDbPayload, autoSyncDirectoryIfConnected } from './backup.js';
+import { applyLightweightDbPayload, autoSyncDirectoryIfConnected, computePdfFingerprint } from './backup.js';
 import { openScoreInReader, renderCurrentPage, evictScoreFromPageRenderCache } from './reader.js';
 import {
   countSetlistVirtualPages,
@@ -10,6 +10,42 @@ import {
   openSetlistEditor
 } from './setlists.js';
 import { focusReaderPedalInput } from './pedal.js';
+
+const yieldToUI = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function updateImportProgress({ title, subtitle, pct, currentFile, counter, newCount, updCount, dbStatus }) {
+  const overlay = document.getElementById('import-progress-overlay');
+  if (!overlay) return;
+  overlay.style.display = 'flex';
+
+  if (title !== undefined) document.getElementById('import-progress-title').textContent = title;
+  if (subtitle !== undefined) document.getElementById('import-progress-subtitle').textContent = subtitle;
+  if (pct !== undefined) {
+    const clamped = Math.min(100, Math.max(0, Math.round(pct)));
+    document.getElementById('import-progress-pct').textContent = `${clamped}%`;
+    document.getElementById('import-progress-bar').style.width = `${clamped}%`;
+  }
+  if (currentFile !== undefined) document.getElementById('import-progress-current-file').textContent = currentFile;
+  if (counter !== undefined) document.getElementById('import-progress-counter').textContent = counter;
+  if (newCount !== undefined) document.getElementById('stat-imp-new').textContent = newCount;
+  if (updCount !== undefined) document.getElementById('stat-imp-upd').textContent = updCount;
+
+  const dbWrap = document.getElementById('stat-imp-db-wrap');
+  const dbSep = document.getElementById('stat-imp-db-sep');
+  if (dbStatus) {
+    dbWrap.style.display = 'inline';
+    dbSep.style.display = 'inline';
+    document.getElementById('stat-imp-db').textContent = dbStatus;
+  } else if (dbStatus === null) {
+    dbWrap.style.display = 'none';
+    dbSep.style.display = 'none';
+  }
+}
+
+function hideImportProgress() {
+  const overlay = document.getElementById('import-progress-overlay');
+  if (overlay) overlay.style.display = 'none';
+}
 
 export function setMobileSidebarOpen(open) {
   const librarySidebar = document.getElementById('library-sidebar');
@@ -41,18 +77,28 @@ export async function ensureFolderByName(name) {
 }
 
 async function deduplicateScoresInDB(scoresList) {
-  const byNormName = new Map();
+  const byIdentity = new Map();
   const toDeleteIds = [];
 
   for (const sc of scoresList) {
-    const key = normalizeText(sc.fileName || sc.title);
+    const key = sc.contentHash || normalizeText(sc.fileName || sc.title);
     if (!key) continue;
-    if (!byNormName.has(key)) {
-      byNormName.set(key, sc);
+    if (!byIdentity.has(key)) {
+      byIdentity.set(key, sc);
     } else {
-      const keep = byNormName.get(key);
+      const keep = byIdentity.get(key);
       keep.bookmarks = Array.from(new Set([...(keep.bookmarks || []), ...(sc.bookmarks || [])])).sort((a, b) => a - b);
-      if (!keep.folderId && sc.folderId) keep.folderId = sc.folderId;
+      if ((sc.updatedAt || 0) > (keep.updatedAt || 0)) {
+        keep.title = sc.title;
+        keep.fileName = sc.fileName;
+        keep.relativePath = sc.relativePath;
+        if (sc.customTitle) keep.customTitle = true;
+        if (sc.originalFileName) keep.originalFileName = sc.originalFileName;
+        if (sc.folderId) keep.folderId = sc.folderId;
+        keep.updatedAt = sc.updatedAt;
+      } else if (!keep.folderId && sc.folderId) {
+        keep.folderId = sc.folderId;
+      }
       await dbPut('scores', keep);
 
       const allAnns = await dbGetAll('annotations');
@@ -76,6 +122,14 @@ async function deduplicateScoresInDB(scoresList) {
 export async function refreshLibraryData() {
   state.folders = (await dbGetAll('folders')).sort((a, b) => a.name.localeCompare(b.name));
   let rawScores = await dbGetAll('scores');
+
+  for (const sc of rawScores) {
+    if (!sc.contentHash && sc.data) {
+      sc.contentHash = await computePdfFingerprint(sc.data);
+      await dbPut('scores', sc);
+    }
+  }
+
   if (await deduplicateScoresInDB(rawScores)) rawScores = await dbGetAll('scores');
   state.scores = rawScores.sort((a, b) => a.title.localeCompare(b.title));
   state.setlists = (await dbGetAll('setlists')).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -140,8 +194,10 @@ async function createDemoScore() {
     const folderId = await ensureFolderByName('Sample Repertoire');
     await dbPut('scores', {
       id: 'score_demo_' + Date.now(),
+      contentHash: await computePdfFingerprint(bytes.buffer),
       title: 'Estudio en Mi Menor (Demo)',
       fileName: 'Estudio-en-Mi-Menor-Demo.pdf',
+      originalFileName: 'Estudio-en-Mi-Menor-Demo.pdf',
       relativePath: 'Sample Repertoire/Estudio-en-Mi-Menor-Demo.pdf',
       folderId,
       data: bytes.buffer,
@@ -155,42 +211,6 @@ async function createDemoScore() {
     console.error('Error creating demo score:', err);
     showToast('Unable to create sample score');
   }
-}
-
-const yieldToUI = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-function updateImportProgress({ title, subtitle, pct, currentFile, counter, newCount, updCount, dbStatus }) {
-  const overlay = document.getElementById('import-progress-overlay');
-  if (!overlay) return;
-  overlay.style.display = 'flex';
-
-  if (title !== undefined) document.getElementById('import-progress-title').textContent = title;
-  if (subtitle !== undefined) document.getElementById('import-progress-subtitle').textContent = subtitle;
-  if (pct !== undefined) {
-    const clamped = Math.min(100, Math.max(0, Math.round(pct)));
-    document.getElementById('import-progress-pct').textContent = `${clamped}%`;
-    document.getElementById('import-progress-bar').style.width = `${clamped}%`;
-  }
-  if (currentFile !== undefined) document.getElementById('import-progress-current-file').textContent = currentFile;
-  if (counter !== undefined) document.getElementById('import-progress-counter').textContent = counter;
-  if (newCount !== undefined) document.getElementById('stat-imp-new').textContent = newCount;
-  if (updCount !== undefined) document.getElementById('stat-imp-upd').textContent = updCount;
-
-  const dbWrap = document.getElementById('stat-imp-db-wrap');
-  const dbSep = document.getElementById('stat-imp-db-sep');
-  if (dbStatus) {
-    dbWrap.style.display = 'inline';
-    dbSep.style.display = 'inline';
-    document.getElementById('stat-imp-db').textContent = dbStatus;
-  } else if (dbStatus === null) {
-    dbWrap.style.display = 'none';
-    dbSep.style.display = 'none';
-  }
-}
-
-function hideImportProgress() {
-  const overlay = document.getElementById('import-progress-overlay');
-  if (overlay) overlay.style.display = 'none';
 }
 
 async function handleImportedFileList(fileList, isFolderImport) {
@@ -214,7 +234,7 @@ async function handleImportedFileList(fileList, isFolderImport) {
 
   updateImportProgress({
     title: isFolderImport ? 'Importing Folder...' : 'Loading PDFs...',
-    subtitle: 'Reading and saving scores to offline library',
+    subtitle: 'Reading and matching scores by content fingerprint',
     pct: 2,
     currentFile: pdfFiles[0] ? pdfFiles[0].name : 'leggio-db.json',
     counter: `0 / ${pdfFiles.length}`,
@@ -238,6 +258,7 @@ async function handleImportedFileList(fileList, isFolderImport) {
 
       try {
         const arrayBuf = await file.arrayBuffer();
+        const contentHash = await computePdfFingerprint(arrayBuf);
         const relPath = file.webkitRelativePath || file.name;
         let folderId = null;
 
@@ -256,13 +277,26 @@ async function handleImportedFileList(fileList, isFolderImport) {
         const cleanTitle = file.name.replace(/\.pdf$/i, '').trim();
         const normFileName = normalizeText(file.name);
         const existing = state.scores.find(
-          (s) => (relPath && s.relativePath === relPath) || normalizeText(s.fileName) === normFileName
+          (s) =>
+            (contentHash && s.contentHash === contentHash) ||
+            (relPath && s.relativePath === relPath) ||
+            normalizeText(s.fileName) === normFileName ||
+            (s.originalFileName && normalizeText(s.originalFileName) === normFileName)
         );
 
         if (existing) {
+          const prevDiskName = existing.originalFileName || existing.fileName;
+          const diskFileRenamed = normalizeText(file.name) !== normalizeText(prevDiskName);
           existing.data = arrayBuf;
-          existing.fileName = file.name;
-          existing.relativePath = relPath;
+          existing.contentHash = contentHash;
+          existing.originalFileName = file.name;
+
+          if (!existing.customTitle || diskFileRenamed) {
+            existing.title = cleanTitle;
+            existing.fileName = file.name;
+            existing.relativePath = relPath;
+            existing.customTitle = false;
+          }
           if (folderId) existing.folderId = folderId;
           existing.updatedAt = Date.now();
           await dbPut('scores', existing);
@@ -272,8 +306,10 @@ async function handleImportedFileList(fileList, isFolderImport) {
         } else {
           const newScore = {
             id: 'score_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+            contentHash,
             title: cleanTitle,
             fileName: file.name,
+            originalFileName: file.name,
             relativePath: relPath,
             folderId,
             data: arrayBuf,
@@ -558,9 +594,14 @@ function renderScoreCardsGrid(scoresList) {
             <span>Last page ${sc.lastPage || 1}</span>${bmCount > 0 ? `<span>&bull; &#9733; ${bmCount} ${bmCount === 1 ? 'favorite' : 'favorites'}</span>` : ''}
           </div>
         </button>
-        <button type="button" data-delete-score="${sc.id}" class="mono-btn p-1.5 rounded-lg text-xs shrink-0" title="Delete score">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg>
-        </button>
+        <div class="flex items-center gap-1 shrink-0">
+          <button type="button" data-rename-score="${sc.id}" class="mono-btn p-1.5 rounded-lg text-xs" title="Rename score">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" /></svg>
+          </button>
+          <button type="button" data-delete-score="${sc.id}" class="mono-btn p-1.5 rounded-lg text-xs" title="Delete score">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg>
+          </button>
+        </div>
       </div>
       <div class="pt-2.5 border-t flex items-center justify-between gap-2" style="border-color: var(--border-line)">
         <select data-move-score="${sc.id}" aria-label="Move to folder" class="text-[11px] px-2 py-1.5 rounded-lg border max-w-[145px] truncate focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary)">${folderOptionsHtml(sc.folderId)}</select>
@@ -581,6 +622,38 @@ function bindScoreCardsEvents() {
   document.querySelectorAll('[data-add-score-setlist]').forEach((btn) =>
     btn.addEventListener('click', () => openSetlistEditor(null, btn.dataset.addScoreSetlist, 1))
   );
+  document.querySelectorAll('[data-rename-score]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sc = state.scores.find((s) => s.id === btn.dataset.renameScore);
+      if (!sc) return;
+      openPromptModal('Rename Score', 'Enter a new title for this score', sc.title, async (val) => {
+        const newTitle = String(val || '').replace(/\.pdf$/i, '').trim();
+        if (!newTitle || newTitle === sc.title) return;
+
+        if (!sc.originalFileName) sc.originalFileName = sc.fileName || `${sc.title}.pdf`;
+        sc.title = newTitle;
+        sc.fileName = `${newTitle}.pdf`;
+        sc.customTitle = true;
+
+        if (sc.relativePath && sc.relativePath.includes('/')) {
+          const dirPrefix = sc.relativePath.slice(0, sc.relativePath.lastIndexOf('/') + 1);
+          sc.relativePath = `${dirPrefix}${newTitle}.pdf`;
+        } else {
+          sc.relativePath = `${newTitle}.pdf`;
+        }
+
+        sc.updatedAt = Date.now();
+        await dbPut('scores', sc);
+        if (state.currentScore && state.currentScore.id === sc.id) {
+          state.currentScore.title = newTitle;
+        }
+        markBackupDirty(true);
+        await autoSyncDirectoryIfConnected();
+        await refreshLibraryData();
+        showToast('Score renamed');
+      });
+    });
+  });
   document.querySelectorAll('[data-move-score]').forEach((sel) => {
     sel.addEventListener('change', async () => {
       const sc = state.scores.find((s) => s.id === sel.dataset.moveScore);
