@@ -574,7 +574,7 @@
     const state = {
       folders: [], scores: [], setlists: [], collapsedFolders: new Set(), activeFilter: 'all', searchQuery: '',
       currentScore: null, activeSetlist: null, virtualPages: [], pdfCache: new Map(), pageRenderCache: new Map(),
-      preloadSessionId: 0, pdfDoc: null, pageNum: 1, totalPages: 0, zoomMode: 'fit-width', customScale: 1.0,
+      preloadSessionId: 0, pdfDoc: null, pageNum: 1, totalPages: 0, zoomMode: 'fit-page', customScale: 1.0,
       isRendering: false, pendingPage: null, stageMode: false, lastRenderedPageKey: null,
       editingSetlistId: null, draftSetlistItems: [],
       drawMode: false, pencilOnly: true, tool: 'pen', strokeColor: '#0A0A0A', strokeSize: 2, activeStamp: null,
@@ -1285,7 +1285,7 @@
         if (!vPages.length) { viewReader.style.display = 'none'; viewLibrary.style.display = 'flex'; showToast('Nessuna pagina valida nella scaletta'); return; }
         state.activeSetlist = sl; state.virtualPages = vPages; state.currentScore = null;
         state.totalPages = vPages.length; state.pageNum = Math.min(Math.max(1, startVirtualPage || 1), vPages.length);
-        state.zoomMode = 'fit-width'; state.customScale = 1.0; state.lastRenderedPageKey = null;
+        state.zoomMode = 'fit-page'; state.customScale = 1.0; state.lastRenderedPageKey = null;
         await renderCurrentPage();
       } catch (err) {
         console.error('Errore apertura scaletta:', err);
@@ -1337,7 +1337,7 @@
         const pdf = await loadPdfDocumentForScore(score);
         state.activeSetlist = null; state.virtualPages = []; state.currentScore = score; state.pdfDoc = pdf;
         state.totalPages = pdf.numPages; state.pageNum = Math.min(Math.max(1, initialPage || score.lastPage || 1), state.totalPages);
-        state.zoomMode = 'fit-width'; state.customScale = 1.0; state.lastRenderedPageKey = null;
+        state.zoomMode = 'fit-page'; state.customScale = 1.0; state.lastRenderedPageKey = null;
         await renderCurrentPage();
       } catch (err) {
         console.error('Errore apertura PDF:', err);
@@ -1545,7 +1545,7 @@
       stageViewport.scrollTop = Math.max(0, relY * nextH - stageViewport.clientHeight / 2);
     }
     async function resetZoomToDefaultFit() {
-      state.zoomMode = 'fit-width';
+      state.zoomMode = 'fit-page';
       await renderCurrentPage();
       stageViewport.scrollTop = 0; stageViewport.scrollLeft = 0;
       showToast('Spartito adattato alla larghezza');
