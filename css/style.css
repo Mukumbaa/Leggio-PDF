@@ -1,0 +1,90 @@
+:root {
+  color-scheme: light;
+  --bg-app: #FAFAFA; --bg-surface: #FFFFFF; --bg-subtle: #F2F2F2; --bg-hover: #E6E6E6;
+  --border-line: #E0E0E0; --border-strong: #A3A3A3;
+  --text-primary: #0A0A0A; --text-secondary: #525252; --text-muted: #737373;
+  --accent-solid: #0A0A0A; --accent-solid-text: #FFFFFF; --stage-bg: #EAEAEA;
+  --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+html.dark {
+  color-scheme: dark;
+  --bg-app: #0A0A0A; --bg-surface: #141414; --bg-subtle: #1F1F1F; --bg-hover: #2B2B2B;
+  --border-line: #2E2E2E; --border-strong: #525252;
+  --text-primary: #FAFAFA; --text-secondary: #A3A3A3; --text-muted: #737373;
+  --accent-solid: #FAFAFA; --accent-solid-text: #0A0A0A; --stage-bg: #050505;
+}
+
+* { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+input, textarea, select { user-select: text; -webkit-user-select: text; }
+
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100dvh; overflow: hidden;
+  background-color: var(--bg-app); color: var(--text-primary);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  touch-action: manipulation; transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.mono-surface { background-color: var(--bg-surface); border-color: var(--border-line); }
+.mono-subtle { background-color: var(--bg-subtle); border-color: var(--border-line); }
+
+.mono-btn {
+  background-color: var(--bg-surface); color: var(--text-primary);
+  border: 1px solid var(--border-line); cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.1s ease, border-color 0.15s ease;
+}
+.mono-btn:hover:not(:disabled) { background-color: var(--bg-subtle); border-color: var(--border-strong); }
+.mono-btn:active:not(:disabled) { transform: scale(0.97); }
+.mono-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.mono-btn-solid {
+  background-color: var(--accent-solid); color: var(--accent-solid-text);
+  border: 1px solid var(--accent-solid); cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.1s ease;
+}
+.mono-btn-solid:hover:not(:disabled) { opacity: 0.88; }
+.mono-btn-solid:active:not(:disabled) { transform: scale(0.97); }
+
+#ios-statusbar-strip {
+  position: fixed; top: 0; left: 0; right: 0; height: 11px; z-index: 45; pointer-events: none;
+  background-color: var(--bg-surface); -webkit-background-clip: text; background-clip: text;
+}
+body.stage-mode #ios-statusbar-strip { background-color: var(--stage-bg); }
+
+.reader-bar { background-color: var(--bg-surface); border-color: var(--border-line); }
+body.stage-mode .top-reader-bar,
+body.stage-mode .bottom-reader-bar,
+body.stage-mode .annotation-palette { display: none !important; }
+
+#stage-viewport { background-color: var(--stage-bg); display: flex; -webkit-overflow-scrolling: touch; }
+body.stage-mode #stage-viewport { padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
+
+#sheet-wrapper {
+  position: relative; margin: auto; flex-shrink: 0; background-color: #FFFFFF;
+  border: 1px solid var(--border-line); box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
+  transform-origin: center center;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+  will-change: transform, opacity;
+}
+#sheet-wrapper.swipe-dragging { transition: none; }
+
+#pdf-canvas { display: block; width: 100%; height: 100%; }
+#draw-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+.folder-drop-target.drag-over {
+  background-color: var(--accent-solid) !important;
+  color: var(--accent-solid-text) !important;
+  border-color: var(--accent-solid) !important;
+}
+
+@keyframes pedalFlash {
+  0% { opacity: 0; transform: translateY(6px); }
+  20% { opacity: 1; transform: translateY(0); }
+  80% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-4px); }
+}
+.pedal-flash-active { animation: pedalFlash 0.65s ease forwards; }
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 9999px; }

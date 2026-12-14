@@ -1,0 +1,8 @@
+{
+  "name": "Leggio PDF",
+  "short_name": "Leggio PDF",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#FAFAFA",
+  "theme_color": "#FAFAFA"
+}

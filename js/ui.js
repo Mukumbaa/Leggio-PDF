@@ -1,0 +1,125 @@
+let stripRefreshRaf = null;
+let promptCallback = null;
+let confirmCallback = null;
+let toastTimer = null;
+let onModalCloseHook = null;
+
+export function markBackupDirty(dirty) {
+  const dot = document.getElementById('backup-unsaved-dot');
+  if (dot) dot.style.display = dirty ? 'inline-block' : 'none';
+}
+
+export function refreshIosStatusBarStrip() {
+  const strip = document.getElementById('ios-statusbar-strip');
+  if (!strip) return;
+  if (stripRefreshRaf) cancelAnimationFrame(stripRefreshRaf);
+  strip.style.display = 'none';
+  stripRefreshRaf = requestAnimationFrame(() => {
+    strip.style.display = 'block';
+    stripRefreshRaf = null;
+  });
+}
+
+export function applyTheme(isDark) {
+  document.documentElement.classList.toggle('dark', isDark);
+  localStorage.setItem('leggio_theme', isDark ? 'dark' : 'light');
+  document.querySelectorAll('.icon-sun').forEach((el) => el.classList.toggle('hidden', !isDark));
+  document.querySelectorAll('.icon-moon').forEach((el) => el.classList.toggle('hidden', isDark));
+
+  const statusMeta = document.getElementById('meta-status-bar-style');
+  if (statusMeta) statusMeta.setAttribute('content', isDark ? 'black' : 'default');
+
+  const themeMeta = document.getElementById('meta-theme-color');
+  if (themeMeta) themeMeta.setAttribute('content', isDark ? '#0A0A0A' : '#FAFAFA');
+
+  refreshIosStatusBarStrip();
+}
+
+export function closeAllModals(restoreFocus = true) {
+  const modalBackdrop = document.getElementById('modal-backdrop');
+  const viewReader = document.getElementById('view-reader');
+  modalBackdrop.style.display = 'none';
+
+  ['modal-prompt', 'modal-confirm', 'modal-pedal', 'modal-backup', 'modal-setlist-editor'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.style.display = 'none';
+      el.classList.remove('flex');
+    }
+  });
+
+  if (restoreFocus !== false && viewReader.style.display !== 'none' && typeof onModalCloseHook === 'function') {
+    onModalCloseHook();
+  }
+}
+
+export function openModal(modalId) {
+  closeAllModals(false);
+  document.getElementById('modal-backdrop').style.display = 'block';
+  const el = document.getElementById(modalId);
+  if (el) el.style.display = modalId === 'modal-setlist-editor' ? 'flex' : 'block';
+}
+
+export function openPromptModal(title, desc, defaultValue, onConfirm) {
+  document.getElementById('prompt-title').textContent = title;
+  document.getElementById('prompt-desc').textContent = desc;
+  const input = document.getElementById('prompt-input');
+  input.value = defaultValue || '';
+  promptCallback = onConfirm;
+  openModal('modal-prompt');
+  setTimeout(() => {
+    input.focus();
+    input.select();
+  }, 40);
+}
+
+export function openConfirmModal(title, desc, onYes) {
+  document.getElementById('confirm-title').textContent = title;
+  document.getElementById('confirm-desc').textContent = desc;
+  confirmCallback = onYes;
+  openModal('modal-confirm');
+}
+
+export function showToast(msg) {
+  const toast = document.getElementById('toast-notification');
+  toast.textContent = msg;
+  toast.style.opacity = '1';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.style.opacity = '0';
+  }, 2600);
+}
+
+export function initUI({ onModalClose }) {
+  onModalCloseHook = onModalClose;
+
+  document.getElementById('btn-theme-toggle-lib').addEventListener('click', () => {
+    applyTheme(!document.documentElement.classList.contains('dark'));
+  });
+  document.getElementById('btn-theme-toggle-reader').addEventListener('click', () => {
+    applyTheme(!document.documentElement.classList.contains('dark'));
+  });
+
+  document.getElementById('modal-backdrop').addEventListener('click', () => closeAllModals());
+  document.querySelectorAll('.close-modals').forEach((btn) => {
+    btn.addEventListener('click', () => closeAllModals());
+  });
+
+  document.getElementById('btn-prompt-confirm').addEventListener('click', async () => {
+    const val = document.getElementById('prompt-input').value;
+    closeAllModals();
+    if (typeof promptCallback === 'function') await promptCallback(val);
+  });
+
+  document.getElementById('prompt-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      document.getElementById('btn-prompt-confirm').click();
+    }
+  });
+
+  document.getElementById('btn-confirm-yes').addEventListener('click', async () => {
+    closeAllModals();
+    if (typeof confirmCallback === 'function') await confirmCallback();
+  });
+}
