@@ -329,6 +329,8 @@
         <canvas id="pdf-canvas"></canvas>
         <canvas id="draw-canvas"></canvas>
         <div id="selection-floating-bar" style="display: none; filter: none;" class="absolute z-30 items-center gap-1 p-1 rounded-lg border shadow-xl mono-surface">
+          <button type="button" id="btn-sel-smaller" class="mono-btn px-2 py-1 rounded text-[11px] font-bold items-center justify-center" title="Riduci dimensione timbro">A&minus;</button>
+          <button type="button" id="btn-sel-larger" class="mono-btn px-2 py-1 rounded text-[11px] font-bold items-center justify-center" title="Aumenta dimensione timbro">A+</button>
           <button type="button" id="btn-sel-duplicate" class="mono-btn px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1" title="Duplica elemento selezionato">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 01-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 011.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 00-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 01-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 00-3.375-3.375h-1.5a1.125 1.125 0 01-1.125-1.125v-1.5a3.375 3.375 0 00-3.375-3.375H9.75" /></svg>
             <span>Duplica</span>
@@ -356,9 +358,9 @@
         <input id="reader-page-slider" type="range" min="1" max="1" value="1" class="flex-1 min-w-[50px] h-1.5 rounded-lg cursor-pointer accent-neutral-900 dark:accent-neutral-100" />
         <div class="flex items-center gap-1 border-l pl-2 sm:pl-3 shrink-0" style="border-color: var(--border-line)">
           <button type="button" id="btn-zoom-out" class="mono-btn w-7 h-7 rounded text-xs font-bold flex items-center justify-center" title="Riduci Zoom">&minus;</button>
-          <button type="button" id="btn-zoom-100" class="mono-btn px-2 h-7 rounded text-[11px] font-semibold tabular-nums" title="Tocca per rimettere lo spartito alla larghezza">100%</button>
+          <button type="button" id="btn-zoom-100" class="mono-btn px-2 h-7 rounded text-[11px] font-semibold tabular-nums" title="Tocca per rimettere lo spartito intero">100%</button>
           <button type="button" id="btn-zoom-in" class="mono-btn w-7 h-7 rounded text-xs font-bold flex items-center justify-center" title="Aumenta Zoom">+</button>
-          <button type="button" id="btn-zoom-fit" class="mono-btn px-2.5 h-7 rounded text-[11px] font-semibold" title="Ripristina adattamento / Alterna Larghezza o Pagina Intera">Largh.</button>
+          <button type="button" id="btn-zoom-fit" class="mono-btn px-2.5 h-7 rounded text-[11px] font-semibold" title="Ripristina adattamento / Alterna Pagina Intera o Larghezza">Pag.</button>
         </div>
       </div>
 
@@ -577,7 +579,7 @@
       preloadSessionId: 0, pdfDoc: null, pageNum: 1, totalPages: 0, zoomMode: 'fit-page', customScale: 1.0,
       isRendering: false, pendingPage: null, stageMode: false, lastRenderedPageKey: null,
       editingSetlistId: null, draftSetlistItems: [],
-      drawMode: false, pencilOnly: true, tool: 'pen', strokeColor: '#0A0A0A', strokeSize: 2, activeStamp: null,
+      drawMode: false, pencilOnly: true, tool: 'pen', strokeColor: '#0A0A0A', strokeSize: 2, stampSize: 16, activeStamp: null,
       strokes: [], redoStack: [], isDrawing: false, currentStroke: null, selectedIndex: -1,
       isDraggingSelection: false, dragLastNorm: null, dragMoved: false, lastRenderViewport: { width: 800, height: 1131 },
       localDirHandle: null
@@ -1548,7 +1550,7 @@
       state.zoomMode = 'fit-page';
       await renderCurrentPage();
       stageViewport.scrollTop = 0; stageViewport.scrollLeft = 0;
-      showToast('Spartito adattato alla larghezza');
+      showToast('Spartito adattato alla pagina');
     }
     document.getElementById('btn-zoom-in').addEventListener('click', () => applyZoomWithCenterPreserved((state.customScale || 1) + 0.25));
     document.getElementById('btn-zoom-out').addEventListener('click', () => applyZoomWithCenterPreserved((state.customScale || 1) - 0.25));
@@ -1586,6 +1588,10 @@
       resizeTimer = setTimeout(() => { clearPageRenderCache(); renderCurrentPage(); }, 120);
     });
 
+    const isIPadOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isStandalonePWA = window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    let fullscreenAttemptTime = 0, enteredBrowserFullscreenAt = 0, browserFullscreenBlocked = false;
+
     function setStageMode(enabled) {
       state.stageMode = enabled;
       document.body.classList.toggle('stage-mode', enabled);
@@ -1605,17 +1611,50 @@
     function toggleBrowserFullscreen() {
       const docEl = document.documentElement;
       if (!isBrowserFullscreen() && !state.stageMode) {
+        if (isStandalonePWA || browserFullscreenBlocked) {
+          setStageMode(true);
+          focusReaderPedalInput();
+          return;
+        }
+        fullscreenAttemptTime = Date.now();
+        enteredBrowserFullscreenAt = 0;
+        setStageMode(true);
         let reqPromise = null;
         try { if (docEl.requestFullscreen) reqPromise = docEl.requestFullscreen(); else if (docEl.webkitRequestFullscreen) reqPromise = docEl.webkitRequestFullscreen(); } catch (err) { reqPromise = null; }
-        if (reqPromise && typeof reqPromise.then === 'function') reqPromise.then(() => setStageMode(true)).catch(() => setStageMode(true));
-        else setStageMode(true);
-      } else { exitBrowserFullscreenIfActive(); setStageMode(false); }
+        if (reqPromise && typeof reqPromise.then === 'function') {
+          reqPromise.catch(() => {
+            if (isIPadOS) browserFullscreenBlocked = true;
+            focusReaderPedalInput();
+          });
+        }
+      } else {
+        fullscreenAttemptTime = 0;
+        exitBrowserFullscreenIfActive();
+        setStageMode(false);
+        focusReaderPedalInput();
+      }
     }
     function onBrowserFullscreenChange() {
       const active = isBrowserFullscreen();
+      if (active) {
+        enteredBrowserFullscreenAt = Date.now();
+        const labelEl = document.getElementById('label-reader-fullscreen');
+        if (labelEl) labelEl.textContent = 'Esci Full Screen';
+        if (viewReader.style.display !== 'none') setTimeout(() => renderCurrentPage(), 80);
+        return;
+      }
+      const livedMs = Date.now() - (enteredBrowserFullscreenAt || fullscreenAttemptTime || 0);
+      if (isIPadOS && state.stageMode && fullscreenAttemptTime > 0 && livedMs < 800) {
+        browserFullscreenBlocked = true;
+        const labelEl = document.getElementById('label-reader-fullscreen');
+        if (labelEl) labelEl.textContent = 'Esci Full Screen';
+        focusReaderPedalInput();
+        return;
+      }
+      fullscreenAttemptTime = 0;
       const labelEl = document.getElementById('label-reader-fullscreen');
-      if (labelEl) labelEl.textContent = active ? 'Esci Full Screen' : 'Schermo Intero';
-      if (!active && state.stageMode) setStageMode(false);
+      if (labelEl) labelEl.textContent = 'Schermo Intero';
+      if (state.stageMode) setStageMode(false);
       else if (viewReader.style.display !== 'none') setTimeout(() => renderCurrentPage(), 80);
     }
     document.addEventListener('fullscreenchange', onBrowserFullscreenChange);
@@ -1735,7 +1774,7 @@
     }
 
     viewReader.addEventListener('click', (e) => {
-      if (e.target.closest('#btn-reader-pedal, #btn-back-library, #btn-reader-add-to-setlist, input, select, textarea')) return;
+      if (e.target.closest('#btn-reader-pedal, #btn-reader-fullscreen, #btn-back-library, #btn-reader-add-to-setlist, input, select, textarea')) return;
       focusReaderPedalInput();
     });
     stageViewport.addEventListener('touchend', () => { if (!state.drawMode) focusReaderPedalInput(); }, { passive: true });
@@ -1897,7 +1936,11 @@
       return { x: Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)), y: Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)) };
     }
     function getItemBounds(item) {
-      if (item.type === 'stamp') return { minX: item.x - 0.0225, maxX: item.x + 0.0225, minY: item.y - 0.0175, maxY: item.y + 0.0175 };
+      if (item.type === 'stamp') {
+        const sz = (item.fontSize || 16) / 16;
+        const hw = Math.min(0.08, 0.022 * sz), hh = Math.min(0.06, 0.017 * sz);
+        return { minX: Math.max(0, item.x - hw), maxX: Math.min(1, item.x + hw), minY: Math.max(0, item.y - hh), maxY: Math.min(1, item.y + hh) };
+      }
       let minX = 1, minY = 1, maxX = 0, maxY = 0;
       for (const pt of item.points || []) {
         if (pt.x < minX) minX = pt.x; if (pt.y < minY) minY = pt.y;
@@ -1913,10 +1956,13 @@
       }
       return -1;
     }
-    function showSelectionFloatingBar(bounds) {
+    function showSelectionFloatingBar(bounds, item) {
+      const isStamp = !!(item && item.type === 'stamp');
+      document.getElementById('btn-sel-smaller').style.display = isStamp ? 'inline-flex' : 'none';
+      document.getElementById('btn-sel-larger').style.display = isStamp ? 'inline-flex' : 'none';
       selectionFloatingBar.style.display = 'flex';
-      selectionFloatingBar.style.left = `${Math.min(72, Math.max(4, bounds.minX * 100))}%`;
-      const topPct = bounds.minY > 0.12 ? (bounds.minY - 0.07) * 100 : (bounds.maxY + 0.02) * 100;
+      selectionFloatingBar.style.left = `${Math.min(isStamp ? 52 : 68, Math.max(2, bounds.minX * 100))}%`;
+      const topPct = bounds.minY > 0.12 ? (bounds.minY - 0.075) * 100 : (bounds.maxY + 0.02) * 100;
       selectionFloatingBar.style.top = `${Math.min(88, Math.max(2, topPct))}%`;
     }
     function hideSelectionFloatingBar() { selectionFloatingBar.style.display = 'none'; }
@@ -1927,14 +1973,16 @@
       e.preventDefault(); drawCanvas.setPointerCapture(e.pointerId);
       const pt = getNormalizedPoint(e);
       if (state.activeStamp) {
-        state.strokes.push({ type: 'stamp', text: state.activeStamp, x: pt.x, y: pt.y, color: state.strokeColor });
+        state.strokes.push({ type: 'stamp', text: state.activeStamp, x: pt.x, y: pt.y, color: state.strokeColor, fontSize: state.stampSize });
         state.redoStack = []; state.selectedIndex = state.strokes.length - 1;
         state.isDraggingSelection = true; state.dragLastNorm = pt; state.dragMoved = false; redrawAnnotations(); return;
       }
       if (state.tool === 'select') {
         const hit = hitTestStroke(pt); state.selectedIndex = hit;
-        if (hit >= 0) { state.isDraggingSelection = true; state.dragLastNorm = pt; state.dragMoved = false; showSelectionFloatingBar(getItemBounds(state.strokes[hit])); }
-        else hideSelectionFloatingBar();
+        if (hit >= 0) {
+          state.isDraggingSelection = true; state.dragLastNorm = pt; state.dragMoved = false;
+          showSelectionFloatingBar(getItemBounds(state.strokes[hit]), state.strokes[hit]);
+        } else hideSelectionFloatingBar();
         redrawAnnotations(); return;
       }
       if (state.tool === 'eraser') {
@@ -1958,7 +2006,7 @@
         const item = state.strokes[state.selectedIndex];
         if (item.type === 'stamp') { item.x = Math.min(0.98, Math.max(0.02, item.x + dx)); item.y = Math.min(0.98, Math.max(0.02, item.y + dy)); }
         else for (const p of item.points || []) { p.x = Math.min(0.99, Math.max(0.01, p.x + dx)); p.y = Math.min(0.99, Math.max(0.01, p.y + dy)); }
-        if (!state.activeStamp) showSelectionFloatingBar(getItemBounds(item));
+        if (!state.activeStamp) showSelectionFloatingBar(getItemBounds(item), item);
         redrawAnnotations(); return;
       }
       if (!state.isDrawing) return;
@@ -1982,13 +2030,27 @@
     drawCanvas.addEventListener('pointerup', finishPointerAction);
     drawCanvas.addEventListener('pointercancel', finishPointerAction);
 
+    async function resizeSelectedStamp(delta) {
+      if (state.selectedIndex < 0) return;
+      const item = state.strokes[state.selectedIndex];
+      if (!item || item.type !== 'stamp') return;
+      const next = Math.max(8, Math.min(44, (item.fontSize || 16) + delta));
+      item.fontSize = next;
+      state.stampSize = next;
+      showSelectionFloatingBar(getItemBounds(item), item);
+      redrawAnnotations();
+      await saveCurrentPageAnnotations();
+    }
+    document.getElementById('btn-sel-smaller').addEventListener('click', () => resizeSelectedStamp(-2));
+    document.getElementById('btn-sel-larger').addEventListener('click', () => resizeSelectedStamp(2));
+
     document.getElementById('btn-sel-duplicate').addEventListener('click', async () => {
       if (state.selectedIndex < 0 || !state.strokes[state.selectedIndex]) return;
       const copy = JSON.parse(JSON.stringify(state.strokes[state.selectedIndex]));
       if (copy.type === 'stamp') { copy.x = Math.min(0.95, copy.x + 0.03); copy.y = Math.min(0.95, copy.y + 0.03); }
       else for (const p of copy.points || []) { p.x = Math.min(0.98, p.x + 0.03); p.y = Math.min(0.98, p.y + 0.03); }
       state.strokes.push(copy); state.selectedIndex = state.strokes.length - 1;
-      showSelectionFloatingBar(getItemBounds(copy)); redrawAnnotations(); await saveCurrentPageAnnotations();
+      showSelectionFloatingBar(getItemBounds(copy), copy); redrawAnnotations(); await saveCurrentPageAnnotations();
     });
     document.getElementById('btn-sel-delete').addEventListener('click', async () => {
       if (state.selectedIndex < 0) return;
@@ -2014,7 +2076,8 @@
       state.strokes.forEach((item, idx) => {
         drawCtx.save();
         if (item.type === 'stamp') {
-          drawCtx.font = `bold ${Math.max(16, Math.round(22 * scaleFactor))}px Georgia, serif`;
+          const basePx = item.fontSize || 16;
+          drawCtx.font = `bold ${Math.max(10, Math.round(basePx * scaleFactor))}px Georgia, serif`;
           drawCtx.fillStyle = item.color || '#0A0A0A'; drawCtx.textAlign = 'center'; drawCtx.textBaseline = 'middle';
           drawCtx.fillText(item.text, item.x * w, item.y * h);
         } else {
@@ -2070,7 +2133,8 @@
             const hex = (item.color || '#0A0A0A').replace('#', '');
             const col = rgb(parseInt(hex.substring(0, 2), 16) / 255 || 0, parseInt(hex.substring(2, 4), 16) / 255 || 0, parseInt(hex.substring(4, 6), 16) / 255 || 0);
             if (item.type === 'stamp') {
-              copiedPage.drawText(item.text, { x: item.x * width - 4.8, y: height - item.y * height - 4.8, size: 16, font: stampFont, color: col });
+              const sz = (item.fontSize || 16) * (width / 800);
+              copiedPage.drawText(item.text, { x: item.x * width - sz * 0.3, y: height - item.y * height - sz * 0.3, size: sz, font: stampFont, color: col });
             } else {
               const pts = item.points || [], thickness = (item.size || 2) * (width / 800), opacity = item.type === 'highlighter' ? 0.28 : 1.0;
               for (let i = 1; i < pts.length; i++) {
@@ -2086,7 +2150,6 @@
       } catch (err) { console.error('Errore esportazione PDF:', err); showToast('Errore durante la creazione del PDF'); }
     });
 
-    const isIPadOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     document.getElementById('btn-open-backup-modal').addEventListener('click', () => {
       document.getElementById('backup-status-msg').textContent = '';
       const connectBtn = document.getElementById('btn-connect-local-dir'), ipadNotice = document.getElementById('ipados-autosync-notice');
