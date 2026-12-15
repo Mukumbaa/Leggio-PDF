@@ -158,7 +158,7 @@ export function initReaderGestures({ onRenderCurrentPage, onNextPage, onPrevPage
   stageViewport.addEventListener(
     'touchstart',
     (e) => {
-      if (e.target.closest('.jump-pin-hit-btn')) return;
+      if (e.target.closest('.jump-pin-hit-btn, #jump-return-badge, #selection-floating-bar, button, input, select')) return;
       if (e.touches.length === 2) {
         touchSwipeMulti = true;
         touchSwipeStart = null;

@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'leggio-pdf-v4';
+const CACHE_VERSION = 'leggio-pdf-v5';
 const LOCAL_CACHE = `${CACHE_VERSION}-local`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;
 

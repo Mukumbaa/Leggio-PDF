@@ -241,16 +241,42 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
   const jumpPageInput = document.getElementById('jump-target-page-input');
   const jumpLabelInput = document.getElementById('jump-label-input');
 
-  document.getElementById('jump-return-badge')?.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const target = jumpReturnTargetPage;
-    hideJumpReturnBadge();
-    if (target && typeof window.__leggioGoToPage === 'function') {
-      window.__leggioGoToPage(target);
-      showToast(`Returned to Page ${target}`);
-    }
-  });
+  const returnBadge = document.getElementById('jump-return-badge');
+  if (returnBadge) {
+    let lastReturnAt = 0;
+    let returnDownPt = null;
+
+    const fireReturnJump = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (Date.now() - lastReturnAt < 350) return;
+      lastReturnAt = Date.now();
+      const target = jumpReturnTargetPage;
+      hideJumpReturnBadge();
+      if (target && typeof window.__leggioGoToPage === 'function') {
+        window.__leggioGoToPage(target);
+        showToast(`Returned to Page ${target}`);
+      }
+    };
+
+    returnBadge.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    returnBadge.addEventListener('touchend', (e) => e.stopPropagation(), { passive: true });
+    returnBadge.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      returnDownPt = { x: e.clientX, y: e.clientY };
+    });
+    returnBadge.addEventListener('pointerup', (e) => {
+      e.stopPropagation();
+      if (e.button !== undefined && e.button !== 0) return;
+      if (returnDownPt && Math.hypot(e.clientX - returnDownPt.x, e.clientY - returnDownPt.y) > 12) {
+        returnDownPt = null;
+        return;
+      }
+      returnDownPt = null;
+      fireReturnJump(e);
+    });
+    returnBadge.addEventListener('click', fireReturnJump);
+  }
 
   ['btn-prev-page', 'btn-next-page', 'reader-page-slider', 'btn-back-library'].forEach((id) => {
     document.getElementById(id)?.addEventListener('pointerdown', hideJumpReturnBadge);
