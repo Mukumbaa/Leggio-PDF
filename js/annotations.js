@@ -12,7 +12,8 @@ import {
   isHalfSplitActive,
   setRedoForPane,
   setStrokesForPane,
-  updateHairpinPoints
+  updateHairpinPoints,
+  getJumpPinKey
 } from './annotations/geometry.js';
 import {
   hideSelectionFloatingBar,
@@ -70,7 +71,7 @@ export function initAnnotations({ getCurrentPageContext }) {
     redrawAnnotations();
   }
 
-  const { openJumpPinModal } = initJumpPins({
+  const { openJumpPinModal, openEditJumpPinModal } = initJumpPins({
     getCurrentPageContext,
     onPinPlaced: async (pane) => {
       updateToolButtonsUI();
@@ -211,14 +212,20 @@ export function initAnnotations({ getCurrentPageContext }) {
           }
         }
 
-        const hit = hitTestStroke(pt, strokesArr);
+        const ctxPage = getCurrentPageContext ? getCurrentPageContext(pane) : null;
+        const hit = hitTestStroke(pt, strokesArr, ctxPage?.score?.id, ctxPage?.realPage);
         state.selectedIndex = hit;
         activeResizeHandle = null;
         if (hit >= 0) {
           state.isDraggingSelection = true;
           state.dragLastNorm = pt;
           state.dragMoved = false;
-          showSelectionFloatingBar(getItemBounds(strokesArr[hit]), strokesArr[hit], pane);
+          const hitItem = strokesArr[hit];
+          const pinKey =
+            hitItem.type === 'jump' && ctxPage?.score
+              ? getJumpPinKey(ctxPage.score.id, ctxPage.realPage, hitItem)
+              : null;
+          showSelectionFloatingBar(getItemBounds(hitItem, pinKey), hitItem, pane);
         } else {
           hideSelectionFloatingBar();
         }
@@ -227,7 +234,8 @@ export function initAnnotations({ getCurrentPageContext }) {
       }
 
       if (state.tool === 'eraser') {
-        const hit = hitTestStroke(pt, strokesArr);
+        const ctxPage = getCurrentPageContext ? getCurrentPageContext(pane) : null;
+        const hit = hitTestStroke(pt, strokesArr, ctxPage?.score?.id, ctxPage?.realPage);
         if (hit >= 0) {
           strokesArr.splice(hit, 1);
           setRedoForPane(pane, []);
@@ -347,7 +355,8 @@ export function initAnnotations({ getCurrentPageContext }) {
       e.preventDefault();
 
       if (state.tool === 'eraser') {
-        const hit = hitTestStroke(pt, strokesArr);
+        const ctxPage = getCurrentPageContext ? getCurrentPageContext(pane) : null;
+        const hit = hitTestStroke(pt, strokesArr, ctxPage?.score?.id, ctxPage?.realPage);
         if (hit >= 0) {
           strokesArr.splice(hit, 1);
           redrawAnnotations();
@@ -567,6 +576,9 @@ export function initAnnotations({ getCurrentPageContext }) {
     if (copy.type === 'stamp' || copy.type === 'jump' || copy.type === 'text') {
       copy.x = Math.min(0.95, copy.x + 0.03);
       copy.y = Math.min(0.95, copy.y + 0.03);
+      if (copy.type === 'jump') {
+        copy.id = 'jp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      }
     } else if (copy.type === 'cresc' || copy.type === 'dim') {
       ensureHairpinMetrics(copy);
       copy.x1 = Math.min(0.96, copy.x1 + 0.03);
@@ -596,6 +608,15 @@ export function initAnnotations({ getCurrentPageContext }) {
     hideSelectionFloatingBar();
     redrawAnnotations();
     await saveCurrentPageAnnotations(pane);
+  });
+  document.getElementById('btn-sel-edit')?.addEventListener('click', () => {
+    const pane = state.activePane || 'left';
+    const strokesArr = getStrokesForPane(pane);
+    if (state.selectedIndex < 0) return;
+    const item = strokesArr[state.selectedIndex];
+    if (item && item.type === 'jump') {
+      openEditJumpPinModal(pane, state.selectedIndex);
+    }
   });
 
   document.getElementById('btn-undo').addEventListener('click', async () => {

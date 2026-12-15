@@ -80,10 +80,15 @@ export function getCurrentPageContext(pane = 'left') {
   };
 }
 
+export function isHalfPageEnabledForPage(ctx) {
+  if (state.twoPageMode || state.totalPages <= 1 || !ctx || !ctx.score) return false;
+  if (ctx.score.halfPageMode) return true;
+  return Array.isArray(ctx.score.halfPages) && ctx.score.halfPages.includes(ctx.realPage);
+}
+
 export function isHalfPageModeEnabled() {
-  if (state.twoPageMode || state.totalPages <= 1) return false;
   const ctx = getPageContextAt(state.pageNum);
-  return !!(ctx && ctx.score && ctx.score.halfPageMode);
+  return isHalfPageEnabledForPage(ctx);
 }
 
 export function isHalfPageSplitActive() {

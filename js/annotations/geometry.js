@@ -66,15 +66,49 @@ export function setRedoForPane(pane, arr) {
   else state.redoStack = arr;
 }
 
-export function formatJumpBadgeText(item) {
-  const lbl = String(item.text || '').trim();
-  const pg = item.targetPage || 1;
-  return lbl ? `↷ ${lbl} · p.${pg}` : `↷ p.${pg}`;
+export function getJumpPinKey(scoreId, realPage, item) {
+  if (item && item.id) return String(item.id);
+  const rx = Math.round(((item && item.x) || 0) * 1000);
+  const ry = Math.round(((item && item.y) || 0) * 1000);
+  const tp = (item && item.targetPage) || 1;
+  return `${scoreId}_p${realPage}_${rx}_${ry}_${tp}`;
 }
 
-export function getJumpPinHalfDimensions(item) {
-  const txt = formatJumpBadgeText(item);
-  const hw = Math.min(0.18, Math.max(0.055, (txt.length * 4.6 + 18) / 800));
+export function getJumpPinStatus(item, pinKey) {
+  if (!item || !item.pedalEnabled || !state.pedalJumpsEnabled) {
+    return { mode: 'manual', armedNow: false, usedUp: false, targetPass: 1, usedCount: 0 };
+  }
+  const targetPass = item.pedalOnPass === undefined ? 1 : Number(item.pedalOnPass);
+  const usedCount = (pinKey && state.jumpPassCounts && state.jumpPassCounts.get(pinKey)) || 0;
+
+  if (targetPass === 0) {
+    return { mode: 'always', armedNow: true, usedUp: false, targetPass: 0, usedCount };
+  }
+  if (usedCount >= targetPass) {
+    return { mode: 'done', armedNow: false, usedUp: true, targetPass, usedCount };
+  }
+  if (usedCount + 1 === targetPass) {
+    return { mode: 'armed', armedNow: true, usedUp: false, targetPass, usedCount };
+  }
+  return { mode: 'waiting', armedNow: false, usedUp: false, targetPass, usedCount };
+}
+
+export function formatJumpBadgeText(item, pinKey = null) {
+  const lbl = String(item.text || '').trim();
+  const pg = item.targetPage || 1;
+  const base = lbl ? `${lbl} · p.${pg}` : `p.${pg}`;
+  const status = getJumpPinStatus(item, pinKey);
+
+  if (status.mode === 'armed') return `↷ ${base} · Pedale`;
+  if (status.mode === 'always') return `↷ ${base} · ∞`;
+  if (status.mode === 'waiting') return `↷ ${base} (#${status.targetPass})`;
+  if (status.mode === 'done') return `✓ ${base}`;
+  return `↷ ${base}`;
+}
+
+export function getJumpPinHalfDimensions(item, pinKey = null) {
+  const txt = formatJumpBadgeText(item, pinKey);
+  const hw = Math.min(0.24, Math.max(0.055, (txt.length * 4.6 + 18) / 800));
   const hh = 0.025;
   return { hw, hh };
 }
@@ -169,7 +203,7 @@ export function hitTestSelectionHandle(pt, item) {
   return bestId;
 }
 
-export function getItemBounds(item) {
+export function getItemBounds(item, pinKey = null) {
   if (item.type === 'stamp') {
     const sz = (item.fontSize || 16) / 16;
     const hw = Math.min(0.08, 0.022 * sz);
@@ -195,7 +229,7 @@ export function getItemBounds(item) {
     };
   }
   if (item.type === 'jump') {
-    const { hw, hh } = getJumpPinHalfDimensions(item);
+    const { hw, hh } = getJumpPinHalfDimensions(item, pinKey);
     return {
       minX: Math.max(0, item.x - hw),
       maxX: Math.min(1, item.x + hw),
@@ -219,9 +253,14 @@ export function getItemBounds(item) {
   };
 }
 
-export function hitTestStroke(pt, strokesArr) {
+export function hitTestStroke(pt, strokesArr, scoreId = null, realPage = null) {
   for (let i = strokesArr.length - 1; i >= 0; i--) {
-    const b = getItemBounds(strokesArr[i]);
+    const item = strokesArr[i];
+    const pinKey =
+      item.type === 'jump' && scoreId && realPage
+        ? getJumpPinKey(scoreId, realPage, item)
+        : null;
+    const b = getItemBounds(item, pinKey);
     if (pt.x >= b.minX && pt.x <= b.maxX && pt.y >= b.minY && pt.y <= b.maxY) return i;
   }
   return -1;

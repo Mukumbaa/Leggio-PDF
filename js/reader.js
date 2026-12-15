@@ -3,6 +3,8 @@ import { dbPut, dbGet } from './db.js';
 import { markBackupDirty, showToast } from './ui.js';
 import { autoSyncDirectoryIfConnected } from './backup.js';
 import { redrawAnnotations, hideSelectionFloatingBar } from './annotations.js';
+import { getJumpPinKey, getJumpPinStatus, getStrokesForPane } from './annotations/geometry.js';
+import { executeJumpPinNavigation, hideJumpReturnBadge, resolveDestinationReaderPage } from './annotations/jump-pins.js';
 import { focusReaderPedalInput, triggerPedalBadge } from './pedal.js';
 import {
   clearPageRenderCache,
@@ -10,6 +12,7 @@ import {
   getCurrentLayoutSignature,
   getCurrentPageContext,
   getPageContextAt,
+  isHalfPageEnabledForPage,
   isHalfPageModeEnabled,
   isHalfPageSplitActive,
   loadPdfDocumentForScore,
@@ -33,12 +36,21 @@ let refreshLibraryDataFn = null;
 let openSetlistEditorFn = null;
 let lastOpenedDocumentId = null;
 
+function resetPedalJumpSession() {
+  state.jumpPassCounts.clear();
+  state.pedalJumpHistory = [];
+  hideJumpReturnBadge();
+}
+
 function syncHalfPageButtonUI() {
   const btn = document.getElementById('btn-half-page-toggle');
   if (!btn) return;
-  const enabled = isHalfPageModeEnabled();
+  const ctx = getPageContextAt(state.pageNum);
+  const enabled = isHalfPageEnabledForPage(ctx);
+  const allMode = !!(ctx?.score?.halfPageMode && !state.twoPageMode);
   btn.classList.toggle('mono-btn-solid', enabled);
   btn.classList.toggle('mono-btn', !enabled);
+  btn.textContent = allMode ? '½P*' : '½P';
 }
 
 function syncTwoPageButtonUI() {
@@ -48,6 +60,62 @@ function syncTwoPageButtonUI() {
   btnTwoPage.classList.toggle('mono-btn-solid', !!state.twoPageMode);
   btnTwoPage.classList.toggle('mono-btn', !state.twoPageMode);
   labelTwoPage.textContent = state.twoPageMode ? '2P' : '1P';
+}
+
+function syncPedalJumpToggleUI() {
+  const btn = document.getElementById('btn-pedal-jump-toggle');
+  if (btn) {
+    btn.classList.toggle('mono-btn-solid', !!state.pedalJumpsEnabled);
+    btn.classList.toggle('mono-btn', !state.pedalJumpsEnabled);
+  }
+  const resetBtn = document.getElementById('btn-reset-jump-passes');
+  if (resetBtn) {
+    const hasHistory = state.jumpPassCounts.size > 0 || state.pedalJumpHistory.length > 0;
+    resetBtn.style.display = state.pedalJumpsEnabled && hasHistory ? 'inline-flex' : 'none';
+  }
+}
+
+function findArmedPedalJumpHint() {
+  if (!state.pedalJumpsEnabled) return null;
+  const panes = [
+    { ctx: getPageContextAt(state.pageNum), strokes: state.strokes || [] }
+  ];
+  if (state.twoPageMode && state.pageNum + 1 <= state.totalPages) {
+    panes.push({ ctx: getPageContextAt(state.pageNum + 1), strokes: getStrokesForPane('right') });
+  }
+  for (const { ctx, strokes } of panes) {
+    if (!ctx?.score) continue;
+    for (const item of strokes) {
+      if (!item || item.type !== 'jump' || !item.pedalEnabled) continue;
+      const key = getJumpPinKey(ctx.score.id, ctx.realPage, item);
+      const status = getJumpPinStatus(item, key);
+      if (status.armedNow) return item;
+    }
+  }
+  return null;
+}
+
+function updateStageNextHint() {
+  const hintEl = document.getElementById('stage-next-hint');
+  if (!hintEl) return;
+
+  const parts = [];
+  if (isHalfPageModeEnabled() && !state.halfPageOffset && state.pageNum < state.totalPages) {
+    parts.push('½P');
+  }
+  const armedJump = findArmedPedalJumpHint();
+  if (armedJump) {
+    const lbl = armedJump.text ? `${armedJump.text} · ` : '';
+    parts.push(`↷ ${lbl}p.${armedJump.targetPage}`);
+  }
+
+  if (parts.length > 0) {
+    hintEl.textContent = parts.join('  •  ');
+    hintEl.style.display = 'block';
+  } else {
+    hintEl.style.display = 'none';
+  }
+  syncPedalJumpToggleUI();
 }
 
 function updateZoomControlsUI() {
@@ -90,8 +158,9 @@ export async function openScoreInReader(scoreId, initialPage) {
     state.pageNum = Math.min(Math.max(1, initialPage || score.lastPage || 1), state.totalPages);
     state.halfPageOffset = false;
     state.strokesNextHalf = [];
+    resetPedalJumpSession();
 
-    if (score.halfPageMode && state.twoPageMode) {
+    if ((score.halfPageMode || (score.halfPages && score.halfPages.length > 0)) && state.twoPageMode) {
       state.twoPageMode = false;
       syncTwoPageButtonUI();
     }
@@ -218,6 +287,7 @@ async function applyRenderedPageEntryToStage(
   updateReaderHeaderAndControls(ctx, hasRight ? rightCtx : null, isHalfSplit);
   updateZoomControlsUI();
   syncHalfPageButtonUI();
+  updateStageNextHint();
 
   const pageKey = `${ctx.isSetlist ? 'sl' : 'sc'}_${state.pageNum}_${isHalfSplit ? 'half' : 'full'}_${ctx.score.id}_${ctx.realPage}_${hasRight ? '2p' : '1p'}`;
   if (state.lastRenderedPageKey !== pageKey) {
@@ -245,7 +315,8 @@ export async function renderCurrentPage() {
     lastOpenedDocumentId = docId;
     state.halfPageOffset = false;
     state.strokesNextHalf = [];
-    if (ctx.score?.halfPageMode && state.twoPageMode) {
+    resetPedalJumpSession();
+    if ((ctx.score?.halfPageMode || (ctx.score?.halfPages?.length > 0)) && state.twoPageMode) {
       state.twoPageMode = false;
       syncTwoPageButtonUI();
     }
@@ -385,8 +456,15 @@ function updateReaderHeaderAndControls(ctx, rightCtx = null, isHalfSplit = false
   slider.value = state.pageNum;
 
   const lastVisible = rightCtx ? state.pageNum + 1 : state.pageNum;
-  document.getElementById('btn-prev-page').disabled = state.pageNum <= 1 && !state.halfPageOffset;
-  document.getElementById('btn-next-page').disabled = lastVisible >= state.totalPages && !state.halfPageOffset;
+  const canUndoPedalJump =
+    state.pedalJumpsEnabled &&
+    state.pedalJumpHistory.length > 0 &&
+    state.pedalJumpHistory[state.pedalJumpHistory.length - 1].toPage === state.pageNum &&
+    !state.halfPageOffset;
+
+  document.getElementById('btn-prev-page').disabled = state.pageNum <= 1 && !state.halfPageOffset && !canUndoPedalJump;
+  document.getElementById('btn-next-page').disabled =
+    lastVisible >= state.totalPages && !state.halfPageOffset && !findArmedPedalJumpHint();
 
   const isStarred = (ctx.score.bookmarks || []).includes(ctx.realPage);
   const starBtn = document.getElementById('btn-reader-star');
@@ -408,22 +486,78 @@ export function goToPage(target) {
   renderCurrentPage();
 }
 
+function tryHandlePedalJumpOnExit(fromPedal) {
+  if (!state.pedalJumpsEnabled) return false;
+
+  const panes = [{ ctx: getPageContextAt(state.pageNum), strokes: state.strokes || [] }];
+  if (state.twoPageMode && state.pageNum + 1 <= state.totalPages) {
+    panes.push({ ctx: getPageContextAt(state.pageNum + 1), strokes: getStrokesForPane('right') });
+  }
+
+  const increments = [];
+  let triggeredPin = null;
+
+  for (const { ctx, strokes } of panes) {
+    if (!ctx?.score) continue;
+    for (const item of strokes) {
+      if (!item || item.type !== 'jump' || !item.pedalEnabled) continue;
+      const key = getJumpPinKey(ctx.score.id, ctx.realPage, item);
+      const prevCount = state.jumpPassCounts.get(key) || 0;
+      const nextCount = prevCount + 1;
+      const targetPass = item.pedalOnPass === undefined ? 1 : Number(item.pedalOnPass);
+
+      increments.push([key, prevCount]);
+      state.jumpPassCounts.set(key, nextCount);
+
+      if (!triggeredPin && (targetPass === 0 || nextCount === targetPass)) {
+        triggeredPin = item;
+      }
+    }
+  }
+
+  if (!triggeredPin) {
+    if (increments.length > 0) syncPedalJumpToggleUI();
+    return false;
+  }
+
+  const originPage = state.pageNum;
+  const originHalf = state.halfPageOffset;
+  const destinationPage = resolveDestinationReaderPage(triggeredPin);
+
+  state.pedalJumpHistory.push({
+    fromPage: originPage,
+    fromHalfOffset: originHalf,
+    toPage: destinationPage,
+    increments,
+    label: triggeredPin.text || ''
+  });
+
+  executeJumpPinNavigation(triggeredPin, { silentToast: fromPedal });
+  if (fromPedal) {
+    const lbl = triggeredPin.text ? `${triggeredPin.text} → p.${destinationPage}` : `Jump → p.${destinationPage}`;
+    triggerPedalBadge(`Pedal Jump: ${lbl}`);
+  }
+  syncPedalJumpToggleUI();
+  return true;
+}
+
 export function nextPage(fromPedal) {
-  if (isHalfPageModeEnabled()) {
-    if (!state.halfPageOffset && state.pageNum < state.totalPages) {
-      state.halfPageOffset = true;
-      renderCurrentPage();
-      if (fromPedal) triggerPedalBadge('Pedal: Half Page');
-      return;
-    }
-    if (state.halfPageOffset && state.pageNum < state.totalPages) {
-      state.halfPageOffset = false;
-      state.pageNum = Math.min(state.totalPages, state.pageNum + 1);
-      renderCurrentPage();
-      if (fromPedal) triggerPedalBadge('Pedal: Next');
-      return;
-    }
-    if (fromPedal) triggerPedalBadge('End of score');
+  if (isHalfPageModeEnabled() && !state.halfPageOffset && state.pageNum < state.totalPages) {
+    state.halfPageOffset = true;
+    renderCurrentPage();
+    if (fromPedal) triggerPedalBadge('Pedal: Half Page');
+    return;
+  }
+
+  if (tryHandlePedalJumpOnExit(fromPedal)) {
+    return;
+  }
+
+  if (state.halfPageOffset && state.pageNum < state.totalPages) {
+    state.halfPageOffset = false;
+    state.pageNum = Math.min(state.totalPages, state.pageNum + 1);
+    renderCurrentPage();
+    if (fromPedal) triggerPedalBadge('Pedal: Next');
     return;
   }
 
@@ -438,25 +572,42 @@ export function nextPage(fromPedal) {
 }
 
 export function prevPage(fromPedal) {
-  if (isHalfPageModeEnabled()) {
-    if (state.halfPageOffset) {
-      state.halfPageOffset = false;
+  if (state.pedalJumpsEnabled && state.pedalJumpHistory.length > 0) {
+    const lastJump = state.pedalJumpHistory[state.pedalJumpHistory.length - 1];
+    if (lastJump.toPage === state.pageNum && !state.halfPageOffset) {
+      state.pedalJumpHistory.pop();
+      for (const [key, prevCount] of lastJump.increments || []) {
+        if (prevCount <= 0) state.jumpPassCounts.delete(key);
+        else state.jumpPassCounts.set(key, prevCount);
+      }
+      hideJumpReturnBadge();
+      state.pageNum = lastJump.fromPage;
+      state.halfPageOffset = !!lastJump.fromHalfOffset;
       renderCurrentPage();
-      if (fromPedal) triggerPedalBadge('Pedal: Previous Half');
+      if (fromPedal) triggerPedalBadge(`Pedal: Back to p.${lastJump.fromPage}`);
       return;
     }
-    if (state.pageNum > 1) {
-      state.pageNum = Math.max(1, state.pageNum - 1);
-      state.halfPageOffset = true;
-      renderCurrentPage();
-      if (fromPedal) triggerPedalBadge('Pedal: Previous Half');
-      return;
-    }
-    if (fromPedal) triggerPedalBadge('Start of score');
+  }
+
+  if (state.halfPageOffset) {
+    state.halfPageOffset = false;
+    renderCurrentPage();
+    if (fromPedal) triggerPedalBadge('Pedal: Previous Half');
     return;
   }
 
   if (state.pageNum > 1) {
+    if (!state.twoPageMode) {
+      const prevPageNum = state.pageNum - 1;
+      const prevCtx = getPageContextAt(prevPageNum);
+      if (isHalfPageEnabledForPage(prevCtx)) {
+        state.pageNum = prevPageNum;
+        state.halfPageOffset = true;
+        renderCurrentPage();
+        if (fromPedal) triggerPedalBadge('Pedal: Previous Half');
+        return;
+      }
+    }
     const step = state.twoPageMode ? 2 : 1;
     goToPage(Math.max(1, state.pageNum - step));
     if (fromPedal) triggerPedalBadge('Pedal: Previous');
@@ -481,6 +632,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     hideSelectionFloatingBar();
     state.halfPageOffset = false;
     state.strokesNextHalf = [];
+    resetPedalJumpSession();
     lastOpenedDocumentId = null;
     const rpi = document.getElementById('reader-pedal-input');
     if (rpi) rpi.blur();
@@ -510,39 +662,158 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
 
   syncTwoPageButtonUI();
   syncHalfPageButtonUI();
+  syncPedalJumpToggleUI();
 
-  document.getElementById('btn-half-page-toggle')?.addEventListener('click', async () => {
-    const ctx = getCurrentPageContext('left');
-    if (!ctx || !ctx.score) return;
-
-    const nextEnabled = !ctx.score.halfPageMode;
-    ctx.score.halfPageMode = nextEnabled;
-    ctx.score.updatedAt = Date.now();
-
-    if (nextEnabled && state.twoPageMode) {
-      state.twoPageMode = false;
-      localStorage.setItem('leggio_two_page_mode', 'false');
-      syncTwoPageButtonUI();
+  document.getElementById('btn-pedal-jump-toggle')?.addEventListener('click', () => {
+    state.pedalJumpsEnabled = !state.pedalJumpsEnabled;
+    localStorage.setItem('leggio_pedal_jumps', String(state.pedalJumpsEnabled));
+    if (!state.pedalJumpsEnabled) {
+      resetPedalJumpSession();
     }
-
-    state.halfPageOffset = false;
-    state.selectedIndex = -1;
-    state.activePane = 'left';
-    hideSelectionFloatingBar();
-    syncHalfPageButtonUI();
-
-    await dbPut('scores', ctx.score);
-    markBackupDirty(true);
-    await autoSyncDirectoryIfConnected();
-
-    clearPageRenderCache();
-    await renderCurrentPage();
+    redrawAnnotations();
+    updateStageNextHint();
+    const ctx = getPageContextAt(state.pageNum);
+    if (ctx) {
+      const rightCtx =
+        state.twoPageMode && state.pageNum + 1 <= state.totalPages
+          ? getPageContextAt(state.pageNum + 1)
+          : null;
+      updateReaderHeaderAndControls(ctx, rightCtx, isHalfPageSplitActive());
+    }
     showToast(
-      nextEnabled
-        ? `Half-page turn (½P) enabled for "${ctx.score.title}"`
-        : `Half-page turn disabled for "${ctx.score.title}"`
+      state.pedalJumpsEnabled
+        ? 'Pedal Auto-Jump ON (triggers armed jumps)'
+        : 'Pedal Auto-Jump OFF (normal page turns)'
     );
   });
+
+  document.getElementById('btn-reset-jump-passes')?.addEventListener('click', () => {
+    resetPedalJumpSession();
+    redrawAnnotations();
+    updateStageNextHint();
+    const ctx = getPageContextAt(state.pageNum);
+    if (ctx) {
+      const rightCtx =
+        state.twoPageMode && state.pageNum + 1 <= state.totalPages
+          ? getPageContextAt(state.pageNum + 1)
+          : null;
+      updateReaderHeaderAndControls(ctx, rightCtx, isHalfPageSplitActive());
+    }
+    showToast('Jump pass counters reset');
+  });
+
+  const halfPageBtn = document.getElementById('btn-half-page-toggle');
+  if (halfPageBtn) {
+    let halfLongPressTimer = null;
+    let halfLongPressTriggered = false;
+
+    async function toggleWholeScoreHalfPage() {
+      const ctx = getCurrentPageContext('left');
+      if (!ctx || !ctx.score) return;
+
+      const nextAll = !ctx.score.halfPageMode;
+      ctx.score.halfPageMode = nextAll;
+      ctx.score.updatedAt = Date.now();
+
+      if (nextAll && state.twoPageMode) {
+        state.twoPageMode = false;
+        localStorage.setItem('leggio_two_page_mode', 'false');
+        syncTwoPageButtonUI();
+      }
+
+      state.halfPageOffset = false;
+      state.selectedIndex = -1;
+      state.activePane = 'left';
+      hideSelectionFloatingBar();
+      syncHalfPageButtonUI();
+      updateStageNextHint();
+
+      await dbPut('scores', ctx.score);
+      markBackupDirty(true);
+      await autoSyncDirectoryIfConnected();
+
+      clearPageRenderCache();
+      await renderCurrentPage();
+      showToast(
+        nextAll
+          ? `Half-page (½P) enabled on ALL pages of "${ctx.score.title}"`
+          : `Whole-score half-page disabled for "${ctx.score.title}"`
+      );
+    }
+
+    halfPageBtn.addEventListener('pointerdown', () => {
+      halfLongPressTriggered = false;
+      clearTimeout(halfLongPressTimer);
+      halfLongPressTimer = setTimeout(() => {
+        halfLongPressTriggered = true;
+        toggleWholeScoreHalfPage();
+      }, 550);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
+      halfPageBtn.addEventListener(ev, () => clearTimeout(halfLongPressTimer));
+    });
+    halfPageBtn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      clearTimeout(halfLongPressTimer);
+      halfLongPressTriggered = true;
+      toggleWholeScoreHalfPage();
+    });
+
+    halfPageBtn.addEventListener('click', async () => {
+      if (halfLongPressTriggered) {
+        halfLongPressTriggered = false;
+        return;
+      }
+      const ctx = getCurrentPageContext('left');
+      if (!ctx || !ctx.score) return;
+
+      if (ctx.score.halfPageMode) {
+        ctx.score.halfPageMode = false;
+        ctx.score.updatedAt = Date.now();
+        state.halfPageOffset = false;
+        await dbPut('scores', ctx.score);
+        markBackupDirty(true);
+        await autoSyncDirectoryIfConnected();
+        clearPageRenderCache();
+        await renderCurrentPage();
+        showToast('Whole-score ½P disabled (tap again to enable on this page only)');
+        return;
+      }
+
+      if (!Array.isArray(ctx.score.halfPages)) ctx.score.halfPages = [];
+      const set = new Set(ctx.score.halfPages);
+      const nextEnabled = !set.has(ctx.realPage);
+      if (nextEnabled) set.add(ctx.realPage);
+      else set.delete(ctx.realPage);
+      ctx.score.halfPages = Array.from(set).sort((a, b) => a - b);
+      ctx.score.updatedAt = Date.now();
+
+      if (nextEnabled && state.twoPageMode) {
+        state.twoPageMode = false;
+        localStorage.setItem('leggio_two_page_mode', 'false');
+        syncTwoPageButtonUI();
+      }
+
+      state.halfPageOffset = false;
+      state.selectedIndex = -1;
+      state.activePane = 'left';
+      hideSelectionFloatingBar();
+      syncHalfPageButtonUI();
+      updateStageNextHint();
+
+      await dbPut('scores', ctx.score);
+      markBackupDirty(true);
+      await autoSyncDirectoryIfConnected();
+
+      clearPageRenderCache();
+      await renderCurrentPage();
+      showToast(
+        nextEnabled
+          ? `½P enabled on Page ${ctx.realPage} (hold ½P for whole score)`
+          : `½P disabled on Page ${ctx.realPage}`
+      );
+    });
+  }
 
   document.getElementById('btn-two-page-toggle')?.addEventListener('click', async () => {
     state.twoPageMode = !state.twoPageMode;
@@ -550,14 +821,6 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
 
     if (state.twoPageMode) {
       state.halfPageOffset = false;
-      const ctx = getCurrentPageContext('left');
-      if (ctx?.score?.halfPageMode) {
-        ctx.score.halfPageMode = false;
-        ctx.score.updatedAt = Date.now();
-        await dbPut('scores', ctx.score);
-        markBackupDirty(true);
-        await autoSyncDirectoryIfConnected();
-      }
     }
 
     state.zoomMode = 'fit-page';

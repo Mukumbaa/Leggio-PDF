@@ -80,3 +80,10 @@
 #jump-return-badge:active:not(:disabled) {
   transform: translateX(-50%) scale(0.97) !important;
 }
+/* Full-screen next-action hint (half-page / pedal jump) */
+#stage-next-hint {
+  bottom: calc(4.1rem + var(--safe-bottom));
+}
+body.stage-mode #stage-next-hint {
+  bottom: calc(0.9rem + var(--safe-bottom));
+}

@@ -183,6 +183,7 @@
 
       <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
 
+        <button type="button" id="btn-reset-jump-passes" style="display: none;" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-semibold items-center gap-1" title="Reset pedal jump pass counters">&#8634; Jumps</button>
         <button type="button" id="btn-reader-add-to-setlist" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-semibold hidden md:flex items-center gap-1" title="Add this score to a Setlist">
           <span>+ Setlist</span>
         </button>
@@ -342,6 +343,9 @@
           <button type="button" id="btn-sel-longer" class="mono-btn px-2 py-1 rounded text-[11px] font-bold items-center justify-center" title="Extend length">L+</button>
           <button type="button" id="btn-sel-narrower" class="mono-btn px-2 py-1 rounded text-[11px] font-bold items-center justify-center" title="Narrow hairpin height">H&minus;</button>
           <button type="button" id="btn-sel-wider" class="mono-btn px-2 py-1 rounded text-[11px] font-bold items-center justify-center" title="Widen hairpin height">H+</button>
+          <button type="button" id="btn-sel-edit" style="display: none;" class="mono-btn px-2 py-1 rounded text-[11px] font-semibold items-center gap-1" title="Edit jump target or pedal setting">
+            <span>Edit</span>
+          </button>
           <button type="button" id="btn-sel-duplicate" class="mono-btn px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1" title="Duplicate selected item">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 01-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 011.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 00-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 01-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 00-3.375-3.375h-1.5a1.125 1.125 0 01-1.125-1.125v-1.5a3.375 3.375 0 00-3.375-3.375H9.75" /></svg>
             <span>Duplicate</span>
@@ -353,6 +357,7 @@
         </div>
       </div>
 
+      <div id="stage-next-hint" style="display: none;" class="fixed right-4 z-30 px-2.5 py-1 rounded-full text-[11px] font-bold tracking-wide pointer-events-none mono-btn-solid shadow-md opacity-90"></div>
       <div id="pedal-flash-badge" class="fixed bottom-20 right-5 z-30 px-3.5 py-2 rounded-lg text-xs font-semibold tracking-wide pointer-events-none opacity-0 mono-btn-solid shadow-md">
         <span id="pedal-flash-text">Pedal: Next</span>
       </div>
@@ -381,6 +386,7 @@
           <span id="label-two-page">1P</span>
         </button>
         <button type="button" id="btn-half-page-toggle" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold" title="Toggle Half-Page Turn (saved per score)">½P</button>
+        <button type="button" id="btn-pedal-jump-toggle" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold" title="Allow pedal (Next) to trigger Jump Pins (OFF by default = normal page turns)">&#8631; Jump</button>
       </div>
 
       <button type="button" id="btn-next-page" class="mono-btn-solid px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Next Page">
@@ -439,6 +445,21 @@
       </div>
     </div>
 
+    <div class="pt-2 border-t space-y-2" style="border-color: var(--border-line)">
+      <label class="flex items-center gap-2 cursor-pointer text-xs font-semibold">
+        <input type="checkbox" id="jump-pedal-enabled" class="w-4 h-4 accent-neutral-900 dark:accent-neutral-100 rounded" />
+        <span>Trigger with Pedal (Next) when leaving this page</span>
+      </label>
+      <div id="jump-pedal-pass-wrap" style="display: none;" class="flex items-center justify-between gap-2 pl-6">
+        <span class="text-[11px]" style="color: var(--text-muted)">Trigger on pass:</span>
+        <div class="flex items-center gap-1">
+          <button type="button" data-jump-pass="1" class="jump-pass-btn mono-btn-solid px-2.5 py-1 rounded text-[11px] font-bold">1st</button>
+          <button type="button" data-jump-pass="2" class="jump-pass-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">2nd</button>
+          <button type="button" data-jump-pass="3" class="jump-pass-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">3rd</button>
+          <button type="button" data-jump-pass="0" class="jump-pass-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">Always</button>
+        </div>
+      </div>
+    </div>
     <div class="flex justify-end gap-2 pt-1">
       <button type="button" id="btn-jump-pin-cancel" class="mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Cancel</button>
       <button type="button" id="btn-jump-pin-confirm" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Place Jump Button</button>

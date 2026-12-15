@@ -6,6 +6,8 @@ import {
   CIRCLED_STRINGS,
   formatJumpBadgeText,
   getItemBounds,
+  getJumpPinKey,
+  getJumpPinStatus,
   getSelectionHandles,
   getStrokesForPane,
   isHalfSplitActive
@@ -47,6 +49,7 @@ export function showSelectionFloatingBar(bounds, item, pane = 'left') {
   const isScalableText = !!(item && (item.type === 'stamp' || item.type === 'text'));
   const isLine = !!(item && item.type === 'line');
   const isHairpin = !!(item && (item.type === 'cresc' || item.type === 'dim'));
+  const isJump = !!(item && item.type === 'jump');
 
   document.getElementById('btn-sel-smaller').style.display = isScalableText ? 'inline-flex' : 'none';
   document.getElementById('btn-sel-larger').style.display = isScalableText ? 'inline-flex' : 'none';
@@ -54,6 +57,8 @@ export function showSelectionFloatingBar(bounds, item, pane = 'left') {
   document.getElementById('btn-sel-longer').style.display = isLine || isHairpin ? 'inline-flex' : 'none';
   document.getElementById('btn-sel-narrower').style.display = isHairpin ? 'inline-flex' : 'none';
   document.getElementById('btn-sel-wider').style.display = isHairpin ? 'inline-flex' : 'none';
+  const editBtn = document.getElementById('btn-sel-edit');
+  if (editBtn) editBtn.style.display = isJump ? 'inline-flex' : 'none';
 
   const currentColor = ((item && item.color) || '#0A0A0A').toUpperCase();
   document.querySelectorAll('.sel-ink-btn').forEach((btn) => {
@@ -90,11 +95,16 @@ function drawRoundedPill(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpInteractive) {
+function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpInteractive, pageCtx = null) {
   const scaleFactor = w / 800;
 
   strokesArr.forEach((item, idx) => {
     if (item.type === 'jump' && jumpInteractive) return;
+
+    const pinKey =
+      item.type === 'jump' && pageCtx?.score
+        ? getJumpPinKey(pageCtx.score.id, pageCtx.realPage, item)
+        : null;
 
     drawCtx.save();
     if (item.type === 'stamp') {
@@ -147,7 +157,8 @@ function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpIn
       drawCtx.textBaseline = 'middle';
       drawCtx.fillText(txt, cx, cy + 0.5);
     } else if (item.type === 'jump') {
-      const labelText = formatJumpBadgeText(item);
+      const status = getJumpPinStatus(item, pinKey);
+      const labelText = formatJumpBadgeText(item, pinKey);
       const fontSize = Math.max(10, Math.round(11 * scaleFactor));
       drawCtx.font = `700 ${fontSize}px Inter, sans-serif`;
       const textWidth = drawCtx.measureText(labelText).width;
@@ -159,12 +170,13 @@ function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpIn
       const ry = cy - pillH / 2;
       const accent = item.color || '#0A0A0A';
 
+      if (status.mode === 'done') drawCtx.globalAlpha = 0.55;
       drawCtx.fillStyle = 'rgba(255, 255, 255, 0.94)';
       drawRoundedPill(drawCtx, rx, ry, pillW, pillH, pillH / 2);
       drawCtx.fill();
 
       drawCtx.strokeStyle = accent;
-      drawCtx.lineWidth = Math.max(1.4, 1.6 * scaleFactor);
+      drawCtx.lineWidth = Math.max(1.4, (status.armedNow ? 2.1 : 1.6) * scaleFactor);
       drawRoundedPill(drawCtx, rx, ry, pillW, pillH, pillH / 2);
       drawCtx.stroke();
 
@@ -192,7 +204,7 @@ function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpIn
     }
 
     if (idx === selectedIdx) {
-      const b = getItemBounds(item);
+      const b = getItemBounds(item, pinKey);
       drawCtx.globalAlpha = 1;
       drawCtx.strokeStyle = '#0A0A0A';
       drawCtx.lineWidth = Math.max(1.5, 1.5 * scaleFactor);
@@ -224,12 +236,14 @@ function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx, isPrimaryLeft = 
   const w = canvasEl.width;
   const h = canvasEl.height;
   const jumpInteractive = areJumpPinsInteractive();
+  const leftCtx = getCurrentPageContextFn ? getCurrentPageContextFn('left') : null;
 
   drawCtx.clearRect(0, 0, w, h);
 
   if (isPrimaryLeft && isHalfSplitActive()) {
     const activePane = state.activePane || 'left';
     const halfH = Math.floor(h / 2);
+    const nextHalfCtx = getCurrentPageContextFn ? getCurrentPageContextFn('next-half') : null;
 
     drawCtx.save();
     drawCtx.beginPath();
@@ -241,7 +255,8 @@ function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx, isPrimaryLeft = 
       h,
       state.strokesNextHalf || [],
       activePane === 'next-half' ? state.selectedIndex : -1,
-      jumpInteractive
+      jumpInteractive,
+      nextHalfCtx
     );
     drawCtx.restore();
 
@@ -255,13 +270,20 @@ function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx, isPrimaryLeft = 
       h,
       strokesArr,
       activePane === 'left' ? state.selectedIndex : -1,
-      jumpInteractive
+      jumpInteractive,
+      leftCtx
     );
     drawCtx.restore();
     return;
   }
 
-  drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpInteractive);
+  const paneCtx = isPrimaryLeft
+    ? leftCtx
+    : getCurrentPageContextFn
+      ? getCurrentPageContextFn('right')
+      : null;
+
+  drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpInteractive, paneCtx);
 }
 
 export function redrawAnnotations() {

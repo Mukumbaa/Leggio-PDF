@@ -4,11 +4,14 @@ import {
   escapeHtmlAttr,
   formatJumpBadgeText,
   getJumpPinHalfDimensions,
+  getJumpPinKey,
+  getJumpPinStatus,
   getStrokesForPane,
   isHalfSplitActive,
   setRedoForPane
 } from './geometry.js';
 
+let getCurrentPageContextFn = null;
 let pendingJumpPlacement = null;
 let jumpReturnTimer = null;
 let jumpReturnTargetPage = null;
@@ -38,29 +41,33 @@ export function showJumpReturnBadge(originPage) {
   }, 6000);
 }
 
-export function executeJumpPinNavigation(pin) {
-  if (!pin || !pin.targetPage) return false;
-  const originPage = state.pageNum || 1;
+export function resolveDestinationReaderPage(pin) {
   let destinationPage = parseInt(pin.targetPage, 10) || 1;
-
   if (state.activeSetlist && pin.targetScoreId && Array.isArray(state.virtualPages)) {
     const vIdx = state.virtualPages.findIndex(
       (vp) => vp.scoreId === pin.targetScoreId && vp.realPage === destinationPage
     );
     if (vIdx >= 0) destinationPage = vIdx + 1;
   }
-
   const total = Math.max(1, state.totalPages || 1);
-  destinationPage = Math.min(total, Math.max(1, destinationPage));
+  return Math.min(total, Math.max(1, destinationPage));
+}
+
+export function executeJumpPinNavigation(pin, { silentToast = false } = {}) {
+  if (!pin || !pin.targetPage) return false;
+  const originPage = state.pageNum || 1;
+  const destinationPage = resolveDestinationReaderPage(pin);
 
   if (destinationPage === originPage && !state.halfPageOffset) {
-    showToast(`Already on Page ${destinationPage}`);
+    if (!silentToast) showToast(`Already on Page ${destinationPage}`);
     return true;
   }
 
   if (typeof window.__leggioGoToPage === 'function') {
     window.__leggioGoToPage(destinationPage);
-    showToast(pin.text ? `Jump (${pin.text}) → Page ${destinationPage}` : `Jump → Page ${destinationPage}`);
+    if (!silentToast) {
+      showToast(pin.text ? `Jump (${pin.text}) → Page ${destinationPage}` : `Jump → Page ${destinationPage}`);
+    }
   } else {
     window.dispatchEvent(
       new CustomEvent('leggio:jump-page', {
@@ -95,7 +102,9 @@ export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
       const nx = (clientX - rect.left) / rect.width;
       const ny = (clientY - rect.top) / rect.height;
 
-      const strokesToCheck = isHalfSplitActive()
+      const split = isHalfSplitActive();
+      const ctxMain = getCurrentPageContextFn ? getCurrentPageContextFn(split && ny < 0.5 ? 'next-half' : 'left') : null;
+      const strokesToCheck = split
         ? ny < 0.5
           ? (state.strokesNextHalf || []).filter((it) => it && it.type === 'jump' && it.y < 0.5)
           : (state.strokes || []).filter((it) => it && it.type === 'jump' && it.y >= 0.5)
@@ -103,7 +112,8 @@ export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
 
       for (let i = strokesToCheck.length - 1; i >= 0; i--) {
         const item = strokesToCheck[i];
-        const { hw, hh } = getJumpPinHalfDimensions(item);
+        const pinKey = ctxMain?.score ? getJumpPinKey(ctxMain.score.id, ctxMain.realPage, item) : null;
+        const { hw, hh } = getJumpPinHalfDimensions(item, pinKey);
         if (Math.abs(nx - item.x) <= hw + 0.015 && Math.abs(ny - item.y) <= hh + 0.012) {
           return executeJumpPinNavigation(item);
         }
@@ -114,6 +124,7 @@ export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
   if (state.twoPageMode) {
     const rightCanvas = document.getElementById('draw-canvas-right');
     const rightStrokes = getStrokesForPane('right');
+    const rightCtx = getCurrentPageContextFn ? getCurrentPageContextFn('right') : null;
     if (rightCanvas && rightStrokes.length) {
       const rect = rightCanvas.getBoundingClientRect();
       if (
@@ -129,7 +140,8 @@ export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
         for (let i = rightStrokes.length - 1; i >= 0; i--) {
           const item = rightStrokes[i];
           if (!item || item.type !== 'jump') continue;
-          const { hw, hh } = getJumpPinHalfDimensions(item);
+          const pinKey = rightCtx?.score ? getJumpPinKey(rightCtx.score.id, rightCtx.realPage, item) : null;
+          const { hw, hh } = getJumpPinHalfDimensions(item, pinKey);
           if (Math.abs(nx - item.x) <= hw + 0.015 && Math.abs(ny - item.y) <= hh + 0.012) {
             return executeJumpPinNavigation(item);
           }
@@ -172,16 +184,34 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
     return;
   }
 
-  let pins = [];
+  let entries = [];
   if (pane === 'left' && isHalfSplitActive()) {
-    const topPins = (state.strokesNextHalf || []).filter((it) => it && it.type === 'jump' && it.y < 0.49);
-    const bottomPins = (state.strokes || []).filter((it) => it && it.type === 'jump' && it.y >= 0.51);
-    pins = [...topPins, ...bottomPins];
+    const nextCtx = getCurrentPageContextFn ? getCurrentPageContextFn('next-half') : null;
+    const leftCtx = getCurrentPageContextFn ? getCurrentPageContextFn('left') : null;
+    const topPins = (state.strokesNextHalf || [])
+      .filter((it) => it && it.type === 'jump' && it.y < 0.49)
+      .map((pin) => ({
+        pin,
+        pinKey: nextCtx?.score ? getJumpPinKey(nextCtx.score.id, nextCtx.realPage, pin) : null
+      }));
+    const bottomPins = (state.strokes || [])
+      .filter((it) => it && it.type === 'jump' && it.y >= 0.51)
+      .map((pin) => ({
+        pin,
+        pinKey: leftCtx?.score ? getJumpPinKey(leftCtx.score.id, leftCtx.realPage, pin) : null
+      }));
+    entries = [...topPins, ...bottomPins];
   } else {
-    pins = strokesArr.filter((it) => it && it.type === 'jump');
+    const ctx = getCurrentPageContextFn ? getCurrentPageContextFn(pane) : null;
+    entries = strokesArr
+      .filter((it) => it && it.type === 'jump')
+      .map((pin) => ({
+        pin,
+        pinKey: ctx?.score ? getJumpPinKey(ctx.score.id, ctx.realPage, pin) : null
+      }));
   }
 
-  if (!pins.length) {
+  if (!entries.length) {
     if (container.dataset.pinsSig !== '') {
       container.dataset.pinsSig = '';
       if (container.childElementCount > 0) container.innerHTML = '';
@@ -189,19 +219,35 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
     return;
   }
 
-  const sig = pins
-    .map((p) => `${p.x.toFixed(4)}_${p.y.toFixed(4)}_${p.targetPage}_${p.text || ''}_${p.color || ''}`)
+  const enriched = entries.map(({ pin, pinKey }) => ({
+    pin,
+    pinKey,
+    status: getJumpPinStatus(pin, pinKey),
+    labelText: formatJumpBadgeText(pin, pinKey)
+  }));
+
+  const sig = enriched
+    .map(
+      ({ pin, status, labelText }) =>
+        `${pin.x.toFixed(4)}_${pin.y.toFixed(4)}_${pin.color || ''}_${status.mode}_${labelText}`
+    )
     .join('|');
   if (container.dataset.pinsSig === sig) return;
   container.dataset.pinsSig = sig;
 
-  container.innerHTML = pins
-    .map((pin, idx) => {
+  container.innerHTML = enriched
+    .map(({ pin, status, labelText }, idx) => {
       const leftPct = Math.min(96, Math.max(4, pin.x * 100));
       const topPct = Math.min(97, Math.max(3, pin.y * 100));
       const accent = escapeHtmlAttr(pin.color || '#0A0A0A');
-      const label = escapeHtmlAttr(formatJumpBadgeText(pin));
-      return `<button type="button" class="jump-pin-hit-btn" data-jump-idx="${idx}" aria-label="${label}" title="${label}" style="position: absolute; left: ${leftPct}%; top: ${topPct}%; transform: translate(-50%, -50%); pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; padding: 2px 9px; border-radius: 9999px; background: rgba(255, 255, 255, 0.96); color: ${accent}; border: 1.5px solid ${accent}; font-family: Inter, -apple-system, sans-serif; font-size: 11px; font-weight: 700; line-height: 1.2; white-space: nowrap; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;">${label}</button>`;
+      const label = escapeHtmlAttr(labelText);
+      const borderWidth = status.armedNow ? '2px' : '1.5px';
+      const opacity = status.mode === 'done' ? '0.52' : '1';
+      const shadow = status.armedNow
+        ? '0 2px 8px rgba(0, 0, 0, 0.24)'
+        : '0 2px 6px rgba(0, 0, 0, 0.16)';
+
+      return `<button type="button" class="jump-pin-hit-btn" data-jump-idx="${idx}" aria-label="${label}" title="${label}" style="position: absolute; left: ${leftPct}%; top: ${topPct}%; transform: translate(-50%, -50%); pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; padding: 2px 9px; border-radius: 9999px; background: rgba(255, 255, 255, 0.96); color: ${accent}; border: ${borderWidth} solid ${accent}; opacity: ${opacity}; font-family: Inter, -apple-system, sans-serif; font-size: 11px; font-weight: 700; line-height: 1.2; white-space: nowrap; box-shadow: ${shadow}; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;">${label}</button>`;
     })
     .join('');
 
@@ -215,7 +261,7 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
       if (Date.now() - lastTriggerAt < 350) return;
       lastTriggerAt = Date.now();
       const idx = parseInt(btn.dataset.jumpIdx, 10);
-      if (pins[idx]) executeJumpPinNavigation(pins[idx]);
+      if (enriched[idx]?.pin) executeJumpPinNavigation(enriched[idx].pin);
     };
 
     btn.addEventListener('pointerdown', (e) => {
@@ -236,10 +282,36 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
 }
 
 export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
+  getCurrentPageContextFn = getCurrentPageContext;
+
   const modalJumpPin = document.getElementById('modal-jump-pin');
   const modalBackdrop = document.getElementById('modal-backdrop');
   const jumpPageInput = document.getElementById('jump-target-page-input');
   const jumpLabelInput = document.getElementById('jump-label-input');
+  const pedalCheckbox = document.getElementById('jump-pedal-enabled');
+  const pedalPassWrap = document.getElementById('jump-pedal-pass-wrap');
+  const confirmBtn = document.getElementById('btn-jump-pin-confirm');
+
+  let selectedPedalPass = 1;
+
+  function syncPedalPassUI() {
+    if (pedalPassWrap) {
+      pedalPassWrap.style.display = pedalCheckbox && pedalCheckbox.checked ? 'flex' : 'none';
+    }
+    document.querySelectorAll('.jump-pass-btn').forEach((btn) => {
+      const active = Number(btn.dataset.jumpPass) === selectedPedalPass;
+      btn.classList.toggle('mono-btn-solid', active);
+      btn.classList.toggle('mono-btn', !active);
+    });
+  }
+
+  pedalCheckbox?.addEventListener('change', syncPedalPassUI);
+  document.querySelectorAll('.jump-pass-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedPedalPass = Number(btn.dataset.jumpPass);
+      syncPedalPassUI();
+    });
+  });
 
   const returnBadge = document.getElementById('jump-return-badge');
   if (returnBadge) {
@@ -290,17 +362,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
     pendingJumpPlacement = null;
   }
 
-  function openJumpPinModal(pane, pt) {
-    pendingJumpPlacement = { pane, pt };
-    const ctx = getCurrentPageContext ? getCurrentPageContext(pane) : null;
-    const total = Math.max(1, state.totalPages || 1);
-    const defaultTarget = state.pageNum > 1 ? 1 : Math.min(total, 2);
-
-    jumpPageInput.min = 1;
-    jumpPageInput.max = total;
-    jumpPageInput.value = defaultTarget;
-    jumpLabelInput.value = 'D.S.';
-
+  function populateFavoritesQuickPick(ctx) {
     const favWrap = document.getElementById('jump-favorites-quickpick');
     const favList = document.getElementById('jump-favorites-list');
     const bms = (ctx?.score?.bookmarks || []).slice().sort((a, b) => a - b);
@@ -327,11 +389,45 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
     } else if (favWrap) {
       favWrap.style.display = 'none';
     }
+  }
+
+  function openJumpPinModal(pane, pt, editIndex = -1) {
+    const ctx = getCurrentPageContext ? getCurrentPageContext(pane) : null;
+    const total = Math.max(1, state.totalPages || 1);
+    const strokesArr = getStrokesForPane(pane);
+    const existing = editIndex >= 0 ? strokesArr[editIndex] : null;
+
+    pendingJumpPlacement = { pane, pt: pt || (existing ? { x: existing.x, y: existing.y } : { x: 0.5, y: 0.5 }), editIndex };
+
+    jumpPageInput.min = 1;
+    jumpPageInput.max = total;
+
+    if (existing) {
+      jumpPageInput.value = existing.targetPage || 1;
+      jumpLabelInput.value = existing.text || '';
+      if (pedalCheckbox) pedalCheckbox.checked = !!existing.pedalEnabled;
+      selectedPedalPass = existing.pedalOnPass === undefined ? 1 : Number(existing.pedalOnPass);
+      if (confirmBtn) confirmBtn.textContent = 'Save Changes';
+    } else {
+      const defaultTarget = state.pageNum > 1 ? 1 : Math.min(total, 2);
+      jumpPageInput.value = defaultTarget;
+      jumpLabelInput.value = 'D.S.';
+      if (pedalCheckbox) pedalCheckbox.checked = false;
+      selectedPedalPass = 1;
+      if (confirmBtn) confirmBtn.textContent = 'Place Jump Button';
+    }
+
+    syncPedalPassUI();
+    populateFavoritesQuickPick(ctx);
 
     if (modalBackdrop) modalBackdrop.style.display = 'block';
     if (modalJumpPin) modalJumpPin.style.display = 'block';
     jumpLabelInput.focus();
     jumpLabelInput.select();
+  }
+
+  function openEditJumpPinModal(pane, pinIndex) {
+    openJumpPinModal(pane, null, pinIndex);
   }
 
   document.querySelectorAll('[data-jump-preset]').forEach((btn) => {
@@ -348,30 +444,54 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
 
   document.getElementById('btn-jump-pin-cancel')?.addEventListener('click', closeJumpPinModal);
 
-  document.getElementById('btn-jump-pin-confirm')?.addEventListener('click', async () => {
+  confirmBtn?.addEventListener('click', async () => {
     if (!pendingJumpPlacement) return;
-    const { pane, pt } = pendingJumpPlacement;
+    const { pane, pt, editIndex } = pendingJumpPlacement;
     const total = Math.max(1, state.totalPages || 1);
     const targetPage = Math.min(total, Math.max(1, parseInt(jumpPageInput.value, 10) || 1));
     const label = String(jumpLabelInput.value || '').trim();
+    const pedalEnabled = !!(pedalCheckbox && pedalCheckbox.checked);
+    const pedalOnPass = pedalEnabled ? selectedPedalPass : 1;
 
     const strokesArr = getStrokesForPane(pane);
-    strokesArr.push({
-      type: 'jump',
-      x: pt.x,
-      y: pt.y,
-      targetPage,
-      text: label,
-      color: state.strokeColor
-    });
-    setRedoForPane(pane, []);
-    state.activePane = pane;
-    state.selectedIndex = -1;
-    state.tool = 'pen';
+    if (editIndex >= 0 && strokesArr[editIndex]) {
+      const item = strokesArr[editIndex];
+      item.targetPage = targetPage;
+      item.text = label;
+      item.pedalEnabled = pedalEnabled;
+      item.pedalOnPass = pedalOnPass;
+      if (!item.id) {
+        item.id = 'jp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      }
+      state.selectedIndex = -1;
+      document.getElementById('selection-floating-bar').style.display = 'none';
+    } else {
+      strokesArr.push({
+        id: 'jp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        type: 'jump',
+        x: pt.x,
+        y: pt.y,
+        targetPage,
+        text: label,
+        color: state.strokeColor,
+        pedalEnabled,
+        pedalOnPass
+      });
+      setRedoForPane(pane, []);
+      state.activePane = pane;
+      state.selectedIndex = -1;
+      state.tool = 'pen';
+    }
+
     closeJumpPinModal();
     if (onPinPlaced) await onPinPlaced(pane);
-    showToast(`Jump button placed → Page ${targetPage}`);
+
+    if (pedalEnabled && !state.pedalJumpsEnabled) {
+      showToast('Jump saved — enable "↷ Jump" in bottom bar to trigger it by pedal');
+    } else {
+      showToast(editIndex >= 0 ? `Jump updated → Page ${targetPage}` : `Jump button placed → Page ${targetPage}`);
+    }
   });
 
-  return { openJumpPinModal, closeJumpPinModal };
+  return { openJumpPinModal, openEditJumpPinModal, closeJumpPinModal };
 }

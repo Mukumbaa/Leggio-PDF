@@ -57,6 +57,10 @@ export const state = {
   strokesRight: [],
   redoStackRight: [],
   activePane: 'left',
+
+  pedalJumpsEnabled: localStorage.getItem('leggio_pedal_jumps') === 'true',
+  jumpPassCounts: new Map(),
+  pedalJumpHistory: []
 };
 
 export function normalizeText(str) {

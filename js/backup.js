@@ -77,7 +77,10 @@ export async function buildLightweightDbObject() {
       relativePath: s.relativePath || s.fileName || `${s.title}.pdf`,
       folderName: (state.folders.find((f) => f.id === s.folderId) || {}).name || null,
       lastPage: s.lastPage || 1,
-      bookmarks: s.bookmarks || []
+      bookmarks: s.bookmarks || [],
+      halfPages: Array.isArray(s.halfPages) ? s.halfPages : [],
+      halfPageMode: !!s.halfPageMode,
+      bookmarkLabels: s.bookmarkLabels || {},
     })),
     annotations: allAnnotations.map((a) => ({
       ...a,
@@ -140,6 +143,13 @@ export async function applyLightweightDbPayload(payload, onProgress) {
     }
     if (Array.isArray(meta.bookmarks)) {
       localScore.bookmarks = Array.from(new Set([...(localScore.bookmarks || []), ...meta.bookmarks])).sort((a, b) => a - b);
+    }
+    if (Array.isArray(meta.halfPages)) {
+      localScore.halfPages = Array.from(new Set([...(localScore.halfPages || []), ...meta.halfPages])).sort((a, b) => a - b);
+    }
+    if (meta.halfPageMode) localScore.halfPageMode = true;
+    if (meta.bookmarkLabels && typeof meta.bookmarkLabels === 'object') {
+      localScore.bookmarkLabels = { ...(localScore.bookmarkLabels || {}), ...meta.bookmarkLabels };
     }
     if (meta.lastPage) localScore.lastPage = meta.lastPage;
     await dbPut('scores', localScore);
