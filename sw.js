@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'leggio-pdf-v2';
+const CACHE_VERSION = 'leggio-pdf-v3';
 const LOCAL_CACHE = `${CACHE_VERSION}-local`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;
 
@@ -152,6 +152,11 @@ self.addEventListener('activate', (event) => {
 async function handleLocalRequest(request) {
   const localCache = await caches.open(LOCAL_CACHE);
   const isNav = request.mode === 'navigate';
+
+  if (self.navigator && self.navigator.onLine === false) {
+    const cached = (await localCache.match(request)) || (isNav ? await localCache.match('./index.html') : null);
+    if (cached) return cached;
+  }
 
   try {
     const netRes = await fetchWithTimeout(request, 2500);
