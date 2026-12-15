@@ -8,6 +8,7 @@ import { focusReaderPedalInput, triggerPedalBadge } from './pedal.js';
 const MAX_CACHED_RENDERED_PAGES = 12;
 let refreshLibraryDataFn = null;
 let openSetlistEditorFn = null;
+let lastOpenedDocumentId = null;
 
 function evictPageCacheEntry(entry) {
   if (entry && entry.canvas) {
@@ -39,15 +40,16 @@ function getStageInnerDimensions() {
   const style = window.getComputedStyle(stageViewport);
   const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
   const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-  const innerW = Math.max(200, stageViewport.clientWidth - padX - 4);
-  const innerH = Math.max(200, stageViewport.clientHeight - padY - 4);
+  const innerW = Math.max(200, stageViewport.clientWidth - padX);
+  const innerH = Math.max(200, stageViewport.clientHeight - padY);
   return { innerW, innerH };
 }
 
 function getCurrentLayoutSignature() {
   const { innerW, innerH } = getStageInnerDimensions();
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-  const scaleKey = state.zoomMode === 'custom' ? state.customScale.toFixed(3) : state.zoomMode;
+  const ratio = state.zoomMode === 'custom' ? (state.zoomRatio || 1).toFixed(3) : '1.000';
+  const scaleKey = `${state.zoomMode}_${ratio}`;
   const modeKey = isSpreadActive() ? '2p' : '1p';
   return `${innerW}x${innerH}_${scaleKey}_${modeKey}_dpr${dpr}`;
 }
@@ -118,8 +120,8 @@ export async function openScoreInReader(scoreId, initialPage) {
   viewReader.style.display = 'flex';
   focusReaderPedalInput();
 
-  // Attende un frame per permettere a Safari iPadOS di calcolare le dimensioni reali del lettore
-  await new Promise((r) => requestAnimationFrame(r));
+  // Attende due frame per permettere a Safari iPadOS di stabilizzare l'altezza reale del lettore
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
   try {
     const pdf = await loadPdfDocumentForScore(score);
@@ -130,8 +132,10 @@ export async function openScoreInReader(scoreId, initialPage) {
     state.totalPages = pdf.numPages;
     state.pageNum = Math.min(Math.max(1, initialPage || score.lastPage || 1), state.totalPages);
     state.zoomMode = 'fit-page';
+    state.zoomRatio = 1.0;
     state.customScale = 1.0;
     state.lastRenderedPageKey = null;
+    lastOpenedDocumentId = `sc_${score.id}`;
     clearPageRenderCache();
     await renderCurrentPage();
   } catch (err) {
@@ -158,10 +162,22 @@ async function renderPageToCache(ctx, layoutSignature) {
   const availW = isSpreadActive() ? Math.max(100, (innerW - 12) / 2) : innerW;
   const availH = innerH;
 
-  let scale = state.customScale;
-  if (state.zoomMode === 'fit-page') scale = Math.min(availW / baseViewport.width, availH / baseViewport.height);
-  else if (state.zoomMode === 'fit-width') scale = availW / baseViewport.width;
-  scale = Math.max(0.1, Math.min(4.0, scale));
+  // Scala massima possibile senza tagliare alcun bordo (tocca sopra/sotto oppure sinistra/destra)
+  const baseFitScale = Math.min(availW / baseViewport.width, availH / baseViewport.height);
+  const widthFitScale = availW / baseViewport.width;
+
+  let scale = baseFitScale;
+  let zoomRatio = 1.0;
+
+  if (state.zoomMode === 'fit-width') {
+    scale = widthFitScale;
+    zoomRatio = baseFitScale > 0 ? widthFitScale / baseFitScale : 1.0;
+  } else if (state.zoomMode === 'custom') {
+    zoomRatio = Math.max(0.4, Math.min(4.0, state.zoomRatio || 1.0));
+    scale = baseFitScale * zoomRatio;
+  }
+
+  scale = Math.max(0.1, Math.min(5.0, scale));
 
   const cssViewport = page.getViewport({ scale });
   const rawDpr = Math.min(window.devicePixelRatio || 1, 2.5);
@@ -193,6 +209,7 @@ async function renderPageToCache(ctx, layoutSignature) {
     cssWidth: cssViewport.width,
     cssHeight: cssViewport.height,
     scale,
+    zoomRatio,
     layoutSignature
   };
   state.pageRenderCache.set(cacheKey, entry);
@@ -202,7 +219,8 @@ async function renderPageToCache(ctx, layoutSignature) {
 function updateZoomControlsUI() {
   const pctEl = document.getElementById('btn-zoom-100');
   const fitBtn = document.getElementById('btn-zoom-fit');
-  if (pctEl) pctEl.textContent = `${Math.round((state.customScale || 1) * 100)}%`;
+  const displayPct = Math.round((state.zoomRatio || 1) * 100);
+  if (pctEl) pctEl.textContent = `${displayPct}%`;
   if (fitBtn) {
     if (state.zoomMode === 'custom') {
       fitBtn.textContent = 'Fit';
@@ -226,7 +244,8 @@ async function applyRenderedPageEntryToStage(ctx, entry, rightCtx = null, rightE
   const drawCanvas = document.getElementById('draw-canvas');
 
   const savedAnn = await dbGet('annotations', `${ctx.score.id}_p${ctx.realPage}`);
-  if (state.zoomMode !== 'custom') state.customScale = entry.scale;
+  state.customScale = entry.scale;
+  state.zoomRatio = entry.zoomRatio || 1.0;
 
   if (paneLeft) {
     paneLeft.style.width = `${Math.floor(entry.cssWidth)}px`;
@@ -325,6 +344,21 @@ function schedulePreloadNeighbors(centerPageNum, sessionId) {
 export async function renderCurrentPage() {
   const ctx = getPageContextAt(state.pageNum);
   if (!ctx) return;
+
+  // Garantisce che all'apertura di qualsiasi spartito o scaletta lo zoom parta sempre al massimo (100% fit-page)
+  const docId = state.activeSetlist
+    ? `sl_${state.activeSetlist.id}`
+    : state.currentScore
+      ? `sc_${state.currentScore.id}`
+      : null;
+  if (docId && docId !== lastOpenedDocumentId) {
+    lastOpenedDocumentId = docId;
+    state.zoomMode = 'fit-page';
+    state.zoomRatio = 1.0;
+    state.customScale = 1.0;
+    state.lastRenderedPageKey = null;
+    clearPageRenderCache();
+  }
 
   const rightCtx =
     state.twoPageMode && state.pageNum + 1 <= state.totalPages
@@ -532,6 +566,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     setStageMode(false);
     exitBrowserFullscreenIfActive();
     hideSelectionFloatingBar();
+    lastOpenedDocumentId = null;
     const rpi = document.getElementById('reader-pedal-input');
     if (rpi) rpi.blur();
     viewReader.style.display = 'none';
@@ -544,6 +579,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     if (!ctx) return;
     setStageMode(false);
     exitBrowserFullscreenIfActive();
+    lastOpenedDocumentId = null;
     viewReader.style.display = 'none';
     viewLibrary.style.display = 'flex';
     if (openSetlistEditorFn) {
@@ -572,6 +608,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     state.twoPageMode = !state.twoPageMode;
     localStorage.setItem('leggio_two_page_mode', String(state.twoPageMode));
     state.zoomMode = 'fit-page';
+    state.zoomRatio = 1.0;
     state.selectedIndex = -1;
     state.activePane = 'left';
     hideSelectionFloatingBar();
@@ -583,14 +620,14 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     showToast(state.twoPageMode ? 'Two-page spread (2P)' : 'Single page (1P)');
   });
 
-  async function applyZoomWithCenterPreserved(newScale) {
+  async function applyZoomRatioWithCenterPreserved(newRatio) {
     const prevW = sheetWrapper.offsetWidth || 1;
     const prevH = sheetWrapper.offsetHeight || 1;
     const relX = (stageViewport.scrollLeft + stageViewport.clientWidth / 2) / prevW;
     const relY = (stageViewport.scrollTop + stageViewport.clientHeight / 2) / prevH;
 
     state.zoomMode = 'custom';
-    state.customScale = Math.max(0.35, Math.min(4.0, newScale));
+    state.zoomRatio = Math.max(0.4, Math.min(4.0, newRatio));
     await renderCurrentPage();
 
     const nextW = sheetWrapper.offsetWidth || 1;
@@ -601,17 +638,19 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
 
   async function resetZoomToDefaultFit() {
     state.zoomMode = 'fit-page';
+    state.zoomRatio = 1.0;
+    clearPageRenderCache();
     await renderCurrentPage();
     stageViewport.scrollTop = 0;
     stageViewport.scrollLeft = 0;
-    showToast('Fit to page');
+    showToast('Fit to maximum screen (100%)');
   }
 
   document.getElementById('btn-zoom-in').addEventListener('click', () => {
-    applyZoomWithCenterPreserved((state.customScale || 1) + 0.25);
+    applyZoomRatioWithCenterPreserved((state.zoomRatio || 1) + 0.25);
   });
   document.getElementById('btn-zoom-out').addEventListener('click', () => {
-    applyZoomWithCenterPreserved((state.customScale || 1) - 0.25);
+    applyZoomRatioWithCenterPreserved((state.zoomRatio || 1) - 0.25);
   });
   document.getElementById('btn-zoom-100').addEventListener('click', () => resetZoomToDefaultFit());
   document.getElementById('btn-zoom-fit').addEventListener('click', async () => {
@@ -745,7 +784,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   let touchSwipeMulti = false;
   let lastTouchEndTime = 0;
   let pinchStartDist = 0;
-  let pinchStartScale = 1;
+  let pinchStartRatio = 1;
   let pinchRatio = 1;
 
   function handleReaderTapZone(clientX) {
@@ -765,7 +804,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
           e.touches[0].clientX - e.touches[1].clientX,
           e.touches[0].clientY - e.touches[1].clientY
         );
-        pinchStartScale = state.customScale || 1.0;
+        pinchStartRatio = state.zoomRatio || 1.0;
         pinchRatio = 1;
         sheetWrapper.classList.add('swipe-dragging');
         sheetWrapper.style.transform = '';
@@ -803,7 +842,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
           e.touches[0].clientX - e.touches[1].clientX,
           e.touches[0].clientY - e.touches[1].clientY
         );
-        pinchRatio = Math.max(0.35 / pinchStartScale, Math.min(4.0 / pinchStartScale, dist / pinchStartDist));
+        pinchRatio = Math.max(0.4 / pinchStartRatio, Math.min(4.0 / pinchStartRatio, dist / pinchStartDist));
         sheetWrapper.style.transform = `scale(${pinchRatio})`;
         return;
       }
@@ -824,12 +863,12 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
       lastTouchEndTime = Date.now();
       if (pinchStartDist > 0 && e.touches.length < 2) {
         const finalRatio = pinchRatio;
-        const nextScale = Math.max(0.35, Math.min(4.0, pinchStartScale * finalRatio));
+        const nextRatio = Math.max(0.4, Math.min(4.0, pinchStartRatio * finalRatio));
         pinchStartDist = 0;
         pinchRatio = 1;
         sheetWrapper.classList.remove('swipe-dragging');
         sheetWrapper.style.transform = '';
-        if (Math.abs(finalRatio - 1) > 0.03) applyZoomWithCenterPreserved(nextScale);
+        if (Math.abs(finalRatio - 1) > 0.03) applyZoomRatioWithCenterPreserved(nextRatio);
         return;
       }
       sheetWrapper.classList.remove('swipe-dragging');
