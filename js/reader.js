@@ -704,13 +704,28 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   });
 
   let resizeTimer = null;
+  let lastStageW = 0;
+  let lastStageH = 0;
+
   function handleViewportResize() {
     if (viewReader.style.display === 'none') return;
+    const w = stageViewport.clientWidth;
+    const h = stageViewport.clientHeight;
+    if (w <= 0 || h <= 0) return;
+    if (w === lastStageW && h === lastStageH) return;
+    lastStageW = w;
+    lastStageH = h;
+
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       clearPageRenderCache();
       renderCurrentPage();
-    }, 180);
+    }, 80);
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const stageObserver = new ResizeObserver(() => handleViewportResize());
+    stageObserver.observe(stageViewport);
   }
   window.addEventListener('resize', handleViewportResize);
   window.addEventListener('orientationchange', handleViewportResize);
