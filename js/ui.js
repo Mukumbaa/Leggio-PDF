@@ -44,7 +44,15 @@ export function closeAllModals(restoreFocus = true) {
   const viewReader = document.getElementById('view-reader');
   modalBackdrop.style.display = 'none';
 
-  ['modal-prompt', 'modal-confirm', 'modal-pedal', 'modal-backup', 'modal-setlist-editor'].forEach((id) => {
+  [
+    'modal-prompt',
+    'modal-confirm',
+    'modal-pedal',
+    'modal-backup',
+    'modal-setlist-editor',
+    'modal-jump-pin',
+    'modal-text-note'
+  ].forEach((id) => {
     const el = document.getElementById(id);
     if (el) {
       el.style.display = 'none';

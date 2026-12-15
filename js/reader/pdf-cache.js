@@ -1,0 +1,211 @@
+import { state } from '../state.js';
+
+const MAX_CACHED_RENDERED_PAGES = 12;
+
+function evictPageCacheEntry(entry) {
+  if (entry && entry.canvas) {
+    entry.canvas.width = 0;
+    entry.canvas.height = 0;
+  }
+}
+
+export function evictScoreFromPageRenderCache(scoreId) {
+  for (const [key, entry] of state.pageRenderCache.entries()) {
+    if (key.startsWith(`${scoreId}_p`)) {
+      evictPageCacheEntry(entry);
+      state.pageRenderCache.delete(key);
+    }
+  }
+}
+
+export function clearPageRenderCache() {
+  for (const entry of state.pageRenderCache.values()) evictPageCacheEntry(entry);
+  state.pageRenderCache.clear();
+}
+
+export function isSpreadActive() {
+  return !!(state.twoPageMode && state.totalPages > 1);
+}
+
+export function getPageContextAt(targetPageNum) {
+  if (state.activeSetlist) {
+    const vp = state.virtualPages[targetPageNum - 1];
+    if (!vp) return null;
+    return {
+      isSetlist: true,
+      setlist: state.activeSetlist,
+      score: vp.score,
+      realPage: vp.realPage,
+      pieceTitle: vp.pieceTitle
+    };
+  }
+  if (state.currentScore) {
+    return {
+      isSetlist: false,
+      score: state.currentScore,
+      realPage: targetPageNum,
+      pieceTitle: state.currentScore.title
+    };
+  }
+  return null;
+}
+
+export function getCurrentPageContext(pane = 'left') {
+  const leftCtx = getPageContextAt(state.pageNum);
+  if (!leftCtx) return null;
+
+  if (pane === 'next-half') {
+    if (state.pageNum + 1 > state.totalPages) return null;
+    return getPageContextAt(state.pageNum + 1);
+  }
+
+  const rightCtx =
+    state.twoPageMode && state.pageNum + 1 <= state.totalPages
+      ? getPageContextAt(state.pageNum + 1)
+      : null;
+
+  if (pane === 'right') {
+    if (!rightCtx) return null;
+    return {
+      ...rightCtx,
+      rightScore: rightCtx.score,
+      rightRealPage: rightCtx.realPage
+    };
+  }
+
+  return {
+    ...leftCtx,
+    rightScore: rightCtx ? rightCtx.score : null,
+    rightRealPage: rightCtx ? rightCtx.realPage : null
+  };
+}
+
+export function isHalfPageModeEnabled() {
+  if (state.twoPageMode || state.totalPages <= 1) return false;
+  const ctx = getPageContextAt(state.pageNum);
+  return !!(ctx && ctx.score && ctx.score.halfPageMode);
+}
+
+export function isHalfPageSplitActive() {
+  return !!(isHalfPageModeEnabled() && state.halfPageOffset && state.pageNum < state.totalPages);
+}
+
+export function getStageInnerDimensions() {
+  const stageViewport = document.getElementById('stage-viewport');
+  const style = window.getComputedStyle(stageViewport);
+  const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+  const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+  const innerW = Math.max(200, stageViewport.clientWidth - padX);
+  const innerH = Math.max(200, stageViewport.clientHeight - padY);
+  return { innerW, innerH };
+}
+
+export function getCurrentLayoutSignature() {
+  const { innerW, innerH } = getStageInnerDimensions();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  const ratio = state.zoomMode === 'custom' ? (state.zoomRatio || 1).toFixed(3) : '1.000';
+  const scaleKey = `${state.zoomMode}_${ratio}`;
+  const modeKey = isSpreadActive() ? '2p' : '1p';
+  return `${innerW}x${innerH}_${scaleKey}_${modeKey}_dpr${dpr}`;
+}
+
+export async function loadPdfDocumentForScore(score) {
+  if (state.pdfCache.has(score.id)) return state.pdfCache.get(score.id);
+  if (!window.pdfjsLib) throw new Error('PDF.js not loaded');
+  const pdf = await window.pdfjsLib.getDocument({ data: score.data.slice(0) }).promise;
+  state.pdfCache.set(score.id, pdf);
+  return pdf;
+}
+
+export async function renderPageToCache(ctx, layoutSignature) {
+  const cacheKey = `${ctx.score.id}_p${ctx.realPage}`;
+  const existing = state.pageRenderCache.get(cacheKey);
+  if (existing && existing.layoutSignature === layoutSignature) {
+    state.pageRenderCache.delete(cacheKey);
+    state.pageRenderCache.set(cacheKey, existing);
+    return existing;
+  }
+
+  const pdf = await loadPdfDocumentForScore(ctx.score);
+  const page = await pdf.getPage(ctx.realPage);
+  const baseViewport = page.getViewport({ scale: 1 });
+  const { innerW, innerH } = getStageInnerDimensions();
+  const availW = isSpreadActive() ? Math.max(100, (innerW - 12) / 2) : innerW;
+  const availH = innerH;
+
+  const baseFitScale = Math.min(availW / baseViewport.width, availH / baseViewport.height);
+  const widthFitScale = availW / baseViewport.width;
+
+  let scale = baseFitScale;
+  let zoomRatio = 1.0;
+
+  if (state.zoomMode === 'fit-width') {
+    scale = widthFitScale;
+    zoomRatio = baseFitScale > 0 ? widthFitScale / baseFitScale : 1.0;
+  } else if (state.zoomMode === 'custom') {
+    zoomRatio = Math.max(0.4, Math.min(4.0, state.zoomRatio || 1.0));
+    scale = baseFitScale * zoomRatio;
+  }
+
+  scale = Math.max(0.1, Math.min(5.0, scale));
+
+  const cssViewport = page.getViewport({ scale });
+  const rawDpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  const maxCanvasDim = 2400;
+  const maxCssSide = Math.max(cssViewport.width, cssViewport.height);
+  const safeDpr = maxCssSide * rawDpr > maxCanvasDim ? Math.max(1, maxCanvasDim / maxCssSide) : rawDpr;
+  const renderViewport = page.getViewport({ scale: scale * safeDpr });
+
+  const offCanvas = document.createElement('canvas');
+  offCanvas.width = Math.floor(renderViewport.width);
+  offCanvas.height = Math.floor(renderViewport.height);
+  const offCtx = offCanvas.getContext('2d', { alpha: false });
+  offCtx.fillStyle = '#FFFFFF';
+  offCtx.fillRect(0, 0, offCanvas.width, offCanvas.height);
+  await page.render({ canvasContext: offCtx, viewport: renderViewport }).promise;
+
+  if (existing) {
+    evictPageCacheEntry(existing);
+    state.pageRenderCache.delete(cacheKey);
+  }
+  while (state.pageRenderCache.size >= MAX_CACHED_RENDERED_PAGES) {
+    const oldestKey = state.pageRenderCache.keys().next().value;
+    evictPageCacheEntry(state.pageRenderCache.get(oldestKey));
+    state.pageRenderCache.delete(oldestKey);
+  }
+
+  const entry = {
+    canvas: offCanvas,
+    cssWidth: cssViewport.width,
+    cssHeight: cssViewport.height,
+    scale,
+    zoomRatio,
+    layoutSignature
+  };
+  state.pageRenderCache.set(cacheKey, entry);
+  return entry;
+}
+
+export function schedulePreloadNeighbors(centerPageNum, sessionId) {
+  const viewReader = document.getElementById('view-reader');
+  if (!state.totalPages || state.totalPages <= 1) return;
+  const offsets = state.twoPageMode ? [2, 3, -2, -1, 4, 5] : [1, 2, -1, 3, -2];
+  const targets = offsets
+    .map((off) => centerPageNum + off)
+    .filter((p) => p >= 1 && p <= state.totalPages);
+
+  setTimeout(async () => {
+    const layoutSignature = getCurrentLayoutSignature();
+    for (const targetPage of targets) {
+      if (state.preloadSessionId !== sessionId || viewReader.style.display === 'none' || state.isRendering) return;
+      const targetCtx = getPageContextAt(targetPage);
+      if (!targetCtx) continue;
+      const cached = state.pageRenderCache.get(`${targetCtx.score.id}_p${targetCtx.realPage}`);
+      if (cached && cached.layoutSignature === layoutSignature) continue;
+      try {
+        await renderPageToCache(targetCtx, layoutSignature);
+      } catch (err) {}
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }, 45);
+}

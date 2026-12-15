@@ -1,0 +1,314 @@
+import { state } from '../state.js';
+import { dbPut, dbDelete } from '../db.js';
+import { markBackupDirty } from '../ui.js';
+import { autoSyncDirectoryIfConnected } from '../backup.js';
+import {
+  CIRCLED_STRINGS,
+  formatJumpBadgeText,
+  getItemBounds,
+  getSelectionHandles,
+  getStrokesForPane,
+  isHalfSplitActive
+} from './geometry.js';
+import { areJumpPinsInteractive, syncJumpPinHitButtonsForPane } from './jump-pins.js';
+
+let getCurrentPageContextFn = null;
+
+export function setPageContextProvider(fn) {
+  getCurrentPageContextFn = fn;
+}
+
+export function syncDrawCanvasTouchPolicy() {
+  const canvases = [
+    document.getElementById('draw-canvas'),
+    document.getElementById('draw-canvas-right')
+  ];
+  canvases.forEach((drawCanvas) => {
+    if (!drawCanvas) return;
+    if (!state.drawMode) {
+      drawCanvas.style.pointerEvents = 'none';
+      drawCanvas.style.touchAction = 'auto';
+    } else if (state.pencilOnly) {
+      drawCanvas.style.pointerEvents = 'auto';
+      drawCanvas.style.touchAction = 'pan-x pan-y';
+    } else {
+      drawCanvas.style.pointerEvents = 'auto';
+      drawCanvas.style.touchAction = 'none';
+    }
+  });
+  syncJumpPinHitButtonsForPane('left', state.strokes || []);
+  syncJumpPinHitButtonsForPane('right', state.twoPageMode ? getStrokesForPane('right') : []);
+}
+
+export function hideSelectionFloatingBar() {
+  document.getElementById('selection-floating-bar').style.display = 'none';
+}
+
+export function showSelectionFloatingBar(bounds, item, pane = 'left') {
+  const selectionFloatingBar = document.getElementById('selection-floating-bar');
+  const isScalableText = !!(item && (item.type === 'stamp' || item.type === 'text'));
+  const isLine = !!(item && item.type === 'line');
+  const isHairpin = !!(item && (item.type === 'cresc' || item.type === 'dim'));
+
+  document.getElementById('btn-sel-smaller').style.display = isScalableText ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-larger').style.display = isScalableText ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-shorter').style.display = isLine || isHairpin ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-longer').style.display = isLine || isHairpin ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-narrower').style.display = isHairpin ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-wider').style.display = isHairpin ? 'inline-flex' : 'none';
+
+  const currentColor = ((item && item.color) || '#0A0A0A').toUpperCase();
+  document.querySelectorAll('.sel-ink-btn').forEach((btn) => {
+    const isMatch = (btn.dataset.selInk || '').toUpperCase() === currentColor;
+    btn.style.outline = isMatch ? '2px solid var(--text-primary)' : 'none';
+    btn.style.outlineOffset = '1.5px';
+  });
+
+  const isSpread = !!state.twoPageMode && document.getElementById('sheet-pane-right')?.style.display !== 'none';
+  let normMinX = bounds.minX;
+  if (isSpread) {
+    normMinX = pane === 'right' ? 0.5 + bounds.minX * 0.5 : bounds.minX * 0.5;
+  }
+
+  selectionFloatingBar.style.display = 'flex';
+  const maxLeft = isHairpin ? 32 : isScalableText || isLine ? 42 : 56;
+  selectionFloatingBar.style.left = `${Math.min(maxLeft, Math.max(2, normMinX * 100))}%`;
+  const topPct = bounds.minY > 0.12 ? (bounds.minY - 0.075) * 100 : (bounds.maxY + 0.025) * 100;
+  selectionFloatingBar.style.top = `${Math.min(88, Math.max(2, topPct))}%`;
+}
+
+function drawRoundedPill(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpInteractive) {
+  const scaleFactor = w / 800;
+
+  strokesArr.forEach((item, idx) => {
+    if (item.type === 'jump' && jumpInteractive) return;
+
+    drawCtx.save();
+    if (item.type === 'stamp') {
+      const basePx = item.fontSize || 16;
+      const sz = Math.max(10, Math.round(basePx * scaleFactor));
+      const cx = item.x * w;
+      const cy = item.y * h;
+      const stringDigit = CIRCLED_STRINGS[item.text];
+
+      if (stringDigit) {
+        const r = sz * 0.52;
+        drawCtx.strokeStyle = item.color || '#0A0A0A';
+        drawCtx.lineWidth = Math.max(1.2, sz * 0.09);
+        drawCtx.beginPath();
+        drawCtx.arc(cx, cy, r, 0, Math.PI * 2);
+        drawCtx.stroke();
+
+        drawCtx.font = `bold ${Math.max(8, Math.round(sz * 0.72))}px Inter, sans-serif`;
+        drawCtx.fillStyle = item.color || '#0A0A0A';
+        drawCtx.textAlign = 'center';
+        drawCtx.textBaseline = 'middle';
+        drawCtx.fillText(stringDigit, cx, cy + 0.5);
+      } else {
+        drawCtx.font = `bold ${sz}px Georgia, serif`;
+        drawCtx.fillStyle = item.color || '#0A0A0A';
+        drawCtx.textAlign = 'center';
+        drawCtx.textBaseline = 'middle';
+        drawCtx.fillText(item.text, cx, cy);
+      }
+    } else if (item.type === 'text') {
+      const basePx = item.fontSize || 15;
+      const sz = Math.max(10, Math.round(basePx * scaleFactor));
+      const cx = item.x * w;
+      const cy = item.y * h;
+      const txt = String(item.text || '');
+
+      drawCtx.font = `600 ${sz}px Inter, -apple-system, sans-serif`;
+      const textWidth = drawCtx.measureText(txt).width;
+      const padX = 6 * scaleFactor;
+      const padY = 4 * scaleFactor;
+      const boxW = textWidth + padX * 2;
+      const boxH = sz + padY * 2;
+
+      drawCtx.fillStyle = 'rgba(255, 255, 255, 0.86)';
+      drawRoundedPill(drawCtx, cx - boxW / 2, cy - boxH / 2, boxW, boxH, 4 * scaleFactor);
+      drawCtx.fill();
+
+      drawCtx.fillStyle = item.color || '#0A0A0A';
+      drawCtx.textAlign = 'center';
+      drawCtx.textBaseline = 'middle';
+      drawCtx.fillText(txt, cx, cy + 0.5);
+    } else if (item.type === 'jump') {
+      const labelText = formatJumpBadgeText(item);
+      const fontSize = Math.max(10, Math.round(11 * scaleFactor));
+      drawCtx.font = `700 ${fontSize}px Inter, sans-serif`;
+      const textWidth = drawCtx.measureText(labelText).width;
+      const pillW = Math.max(46 * scaleFactor, textWidth + 14 * scaleFactor);
+      const pillH = Math.max(18, Math.round(21 * scaleFactor));
+      const cx = item.x * w;
+      const cy = item.y * h;
+      const rx = cx - pillW / 2;
+      const ry = cy - pillH / 2;
+      const accent = item.color || '#0A0A0A';
+
+      drawCtx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+      drawRoundedPill(drawCtx, rx, ry, pillW, pillH, pillH / 2);
+      drawCtx.fill();
+
+      drawCtx.strokeStyle = accent;
+      drawCtx.lineWidth = Math.max(1.4, 1.6 * scaleFactor);
+      drawRoundedPill(drawCtx, rx, ry, pillW, pillH, pillH / 2);
+      drawCtx.stroke();
+
+      drawCtx.fillStyle = accent;
+      drawCtx.textAlign = 'center';
+      drawCtx.textBaseline = 'middle';
+      drawCtx.fillText(labelText, cx, cy + 0.5);
+    } else {
+      const pts = item.points || [];
+      if (pts.length > 0) {
+        drawCtx.beginPath();
+        drawCtx.lineCap = 'round';
+        drawCtx.lineJoin = 'round';
+        drawCtx.strokeStyle = item.color || '#0A0A0A';
+        drawCtx.globalAlpha = item.type === 'highlighter' ? 0.28 : 1.0;
+        drawCtx.lineWidth = Math.max(1.5, (item.size || 2) * scaleFactor);
+        drawCtx.moveTo(pts[0].x * w, pts[0].y * h);
+        if (pts.length === 1) {
+          drawCtx.lineTo(pts[0].x * w + 0.5, pts[0].y * h + 0.5);
+        } else {
+          for (let i = 1; i < pts.length; i++) drawCtx.lineTo(pts[i].x * w, pts[i].y * h);
+        }
+        drawCtx.stroke();
+      }
+    }
+
+    if (idx === selectedIdx) {
+      const b = getItemBounds(item);
+      drawCtx.globalAlpha = 1;
+      drawCtx.strokeStyle = '#0A0A0A';
+      drawCtx.lineWidth = Math.max(1.5, 1.5 * scaleFactor);
+      drawCtx.setLineDash([6 * scaleFactor, 4 * scaleFactor]);
+      drawCtx.strokeRect(b.minX * w, b.minY * h, (b.maxX - b.minX) * w, (b.maxY - b.minY) * h);
+      drawCtx.setLineDash([]);
+
+      const handles = getSelectionHandles(item);
+      for (const hnd of handles) {
+        const hx = hnd.x * w;
+        const hy = hnd.y * h;
+        const hr = Math.max(5, 5.5 * scaleFactor);
+        drawCtx.beginPath();
+        drawCtx.arc(hx, hy, hr, 0, Math.PI * 2);
+        drawCtx.fillStyle = '#FFFFFF';
+        drawCtx.fill();
+        drawCtx.lineWidth = Math.max(1.8, 2 * scaleFactor);
+        drawCtx.strokeStyle = '#0A0A0A';
+        drawCtx.stroke();
+      }
+    }
+    drawCtx.restore();
+  });
+}
+
+function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx, isPrimaryLeft = false) {
+  if (!canvasEl) return;
+  const drawCtx = canvasEl.getContext('2d');
+  const w = canvasEl.width;
+  const h = canvasEl.height;
+  const jumpInteractive = areJumpPinsInteractive();
+
+  drawCtx.clearRect(0, 0, w, h);
+
+  if (isPrimaryLeft && isHalfSplitActive()) {
+    const activePane = state.activePane || 'left';
+    const halfH = Math.floor(h / 2);
+
+    drawCtx.save();
+    drawCtx.beginPath();
+    drawCtx.rect(0, 0, w, halfH);
+    drawCtx.clip();
+    drawStrokesListOnContext(
+      drawCtx,
+      w,
+      h,
+      state.strokesNextHalf || [],
+      activePane === 'next-half' ? state.selectedIndex : -1,
+      jumpInteractive
+    );
+    drawCtx.restore();
+
+    drawCtx.save();
+    drawCtx.beginPath();
+    drawCtx.rect(0, halfH, w, h - halfH);
+    drawCtx.clip();
+    drawStrokesListOnContext(
+      drawCtx,
+      w,
+      h,
+      strokesArr,
+      activePane === 'left' ? state.selectedIndex : -1,
+      jumpInteractive
+    );
+    drawCtx.restore();
+    return;
+  }
+
+  drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpInteractive);
+}
+
+export function redrawAnnotations() {
+  const activePane = state.activePane || 'left';
+  renderCanvasStrokes(
+    document.getElementById('draw-canvas'),
+    state.strokes,
+    activePane === 'left' ? state.selectedIndex : -1,
+    true
+  );
+  syncJumpPinHitButtonsForPane('left', state.strokes || []);
+
+  const rightCanvas = document.getElementById('draw-canvas-right');
+  const rightStrokes = state.twoPageMode ? getStrokesForPane('right') : [];
+  if (rightCanvas && state.twoPageMode) {
+    renderCanvasStrokes(
+      rightCanvas,
+      rightStrokes,
+      activePane === 'right' ? state.selectedIndex : -1,
+      false
+    );
+  }
+  syncJumpPinHitButtonsForPane('right', rightStrokes);
+}
+
+export async function saveCurrentPageAnnotations(pane = state.activePane || 'left') {
+  const ctx = getCurrentPageContextFn ? getCurrentPageContextFn(pane) : null;
+  if (!ctx) return;
+
+  const targetScore = pane === 'right' ? (ctx.rightScore || ctx.score) : ctx.score;
+  const targetPage = pane === 'right' ? (ctx.rightRealPage || (ctx.realPage + 1)) : ctx.realPage;
+  const strokesArr = getStrokesForPane(pane);
+
+  const annKey = `${targetScore.id}_p${targetPage}`;
+  if (!strokesArr.length) {
+    await dbDelete('annotations', annKey);
+  } else {
+    await dbPut('annotations', {
+      key: annKey,
+      scoreId: targetScore.id,
+      page: targetPage,
+      strokes: strokesArr,
+      updatedAt: Date.now()
+    });
+  }
+  markBackupDirty(true);
+  await autoSyncDirectoryIfConnected();
+}
