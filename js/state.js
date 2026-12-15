@@ -50,7 +50,11 @@ export const state = {
   dragMoved: false,
   lastRenderViewport: { width: 800, height: 1131 },
 
-  localDirHandle: null
+  localDirHandle: null,
+  twoPageMode: localStorage.getItem('leggio_two_page_mode') === 'true',
+  strokesRight: [],
+  redoStackRight: [],
+  activePane: 'left',
 };
 
 export function normalizeText(str) {

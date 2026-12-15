@@ -5,7 +5,7 @@ import { autoSyncDirectoryIfConnected } from './backup.js';
 import { redrawAnnotations, hideSelectionFloatingBar } from './annotations.js';
 import { focusReaderPedalInput, triggerPedalBadge } from './pedal.js';
 
-const MAX_CACHED_RENDERED_PAGES = 10;
+const MAX_CACHED_RENDERED_PAGES = 12;
 let refreshLibraryDataFn = null;
 let openSetlistEditorFn = null;
 
@@ -30,13 +30,18 @@ export function clearPageRenderCache() {
   state.pageRenderCache.clear();
 }
 
+function isSpreadActive() {
+  return !!(state.twoPageMode && state.totalPages > 1);
+}
+
 function getCurrentLayoutSignature() {
   const stageViewport = document.getElementById('stage-viewport');
   const availW = Math.max(280, stageViewport.clientWidth - (state.stageMode ? 12 : 32));
   const availH = Math.max(320, stageViewport.clientHeight - 16);
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
   const scaleKey = state.zoomMode === 'custom' ? state.customScale.toFixed(3) : state.zoomMode;
-  return `${availW}x${availH}_${scaleKey}_dpr${dpr}`;
+  const modeKey = isSpreadActive() ? '2p' : '1p';
+  return `${availW}x${availH}_${scaleKey}_${modeKey}_dpr${dpr}`;
 }
 
 export async function loadPdfDocumentForScore(score) {
@@ -70,8 +75,29 @@ export function getPageContextAt(targetPageNum) {
   return null;
 }
 
-export function getCurrentPageContext() {
-  return getPageContextAt(state.pageNum);
+export function getCurrentPageContext(pane = 'left') {
+  const leftCtx = getPageContextAt(state.pageNum);
+  if (!leftCtx) return null;
+
+  const rightCtx =
+    state.twoPageMode && state.pageNum + 1 <= state.totalPages
+      ? getPageContextAt(state.pageNum + 1)
+      : null;
+
+  if (pane === 'right') {
+    if (!rightCtx) return null;
+    return {
+      ...rightCtx,
+      rightScore: rightCtx.score,
+      rightRealPage: rightCtx.realPage
+    };
+  }
+
+  return {
+    ...leftCtx,
+    rightScore: rightCtx ? rightCtx.score : null,
+    rightRealPage: rightCtx ? rightCtx.realPage : null
+  };
 }
 
 export async function openScoreInReader(scoreId, initialPage) {
@@ -117,7 +143,8 @@ async function renderPageToCache(ctx, layoutSignature) {
   const pdf = await loadPdfDocumentForScore(ctx.score);
   const page = await pdf.getPage(ctx.realPage);
   const baseViewport = page.getViewport({ scale: 1 });
-  const availW = Math.max(280, stageViewport.clientWidth - (state.stageMode ? 12 : 32));
+  const totalAvailW = Math.max(280, stageViewport.clientWidth - (state.stageMode ? 12 : 32));
+  const availW = isSpreadActive() ? Math.max(140, (totalAvailW - 12) / 2) : totalAvailW;
   const availH = Math.max(320, stageViewport.clientHeight - 16);
 
   let scale = state.customScale;
@@ -178,9 +205,11 @@ function updateZoomControlsUI() {
   }
 }
 
-async function applyRenderedPageEntryToStage(ctx, entry) {
+async function applyRenderedPageEntryToStage(ctx, entry, rightCtx = null, rightEntry = null) {
   const stageViewport = document.getElementById('stage-viewport');
   const sheetWrapper = document.getElementById('sheet-wrapper');
+  const paneLeft = document.getElementById('sheet-pane-left');
+  const paneRight = document.getElementById('sheet-pane-right');
   const pdfCanvas = document.getElementById('pdf-canvas');
   const pdfCtx = pdfCanvas.getContext('2d', { alpha: false });
   const drawCanvas = document.getElementById('draw-canvas');
@@ -188,24 +217,64 @@ async function applyRenderedPageEntryToStage(ctx, entry) {
   const savedAnn = await dbGet('annotations', `${ctx.score.id}_p${ctx.realPage}`);
   if (state.zoomMode !== 'custom') state.customScale = entry.scale;
 
-  sheetWrapper.style.width = `${Math.floor(entry.cssWidth)}px`;
-  sheetWrapper.style.height = `${Math.floor(entry.cssHeight)}px`;
+  if (paneLeft) {
+    paneLeft.style.width = `${Math.floor(entry.cssWidth)}px`;
+    paneLeft.style.height = `${Math.floor(entry.cssHeight)}px`;
+  }
   pdfCanvas.width = entry.canvas.width;
   pdfCanvas.height = entry.canvas.height;
   pdfCtx.drawImage(entry.canvas, 0, 0);
   drawCanvas.width = entry.canvas.width;
   drawCanvas.height = entry.canvas.height;
 
-  state.lastRenderViewport = { width: entry.cssWidth, height: entry.cssHeight };
   state.strokes = savedAnn && Array.isArray(savedAnn.strokes) ? savedAnn.strokes : [];
   state.redoStack = [];
+
+  const hasRight = !!(state.twoPageMode && rightCtx && rightEntry && paneRight);
+  sheetWrapper.classList.toggle('two-page-spread', hasRight);
+
+  if (hasRight) {
+    paneRight.style.display = 'block';
+    paneRight.style.width = `${Math.floor(rightEntry.cssWidth)}px`;
+    paneRight.style.height = `${Math.floor(rightEntry.cssHeight)}px`;
+
+    const pdfCanvasRight = document.getElementById('pdf-canvas-right');
+    const pdfCtxRight = pdfCanvasRight.getContext('2d', { alpha: false });
+    const drawCanvasRight = document.getElementById('draw-canvas-right');
+
+    pdfCanvasRight.width = rightEntry.canvas.width;
+    pdfCanvasRight.height = rightEntry.canvas.height;
+    pdfCtxRight.drawImage(rightEntry.canvas, 0, 0);
+    drawCanvasRight.width = rightEntry.canvas.width;
+    drawCanvasRight.height = rightEntry.canvas.height;
+
+    const savedAnnRight = await dbGet('annotations', `${rightCtx.score.id}_p${rightCtx.realPage}`);
+    state.strokesRight = savedAnnRight && Array.isArray(savedAnnRight.strokes) ? savedAnnRight.strokes : [];
+    state.redoStackRight = [];
+
+    const totalW = Math.floor(entry.cssWidth + rightEntry.cssWidth + 12);
+    const maxH = Math.floor(Math.max(entry.cssHeight, rightEntry.cssHeight));
+    sheetWrapper.style.width = `${totalW}px`;
+    sheetWrapper.style.height = `${maxH}px`;
+    state.lastRenderViewport = { width: totalW, height: maxH };
+  } else {
+    if (paneRight) paneRight.style.display = 'none';
+    state.strokesRight = [];
+    state.redoStackRight = [];
+
+    sheetWrapper.style.width = `${Math.floor(entry.cssWidth)}px`;
+    sheetWrapper.style.height = `${Math.floor(entry.cssHeight)}px`;
+    state.lastRenderViewport = { width: entry.cssWidth, height: entry.cssHeight };
+  }
+
   state.selectedIndex = -1;
+  state.activePane = 'left';
   hideSelectionFloatingBar();
   redrawAnnotations();
-  updateReaderHeaderAndControls(ctx);
+  updateReaderHeaderAndControls(ctx, hasRight ? rightCtx : null);
   updateZoomControlsUI();
 
-  const pageKey = `${ctx.isSetlist ? 'sl' : 'sc'}_${state.pageNum}_${ctx.score.id}_${ctx.realPage}`;
+  const pageKey = `${ctx.isSetlist ? 'sl' : 'sc'}_${state.pageNum}_${ctx.score.id}_${ctx.realPage}_${hasRight ? '2p' : '1p'}`;
   if (state.lastRenderedPageKey !== pageKey) {
     state.lastRenderedPageKey = pageKey;
     stageViewport.scrollTop = 0;
@@ -221,7 +290,8 @@ async function applyRenderedPageEntryToStage(ctx, entry) {
 function schedulePreloadNeighbors(centerPageNum, sessionId) {
   const viewReader = document.getElementById('view-reader');
   if (!state.totalPages || state.totalPages <= 1) return;
-  const targets = [1, 2, -1, 3, -2]
+  const offsets = state.twoPageMode ? [2, 3, -2, -1, 4, 5] : [1, 2, -1, 3, -2];
+  const targets = offsets
     .map((off) => centerPageNum + off)
     .filter((p) => p >= 1 && p <= state.totalPages);
 
@@ -242,18 +312,33 @@ function schedulePreloadNeighbors(centerPageNum, sessionId) {
 }
 
 export async function renderCurrentPage() {
-  const ctx = getCurrentPageContext();
+  const ctx = getPageContextAt(state.pageNum);
   if (!ctx) return;
+
+  const rightCtx =
+    state.twoPageMode && state.pageNum + 1 <= state.totalPages
+      ? getPageContextAt(state.pageNum + 1)
+      : null;
 
   const sessionId = ++state.preloadSessionId;
   const layoutSignature = getCurrentLayoutSignature();
   const cacheKey = `${ctx.score.id}_p${ctx.realPage}`;
   const cachedEntry = state.pageRenderCache.get(cacheKey);
 
-  if (cachedEntry && cachedEntry.layoutSignature === layoutSignature && !state.isRendering) {
+  const rightCacheKey = rightCtx ? `${rightCtx.score.id}_p${rightCtx.realPage}` : null;
+  const cachedRightEntry = rightCacheKey ? state.pageRenderCache.get(rightCacheKey) : null;
+
+  const leftReady = cachedEntry && cachedEntry.layoutSignature === layoutSignature;
+  const rightReady = !rightCtx || (cachedRightEntry && cachedRightEntry.layoutSignature === layoutSignature);
+
+  if (leftReady && rightReady && !state.isRendering) {
     state.pageRenderCache.delete(cacheKey);
     state.pageRenderCache.set(cacheKey, cachedEntry);
-    await applyRenderedPageEntryToStage(ctx, cachedEntry);
+    if (rightCacheKey && cachedRightEntry) {
+      state.pageRenderCache.delete(rightCacheKey);
+      state.pageRenderCache.set(rightCacheKey, cachedRightEntry);
+    }
+    await applyRenderedPageEntryToStage(ctx, cachedEntry, rightCtx, cachedRightEntry);
     schedulePreloadNeighbors(state.pageNum, sessionId);
     return;
   }
@@ -266,7 +351,8 @@ export async function renderCurrentPage() {
   state.isRendering = true;
   try {
     const entry = await renderPageToCache(ctx, layoutSignature);
-    await applyRenderedPageEntryToStage(ctx, entry);
+    const rightEntry = rightCtx ? await renderPageToCache(rightCtx, layoutSignature) : null;
+    await applyRenderedPageEntryToStage(ctx, entry, rightCtx, rightEntry);
     schedulePreloadNeighbors(state.pageNum, sessionId);
   } catch (err) {
     console.error('Page render error:', err);
@@ -281,15 +367,26 @@ export async function renderCurrentPage() {
   }
 }
 
-function updateReaderHeaderAndControls(ctx) {
+function updateReaderHeaderAndControls(ctx, rightCtx = null) {
   const titleEl = document.getElementById('reader-doc-title');
   const folderBadge = document.getElementById('reader-folder-badge');
   const folderDot = document.getElementById('reader-folder-dot');
 
   if (ctx.isSetlist) {
-    titleEl.textContent = `${ctx.setlist.name} — ${ctx.pieceTitle}`;
+    if (rightCtx && rightCtx.pieceTitle !== ctx.pieceTitle) {
+      titleEl.textContent = `${ctx.setlist.name} — ${ctx.pieceTitle} / ${rightCtx.pieceTitle}`;
+    } else {
+      titleEl.textContent = `${ctx.setlist.name} — ${ctx.pieceTitle}`;
+    }
     folderBadge.style.display = 'inline';
-    folderBadge.textContent = `${ctx.score.title} (Page ${ctx.realPage})`;
+    if (rightCtx) {
+      folderBadge.textContent =
+        rightCtx.score.id === ctx.score.id
+          ? `${ctx.score.title} (pp. ${ctx.realPage}–${rightCtx.realPage})`
+          : `${ctx.score.title} (p.${ctx.realPage}) • ${rightCtx.score.title} (p.${rightCtx.realPage})`;
+    } else {
+      folderBadge.textContent = `${ctx.score.title} (Page ${ctx.realPage})`;
+    }
     folderDot.style.display = 'inline';
   } else {
     titleEl.textContent = ctx.score.title;
@@ -304,14 +401,18 @@ function updateReaderHeaderAndControls(ctx) {
     }
   }
 
-  document.getElementById('reader-page-info').textContent = `Page ${state.pageNum} / ${state.totalPages}`;
+  document.getElementById('reader-page-info').textContent = rightCtx
+    ? `Pages ${state.pageNum}–${state.pageNum + 1} / ${state.totalPages}`
+    : `Page ${state.pageNum} / ${state.totalPages}`;
+
   const slider = document.getElementById('reader-page-slider');
   slider.min = 1;
   slider.max = Math.max(1, state.totalPages);
   slider.value = state.pageNum;
 
+  const lastVisible = rightCtx ? state.pageNum + 1 : state.pageNum;
   document.getElementById('btn-prev-page').disabled = state.pageNum <= 1;
-  document.getElementById('btn-next-page').disabled = state.pageNum >= state.totalPages;
+  document.getElementById('btn-next-page').disabled = lastVisible >= state.totalPages;
 
   const isStarred = (ctx.score.bookmarks || []).includes(ctx.realPage);
   const starBtn = document.getElementById('btn-reader-star');
@@ -360,8 +461,10 @@ export function goToPage(target) {
 }
 
 export function nextPage(fromPedal) {
-  if (state.pageNum < state.totalPages) {
-    goToPage(state.pageNum + 1);
+  const lastVisible = state.twoPageMode ? Math.min(state.totalPages, state.pageNum + 1) : state.pageNum;
+  if (lastVisible < state.totalPages) {
+    const step = state.twoPageMode ? 2 : 1;
+    goToPage(Math.min(state.totalPages, state.pageNum + step));
     if (fromPedal) triggerPedalBadge('Pedal: Next');
   } else if (fromPedal) {
     triggerPedalBadge('End of score');
@@ -370,7 +473,8 @@ export function nextPage(fromPedal) {
 
 export function prevPage(fromPedal) {
   if (state.pageNum > 1) {
-    goToPage(state.pageNum - 1);
+    const step = state.twoPageMode ? 2 : 1;
+    goToPage(Math.max(1, state.pageNum - step));
     if (fromPedal) triggerPedalBadge('Pedal: Previous');
   } else if (fromPedal) {
     triggerPedalBadge('Start of score');
@@ -425,7 +529,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   });
 
   document.getElementById('btn-reader-add-to-setlist').addEventListener('click', () => {
-    const ctx = getCurrentPageContext();
+    const ctx = getCurrentPageContext('left');
     if (!ctx) return;
     setStageMode(false);
     exitBrowserFullscreenIfActive();
@@ -440,6 +544,29 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   document.getElementById('btn-next-page').addEventListener('click', () => nextPage(false));
   document.getElementById('reader-page-slider').addEventListener('input', (e) => {
     goToPage(parseInt(e.target.value, 10));
+  });
+
+  const btnTwoPage = document.getElementById('btn-two-page-toggle');
+  const labelTwoPage = document.getElementById('label-two-page');
+
+  function syncTwoPageButtonUI() {
+    if (!btnTwoPage || !labelTwoPage) return;
+    btnTwoPage.classList.toggle('mono-btn-solid', !!state.twoPageMode);
+    btnTwoPage.classList.toggle('mono-btn', !state.twoPageMode);
+    labelTwoPage.textContent = state.twoPageMode ? '2P' : '1P';
+  }
+  syncTwoPageButtonUI();
+
+  btnTwoPage?.addEventListener('click', async () => {
+    state.twoPageMode = !state.twoPageMode;
+    localStorage.setItem('leggio_two_page_mode', String(state.twoPageMode));
+    state.selectedIndex = -1;
+    state.activePane = 'left';
+    hideSelectionFloatingBar();
+    syncTwoPageButtonUI();
+    clearPageRenderCache();
+    await renderCurrentPage();
+    showToast(state.twoPageMode ? 'Two-page spread (2P)' : 'Single page (1P)');
   });
 
   async function applyZoomWithCenterPreserved(newScale) {
@@ -486,7 +613,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   });
 
   document.getElementById('btn-reader-star').addEventListener('click', async () => {
-    const ctx = getCurrentPageContext();
+    const ctx = getCurrentPageContext('left');
     if (!ctx) return;
     const bms = new Set(ctx.score.bookmarks || []);
     if (bms.has(ctx.realPage)) {
@@ -501,7 +628,11 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     await dbPut('scores', ctx.score);
     markBackupDirty(true);
     await autoSyncDirectoryIfConnected();
-    updateReaderHeaderAndControls(ctx);
+    const rightCtx =
+      state.twoPageMode && state.pageNum + 1 <= state.totalPages
+        ? getPageContextAt(state.pageNum + 1)
+        : null;
+    updateReaderHeaderAndControls(ctx, rightCtx);
   });
 
   const popoverBookmarks = document.getElementById('popover-bookmarks');

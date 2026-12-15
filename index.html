@@ -7,7 +7,7 @@
   <meta id="meta-theme-color" name="theme-color" content="#FAFAFA" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Leggio PDF" />
-  <title>Leggio PDF</title>
+  <title>Leggio PDF — Sheet Music Reader &amp; Concert Setlists</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
@@ -18,7 +18,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./css/style.css" />
   <style>
-/* High-contrast circular counter badge inside Setlists button */
+    /* High-contrast circular counter badge inside Setlists button */
     #btn-nav-setlists #header-setlists-count {
       display: inline-flex;
       align-items: center;
@@ -53,6 +53,36 @@
       border: 2px solid var(--bg-surface);
       box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.35);
     }
+
+
+    /* Double-page spread layout */
+    #sheet-wrapper.two-page-spread {
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 12px;
+    }
+    .sheet-page-pane {
+      position: relative;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    #sheet-wrapper.two-page-spread .sheet-page-pane {
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
+    }
+    #pdf-canvas,
+    #pdf-canvas-right {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #draw-canvas,
+    #draw-canvas-right {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
   </style>
 </head>
 <body class="antialiased">
@@ -72,12 +102,13 @@
         </div>
         <div>
           <h1 class="text-base sm:text-lg font-bold tracking-tight leading-none">Leggio PDF</h1>
+          <p class="text-xs mt-1 hidden sm:block" style="color: var(--text-muted)">Offline Archive &amp; Concert Setlists</p>
         </div>
       </div>
 
       <div class="order-3 md:order-2 w-full md:w-auto md:flex-1 md:max-w-md relative">
         <svg class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style="color: var(--text-muted)" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" /></svg>
-        <input type="text" id="library-search-input" placeholder="Search title or folder" class="w-full pl-9 pr-8 py-2 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+        <input type="text" id="library-search-input" placeholder="Search title or folder (e.g. Tarrega, Bach, Studies)..." class="w-full pl-9 pr-8 py-2 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
         <button type="button" id="btn-clear-search" style="display: none; color: var(--text-muted)" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold px-1" title="Clear search">&times;</button>
       </div>
 
@@ -85,8 +116,9 @@
         <button type="button" id="btn-nav-setlists" data-filter="setlists" class="nav-folder-btn mono-btn px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Manage Concert Setlists">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z" /></svg>
           <span class="hidden sm:inline">Setlists</span>
-          <span id="header-setlists-count" class="text-[11px] font-bold px-1.5 py-1.5 rounded-full">0</span>
+          <span id="header-setlists-count">0</span>
         </button>
+
 
         <button type="button" id="btn-open-backup-modal" class="mono-btn px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 relative" title="Sync and Backup">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125" /></svg>
@@ -163,7 +195,7 @@
           </div>
         </div>
 
-        <div class="pt-4 border-t mt-4 space-y-2" style="border-color: var(--border-line)">
+        <div class="pt-4 mt-4 space-y-2">
           <button type="button" id="btn-resume-active" style="display: none;" class="w-full mono-btn-solid py-2 px-3 rounded-lg text-xs font-semibold text-center truncate">Resume score</button>
         </div>
       </aside>
@@ -196,12 +228,13 @@
        VIEW 2: SHEET MUSIC READER & PERFORMANCE STAND
        ========================================================= -->
   <div id="view-reader" tabindex="-1" style="display: none;" class="w-full h-full flex flex-col outline-none">
-    <input type="text" id="reader-pedal-input" inputmode="none" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-hidden="true" tabindex="-1" style="position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none;" />
+    <input type="text" id="reader-pedal-input" inputmode="none" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" tabindex="-1" style="position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none;" />
 
     <header class="top-reader-bar reader-bar border-b px-3 sm:px-5 pb-2.5 flex items-center justify-between gap-2 shrink-0 z-20" style="padding-top: calc(0.625rem + var(--safe-top));">
       <div class="flex items-center gap-2 min-w-0">
         <button type="button" id="btn-back-library" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0" title="Back to Library">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" /></svg>
+          <span>Library</span>
         </button>
 
         <div class="min-w-0 pl-1">
@@ -215,6 +248,7 @@
       </div>
 
       <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+
         <button type="button" id="btn-reader-add-to-setlist" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-semibold hidden md:flex items-center gap-1" title="Add this score to a Setlist">
           <span>+ Setlist</span>
         </button>
@@ -235,6 +269,7 @@
 
         <button type="button" id="btn-reader-export-pdf" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium hidden sm:flex items-center gap-1.5" title="Export PDF with embedded annotations">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>
+          <span>PDF</span>
         </button>
 
         <button type="button" id="btn-reader-pedal" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5" title="Test Bluetooth Pedal">
@@ -244,10 +279,12 @@
 
         <button type="button" id="btn-reader-draw" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5" title="Pen &amp; Annotations">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" /></svg>
+          <span class="hidden sm:inline">Annotate</span>
         </button>
 
         <button type="button" id="btn-reader-fullscreen" class="mono-btn-solid px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Stage Full Screen">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" /></svg>
+          <span id="label-reader-fullscreen" class="hidden sm:inline">Full Screen</span>
         </button>
 
         <button type="button" id="btn-theme-toggle-reader" class="mono-btn p-2 rounded-lg" title="Toggle Light / Dark Theme">
@@ -308,8 +345,15 @@
 
     <main id="stage-viewport" class="flex-1 relative overflow-auto p-3 sm:p-5">
       <div id="sheet-wrapper">
-        <canvas id="pdf-canvas"></canvas>
-        <canvas id="draw-canvas" style="pointer-events: none;"></canvas>
+        <div id="sheet-pane-left" class="sheet-page-pane">
+          <canvas id="pdf-canvas"></canvas>
+          <canvas id="draw-canvas" style="pointer-events: none;"></canvas>
+        </div>
+
+        <div id="sheet-pane-right" class="sheet-page-pane" style="display: none;">
+          <canvas id="pdf-canvas-right"></canvas>
+          <canvas id="draw-canvas-right" style="pointer-events: none;"></canvas>
+        </div>
 
         <div id="selection-floating-bar" style="display: none; filter: none;" class="absolute z-30 items-center gap-1 p-1 rounded-lg border shadow-xl mono-surface">
           <div class="flex items-center gap-1 px-1.5 border-r" style="border-color: var(--border-line)">
@@ -350,6 +394,10 @@
         <button type="button" id="btn-zoom-100" class="mono-btn px-2 py-1.5 rounded-lg text-xs font-mono font-semibold" title="Fit to page (100%)">100%</button>
         <button type="button" id="btn-zoom-in" class="mono-btn p-2 rounded-lg" title="Zoom In"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg></button>
         <button type="button" id="btn-zoom-fit" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-medium" title="Toggle Fit Page / Fit Width">Page</button>
+        <button type="button" id="btn-two-page-toggle" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1" title="Toggle Single Page / Two-Page Spread">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" /></svg>
+          <span id="label-two-page">1P</span>
+        </button>
       </div>
 
       <button type="button" id="btn-next-page" class="mono-btn-solid px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Next Page">

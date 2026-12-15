@@ -15,25 +15,57 @@ const CIRCLED_STRINGS = {
   '⑥': '6'
 };
 
-export function syncDrawCanvasTouchPolicy() {
-  const drawCanvas = document.getElementById('draw-canvas');
-  if (!state.drawMode) {
-    drawCanvas.style.pointerEvents = 'none';
-    drawCanvas.style.touchAction = 'auto';
-  } else if (state.pencilOnly) {
-    drawCanvas.style.pointerEvents = 'auto';
-    drawCanvas.style.touchAction = 'pan-x pan-y';
-  } else {
-    drawCanvas.style.pointerEvents = 'auto';
-    drawCanvas.style.touchAction = 'none';
+function getStrokesForPane(pane) {
+  if (pane === 'right') {
+    if (!Array.isArray(state.strokesRight)) state.strokesRight = [];
+    return state.strokesRight;
   }
+  return state.strokes;
+}
+
+function setStrokesForPane(pane, arr) {
+  if (pane === 'right') state.strokesRight = arr;
+  else state.strokes = arr;
+}
+
+function getRedoForPane(pane) {
+  if (pane === 'right') {
+    if (!Array.isArray(state.redoStackRight)) state.redoStackRight = [];
+    return state.redoStackRight;
+  }
+  return state.redoStack;
+}
+
+function setRedoForPane(pane, arr) {
+  if (pane === 'right') state.redoStackRight = arr;
+  else state.redoStack = arr;
+}
+
+export function syncDrawCanvasTouchPolicy() {
+  const canvases = [
+    document.getElementById('draw-canvas'),
+    document.getElementById('draw-canvas-right')
+  ];
+  canvases.forEach((drawCanvas) => {
+    if (!drawCanvas) return;
+    if (!state.drawMode) {
+      drawCanvas.style.pointerEvents = 'none';
+      drawCanvas.style.touchAction = 'auto';
+    } else if (state.pencilOnly) {
+      drawCanvas.style.pointerEvents = 'auto';
+      drawCanvas.style.touchAction = 'pan-x pan-y';
+    } else {
+      drawCanvas.style.pointerEvents = 'auto';
+      drawCanvas.style.touchAction = 'none';
+    }
+  });
 }
 
 export function hideSelectionFloatingBar() {
   document.getElementById('selection-floating-bar').style.display = 'none';
 }
 
-export function showSelectionFloatingBar(bounds, item) {
+export function showSelectionFloatingBar(bounds, item, pane = 'left') {
   const selectionFloatingBar = document.getElementById('selection-floating-bar');
   const isStamp = !!(item && item.type === 'stamp');
   document.getElementById('btn-sel-smaller').style.display = isStamp ? 'inline-flex' : 'none';
@@ -46,15 +78,20 @@ export function showSelectionFloatingBar(bounds, item) {
     btn.style.outlineOffset = '1.5px';
   });
 
+  const isSpread = !!state.twoPageMode && document.getElementById('sheet-pane-right')?.style.display !== 'none';
+  let normMinX = bounds.minX;
+  if (isSpread) {
+    normMinX = pane === 'right' ? 0.5 + bounds.minX * 0.5 : bounds.minX * 0.5;
+  }
+
   selectionFloatingBar.style.display = 'flex';
-  selectionFloatingBar.style.left = `${Math.min(isStamp ? 40 : 54, Math.max(2, bounds.minX * 100))}%`;
+  selectionFloatingBar.style.left = `${Math.min(isStamp ? 45 : 58, Math.max(2, normMinX * 100))}%`;
   const topPct = bounds.minY > 0.12 ? (bounds.minY - 0.075) * 100 : (bounds.maxY + 0.02) * 100;
   selectionFloatingBar.style.top = `${Math.min(88, Math.max(2, topPct))}%`;
 }
 
-function getNormalizedPoint(e) {
-  const drawCanvas = document.getElementById('draw-canvas');
-  const rect = drawCanvas.getBoundingClientRect();
+function getNormalizedPoint(e, canvasEl) {
+  const rect = canvasEl.getBoundingClientRect();
   return {
     x: Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
     y: Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height))
@@ -89,24 +126,24 @@ function getItemBounds(item) {
   };
 }
 
-function hitTestStroke(pt) {
-  for (let i = state.strokes.length - 1; i >= 0; i--) {
-    const b = getItemBounds(state.strokes[i]);
+function hitTestStroke(pt, strokesArr) {
+  for (let i = strokesArr.length - 1; i >= 0; i--) {
+    const b = getItemBounds(strokesArr[i]);
     if (pt.x >= b.minX && pt.x <= b.maxX && pt.y >= b.minY && pt.y <= b.maxY) return i;
   }
   return -1;
 }
 
-export function redrawAnnotations() {
-  const drawCanvas = document.getElementById('draw-canvas');
-  const drawCtx = drawCanvas.getContext('2d');
-  const w = drawCanvas.width;
-  const h = drawCanvas.height;
+function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx) {
+  if (!canvasEl) return;
+  const drawCtx = canvasEl.getContext('2d');
+  const w = canvasEl.width;
+  const h = canvasEl.height;
   const scaleFactor = w / 800;
 
   drawCtx.clearRect(0, 0, w, h);
 
-  state.strokes.forEach((item, idx) => {
+  strokesArr.forEach((item, idx) => {
     drawCtx.save();
     if (item.type === 'stamp') {
       const basePx = item.fontSize || 16;
@@ -154,7 +191,7 @@ export function redrawAnnotations() {
       }
     }
 
-    if (idx === state.selectedIndex) {
+    if (idx === selectedIdx) {
       const b = getItemBounds(item);
       drawCtx.globalAlpha = 1;
       drawCtx.strokeStyle = '#0A0A0A';
@@ -166,19 +203,40 @@ export function redrawAnnotations() {
   });
 }
 
-export async function saveCurrentPageAnnotations() {
-  const ctx = getCurrentPageContextFn ? getCurrentPageContextFn() : null;
+export function redrawAnnotations() {
+  const activePane = state.activePane || 'left';
+  renderCanvasStrokes(
+    document.getElementById('draw-canvas'),
+    state.strokes,
+    activePane === 'left' ? state.selectedIndex : -1
+  );
+  const rightCanvas = document.getElementById('draw-canvas-right');
+  if (rightCanvas && state.twoPageMode) {
+    renderCanvasStrokes(
+      rightCanvas,
+      getStrokesForPane('right'),
+      activePane === 'right' ? state.selectedIndex : -1
+    );
+  }
+}
+
+export async function saveCurrentPageAnnotations(pane = state.activePane || 'left') {
+  const ctx = getCurrentPageContextFn ? getCurrentPageContextFn(pane) : null;
   if (!ctx) return;
 
-  const annKey = `${ctx.score.id}_p${ctx.realPage}`;
-  if (!state.strokes.length) {
+  const targetScore = pane === 'right' ? (ctx.rightScore || ctx.score) : ctx.score;
+  const targetPage = pane === 'right' ? (ctx.rightRealPage || (ctx.realPage + 1)) : ctx.realPage;
+  const strokesArr = getStrokesForPane(pane);
+
+  const annKey = `${targetScore.id}_p${targetPage}`;
+  if (!strokesArr.length) {
     await dbDelete('annotations', annKey);
   } else {
     await dbPut('annotations', {
       key: annKey,
-      scoreId: ctx.score.id,
-      page: ctx.realPage,
-      strokes: state.strokes,
+      scoreId: targetScore.id,
+      page: targetPage,
+      strokes: strokesArr,
       updatedAt: Date.now()
     });
   }
@@ -188,8 +246,12 @@ export async function saveCurrentPageAnnotations() {
 
 export function initAnnotations({ getCurrentPageContext }) {
   getCurrentPageContextFn = getCurrentPageContext;
+  state.activePane = state.activePane || 'left';
+  state.strokesRight = state.strokesRight || [];
+  state.redoStackRight = state.redoStackRight || [];
 
-  const drawCanvas = document.getElementById('draw-canvas');
+  const drawCanvasLeft = document.getElementById('draw-canvas');
+  const drawCanvasRight = document.getElementById('draw-canvas-right');
   const annotationPalette = document.getElementById('annotation-palette');
   const btnReaderDraw = document.getElementById('btn-reader-draw');
   const btnPencilOnly = document.getElementById('btn-pencil-only');
@@ -208,7 +270,10 @@ export function initAnnotations({ getCurrentPageContext }) {
   window.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'pen') {
       isStylusActive = true;
-      if (state.drawMode) drawCanvas.style.touchAction = 'none';
+      if (state.drawMode) {
+        if (drawCanvasLeft) drawCanvasLeft.style.touchAction = 'none';
+        if (drawCanvasRight) drawCanvasRight.style.touchAction = 'none';
+      }
     }
   }, true);
 
@@ -221,24 +286,170 @@ export function initAnnotations({ getCurrentPageContext }) {
   window.addEventListener('pointerup', resetStylusState, true);
   window.addEventListener('pointercancel', resetStylusState, true);
 
-  function onDrawCanvasTouch(e) {
-    if (!state.drawMode) return;
-    if (!state.pencilOnly) {
-      e.preventDefault();
-      e.stopPropagation();
-      return;
+  function bindDrawCanvasEvents(canvasEl, pane) {
+    if (!canvasEl) return;
+
+    function onTouch(e) {
+      if (!state.drawMode) return;
+      if (!state.pencilOnly) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (hasStylusTouch(e)) {
+        isStylusActive = true;
+        canvasEl.style.touchAction = 'none';
+        e.preventDefault();
+        e.stopPropagation();
+      }
     }
-    if (hasStylusTouch(e)) {
-      isStylusActive = true;
-      drawCanvas.style.touchAction = 'none';
+    canvasEl.addEventListener('touchstart', onTouch, { passive: false });
+    canvasEl.addEventListener('touchmove', onTouch, { passive: false });
+    canvasEl.addEventListener('touchend', resetStylusState, { passive: true });
+    canvasEl.addEventListener('touchcancel', resetStylusState, { passive: true });
+
+    canvasEl.addEventListener('pointerdown', (e) => {
+      if (!state.drawMode) return;
+      if (state.pencilOnly && e.pointerType === 'touch') return;
       e.preventDefault();
-      e.stopPropagation();
+      canvasEl.setPointerCapture(e.pointerId);
+
+      if (state.activePane !== pane) {
+        state.selectedIndex = -1;
+        hideSelectionFloatingBar();
+      }
+      state.activePane = pane;
+
+      const strokesArr = getStrokesForPane(pane);
+      const pt = getNormalizedPoint(e, canvasEl);
+
+      if (state.activeStamp) {
+        strokesArr.push({
+          type: 'stamp',
+          text: state.activeStamp,
+          x: pt.x,
+          y: pt.y,
+          color: state.strokeColor,
+          fontSize: state.stampSize
+        });
+        setRedoForPane(pane, []);
+        state.selectedIndex = strokesArr.length - 1;
+        state.isDraggingSelection = true;
+        state.dragLastNorm = pt;
+        state.dragMoved = false;
+        redrawAnnotations();
+        return;
+      }
+
+      if (state.tool === 'select') {
+        const hit = hitTestStroke(pt, strokesArr);
+        state.selectedIndex = hit;
+        if (hit >= 0) {
+          state.isDraggingSelection = true;
+          state.dragLastNorm = pt;
+          state.dragMoved = false;
+          showSelectionFloatingBar(getItemBounds(strokesArr[hit]), strokesArr[hit], pane);
+        } else {
+          hideSelectionFloatingBar();
+        }
+        redrawAnnotations();
+        return;
+      }
+
+      if (state.tool === 'eraser') {
+        const hit = hitTestStroke(pt, strokesArr);
+        if (hit >= 0) {
+          strokesArr.splice(hit, 1);
+          setRedoForPane(pane, []);
+          redrawAnnotations();
+          saveCurrentPageAnnotations(pane);
+        }
+        state.isDrawing = true;
+        return;
+      }
+
+      state.isDrawing = true;
+      state.currentStroke = {
+        type: state.tool,
+        color: state.strokeColor,
+        size: state.tool === 'highlighter' ? state.strokeSize * 5 : state.strokeSize,
+        points: [pt]
+      };
+      strokesArr.push(state.currentStroke);
+      setRedoForPane(pane, []);
+      redrawAnnotations();
+    });
+
+    canvasEl.addEventListener('pointermove', (e) => {
+      if (!state.drawMode || state.activePane !== pane) return;
+      if (state.pencilOnly && e.pointerType === 'touch') return;
+      const strokesArr = getStrokesForPane(pane);
+      const pt = getNormalizedPoint(e, canvasEl);
+
+      if (state.isDraggingSelection && state.selectedIndex >= 0 && state.dragLastNorm) {
+        e.preventDefault();
+        const dx = pt.x - state.dragLastNorm.x;
+        const dy = pt.y - state.dragLastNorm.y;
+        state.dragLastNorm = pt;
+        state.dragMoved = true;
+
+        const item = strokesArr[state.selectedIndex];
+        if (item.type === 'stamp') {
+          item.x = Math.min(0.98, Math.max(0.02, item.x + dx));
+          item.y = Math.min(0.98, Math.max(0.02, item.y + dy));
+        } else {
+          for (const p of item.points || []) {
+            p.x = Math.min(0.99, Math.max(0.01, p.x + dx));
+            p.y = Math.min(0.99, Math.max(0.01, p.y + dy));
+          }
+        }
+        if (!state.activeStamp) showSelectionFloatingBar(getItemBounds(item), item, pane);
+        redrawAnnotations();
+        return;
+      }
+
+      if (!state.isDrawing) return;
+      e.preventDefault();
+
+      if (state.tool === 'eraser') {
+        const hit = hitTestStroke(pt, strokesArr);
+        if (hit >= 0) {
+          strokesArr.splice(hit, 1);
+          redrawAnnotations();
+        }
+        return;
+      }
+
+      if (state.currentStroke) {
+        state.currentStroke.points.push(pt);
+        redrawAnnotations();
+      }
+    });
+
+    async function finishPointerAction() {
+      if (state.activePane !== pane) return;
+      if (state.isDraggingSelection) {
+        state.isDraggingSelection = false;
+        state.dragLastNorm = null;
+        if (state.activeStamp) {
+          state.selectedIndex = -1;
+          redrawAnnotations();
+        }
+        await saveCurrentPageAnnotations(pane);
+        return;
+      }
+      if (state.isDrawing) {
+        state.isDrawing = false;
+        state.currentStroke = null;
+        await saveCurrentPageAnnotations(pane);
+      }
     }
+    canvasEl.addEventListener('pointerup', finishPointerAction);
+    canvasEl.addEventListener('pointercancel', finishPointerAction);
   }
-  drawCanvas.addEventListener('touchstart', onDrawCanvasTouch, { passive: false });
-  drawCanvas.addEventListener('touchmove', onDrawCanvasTouch, { passive: false });
-  drawCanvas.addEventListener('touchend', resetStylusState, { passive: true });
-  drawCanvas.addEventListener('touchcancel', resetStylusState, { passive: true });
+
+  bindDrawCanvasEvents(drawCanvasLeft, 'left');
+  bindDrawCanvasEvents(drawCanvasRight, 'right');
 
   btnReaderDraw.addEventListener('click', () => {
     state.drawMode = !state.drawMode;
@@ -299,12 +510,14 @@ export function initAnnotations({ getCurrentPageContext }) {
   });
 
   async function applyColorToSelection(color) {
-    if (state.selectedIndex < 0 || !state.strokes[state.selectedIndex]) return;
-    const item = state.strokes[state.selectedIndex];
+    const pane = state.activePane || 'left';
+    const strokesArr = getStrokesForPane(pane);
+    if (state.selectedIndex < 0 || !strokesArr[state.selectedIndex]) return;
+    const item = strokesArr[state.selectedIndex];
     item.color = color;
-    showSelectionFloatingBar(getItemBounds(item), item);
+    showSelectionFloatingBar(getItemBounds(item), item, pane);
     redrawAnnotations();
-    await saveCurrentPageAnnotations();
+    await saveCurrentPageAnnotations(pane);
   }
 
   document.querySelectorAll('.sel-ink-btn').forEach((btn) => {
@@ -332,152 +545,27 @@ export function initAnnotations({ getCurrentPageContext }) {
     });
   });
 
-  drawCanvas.addEventListener('pointerdown', (e) => {
-    if (!state.drawMode) return;
-    if (state.pencilOnly && e.pointerType === 'touch') return;
-    e.preventDefault();
-    drawCanvas.setPointerCapture(e.pointerId);
-    const pt = getNormalizedPoint(e);
-
-    if (state.activeStamp) {
-      state.strokes.push({
-        type: 'stamp',
-        text: state.activeStamp,
-        x: pt.x,
-        y: pt.y,
-        color: state.strokeColor,
-        fontSize: state.stampSize
-      });
-      state.redoStack = [];
-      state.selectedIndex = state.strokes.length - 1;
-      state.isDraggingSelection = true;
-      state.dragLastNorm = pt;
-      state.dragMoved = false;
-      redrawAnnotations();
-      return;
-    }
-
-    if (state.tool === 'select') {
-      const hit = hitTestStroke(pt);
-      state.selectedIndex = hit;
-      if (hit >= 0) {
-        state.isDraggingSelection = true;
-        state.dragLastNorm = pt;
-        state.dragMoved = false;
-        showSelectionFloatingBar(getItemBounds(state.strokes[hit]), state.strokes[hit]);
-      } else {
-        hideSelectionFloatingBar();
-      }
-      redrawAnnotations();
-      return;
-    }
-
-    if (state.tool === 'eraser') {
-      const hit = hitTestStroke(pt);
-      if (hit >= 0) {
-        state.strokes.splice(hit, 1);
-        state.redoStack = [];
-        redrawAnnotations();
-        saveCurrentPageAnnotations();
-      }
-      state.isDrawing = true;
-      return;
-    }
-
-    state.isDrawing = true;
-    state.currentStroke = {
-      type: state.tool,
-      color: state.strokeColor,
-      size: state.tool === 'highlighter' ? state.strokeSize * 5 : state.strokeSize,
-      points: [pt]
-    };
-    state.strokes.push(state.currentStroke);
-    state.redoStack = [];
-    redrawAnnotations();
-  });
-
-  drawCanvas.addEventListener('pointermove', (e) => {
-    if (!state.drawMode) return;
-    if (state.pencilOnly && e.pointerType === 'touch') return;
-    const pt = getNormalizedPoint(e);
-
-    if (state.isDraggingSelection && state.selectedIndex >= 0 && state.dragLastNorm) {
-      e.preventDefault();
-      const dx = pt.x - state.dragLastNorm.x;
-      const dy = pt.y - state.dragLastNorm.y;
-      state.dragLastNorm = pt;
-      state.dragMoved = true;
-
-      const item = state.strokes[state.selectedIndex];
-      if (item.type === 'stamp') {
-        item.x = Math.min(0.98, Math.max(0.02, item.x + dx));
-        item.y = Math.min(0.98, Math.max(0.02, item.y + dy));
-      } else {
-        for (const p of item.points || []) {
-          p.x = Math.min(0.99, Math.max(0.01, p.x + dx));
-          p.y = Math.min(0.99, Math.max(0.01, p.y + dy));
-        }
-      }
-      if (!state.activeStamp) showSelectionFloatingBar(getItemBounds(item), item);
-      redrawAnnotations();
-      return;
-    }
-
-    if (!state.isDrawing) return;
-    e.preventDefault();
-
-    if (state.tool === 'eraser') {
-      const hit = hitTestStroke(pt);
-      if (hit >= 0) {
-        state.strokes.splice(hit, 1);
-        redrawAnnotations();
-      }
-      return;
-    }
-
-    if (state.currentStroke) {
-      state.currentStroke.points.push(pt);
-      redrawAnnotations();
-    }
-  });
-
-  async function finishPointerAction() {
-    if (state.isDraggingSelection) {
-      state.isDraggingSelection = false;
-      state.dragLastNorm = null;
-      if (state.activeStamp) {
-        state.selectedIndex = -1;
-        redrawAnnotations();
-      }
-      await saveCurrentPageAnnotations();
-      return;
-    }
-    if (state.isDrawing) {
-      state.isDrawing = false;
-      state.currentStroke = null;
-      await saveCurrentPageAnnotations();
-    }
-  }
-  drawCanvas.addEventListener('pointerup', finishPointerAction);
-  drawCanvas.addEventListener('pointercancel', finishPointerAction);
-
   async function resizeSelectedStamp(delta) {
+    const pane = state.activePane || 'left';
+    const strokesArr = getStrokesForPane(pane);
     if (state.selectedIndex < 0) return;
-    const item = state.strokes[state.selectedIndex];
+    const item = strokesArr[state.selectedIndex];
     if (!item || item.type !== 'stamp') return;
     const next = Math.max(8, Math.min(44, (item.fontSize || 16) + delta));
     item.fontSize = next;
     state.stampSize = next;
-    showSelectionFloatingBar(getItemBounds(item), item);
+    showSelectionFloatingBar(getItemBounds(item), item, pane);
     redrawAnnotations();
-    await saveCurrentPageAnnotations();
+    await saveCurrentPageAnnotations(pane);
   }
   document.getElementById('btn-sel-smaller').addEventListener('click', () => resizeSelectedStamp(-2));
   document.getElementById('btn-sel-larger').addEventListener('click', () => resizeSelectedStamp(2));
 
   document.getElementById('btn-sel-duplicate').addEventListener('click', async () => {
-    if (state.selectedIndex < 0 || !state.strokes[state.selectedIndex]) return;
-    const copy = JSON.parse(JSON.stringify(state.strokes[state.selectedIndex]));
+    const pane = state.activePane || 'left';
+    const strokesArr = getStrokesForPane(pane);
+    if (state.selectedIndex < 0 || !strokesArr[state.selectedIndex]) return;
+    const copy = JSON.parse(JSON.stringify(strokesArr[state.selectedIndex]));
     if (copy.type === 'stamp') {
       copy.x = Math.min(0.95, copy.x + 0.03);
       copy.y = Math.min(0.95, copy.y + 0.03);
@@ -487,50 +575,56 @@ export function initAnnotations({ getCurrentPageContext }) {
         p.y = Math.min(0.98, p.y + 0.03);
       }
     }
-    state.strokes.push(copy);
-    state.selectedIndex = state.strokes.length - 1;
-    showSelectionFloatingBar(getItemBounds(copy), copy);
+    strokesArr.push(copy);
+    state.selectedIndex = strokesArr.length - 1;
+    showSelectionFloatingBar(getItemBounds(copy), copy, pane);
     redrawAnnotations();
-    await saveCurrentPageAnnotations();
+    await saveCurrentPageAnnotations(pane);
   });
 
   document.getElementById('btn-sel-delete').addEventListener('click', async () => {
+    const pane = state.activePane || 'left';
+    const strokesArr = getStrokesForPane(pane);
     if (state.selectedIndex < 0) return;
-    state.strokes.splice(state.selectedIndex, 1);
+    strokesArr.splice(state.selectedIndex, 1);
     state.selectedIndex = -1;
     hideSelectionFloatingBar();
     redrawAnnotations();
-    await saveCurrentPageAnnotations();
+    await saveCurrentPageAnnotations(pane);
   });
 
   document.getElementById('btn-undo').addEventListener('click', async () => {
-    if (!state.strokes.length) return;
-    state.redoStack.push(state.strokes.pop());
+    const pane = state.activePane || 'left';
+    const strokesArr = getStrokesForPane(pane);
+    if (!strokesArr.length) return;
+    getRedoForPane(pane).push(strokesArr.pop());
     state.selectedIndex = -1;
     hideSelectionFloatingBar();
     redrawAnnotations();
-    await saveCurrentPageAnnotations();
+    await saveCurrentPageAnnotations(pane);
   });
 
   document.getElementById('btn-clear-page').addEventListener('click', () => {
-    if (!state.strokes.length) return;
+    const pane = state.activePane || 'left';
+    const strokesArr = getStrokesForPane(pane);
+    if (!strokesArr.length) return;
     openConfirmModal(
       'Clear Page Annotations',
-      'Delete all annotations and stamps on this page?',
+      `Delete all annotations and stamps on the ${state.twoPageMode ? (pane === 'right' ? 'right' : 'left') : 'current'} page?`,
       async () => {
-        state.strokes = [];
-        state.redoStack = [];
+        setStrokesForPane(pane, []);
+        setRedoForPane(pane, []);
         state.selectedIndex = -1;
         hideSelectionFloatingBar();
         redrawAnnotations();
-        await saveCurrentPageAnnotations();
+        await saveCurrentPageAnnotations(pane);
         showToast('Page annotations cleared');
       }
     );
   });
 
   document.getElementById('btn-reader-export-pdf').addEventListener('click', async () => {
-    const ctx = getCurrentPageContextFn ? getCurrentPageContextFn() : null;
+    const ctx = getCurrentPageContextFn ? getCurrentPageContextFn('left') : null;
     if (!ctx) return;
     if (!window.PDFLib) {
       showToast('PDF export library unavailable offline');

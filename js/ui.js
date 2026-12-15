@@ -1,12 +1,16 @@
+import { state } from './state.js';
 let stripRefreshRaf = null;
 let promptCallback = null;
 let confirmCallback = null;
 let toastTimer = null;
 let onModalCloseHook = null;
 
-export function markBackupDirty(dirty) {
+export function markBackupDirty(isDirty) {
+  state.hasUnsavedBackupChanges = !!isDirty;
   const dot = document.getElementById('backup-unsaved-dot');
-  if (dot) dot.style.display = dirty ? 'inline-block' : 'none';
+  if (dot) {
+    dot.style.display = state.hasUnsavedBackupChanges && !state.localDirHandle ? 'inline-block' : 'none';
+  }
 }
 
 export function refreshIosStatusBarStrip() {
