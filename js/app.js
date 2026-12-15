@@ -13,12 +13,30 @@ import {
   initLibrary
 } from './library.js';
 
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  const registerSW = () => {
+    navigator.serviceWorker
+      .register('./sw.js')
+      .catch((err) => console.warn('Service Worker registration failed:', err));
+  };
+  if (document.readyState === 'complete') registerSW();
+  else window.addEventListener('load', registerSW);
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   'use strict';
 
+  const pdfWorkerUrl =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
   if (window.pdfjsLib) {
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+    fetch(pdfWorkerUrl, { mode: 'cors' })
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (blob) window.pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
+      })
+      .catch(() => {});
   }
 
   initUI({ onModalClose: focusReaderPedalInput });
