@@ -42,16 +42,25 @@ function toWinAnsiSafe(str) {
     .replace(/[^\x20-\xFF]/g, '');
 }
 
+function isHalfSplitActive() {
+  return !!(!state.twoPageMode && state.halfPageOffset && state.pageNum < state.totalPages);
+}
+
 function getStrokesForPane(pane) {
   if (pane === 'right') {
     if (!Array.isArray(state.strokesRight)) state.strokesRight = [];
     return state.strokesRight;
+  }
+  if (pane === 'next-half') {
+    if (!Array.isArray(state.strokesNextHalf)) state.strokesNextHalf = [];
+    return state.strokesNextHalf;
   }
   return state.strokes;
 }
 
 function setStrokesForPane(pane, arr) {
   if (pane === 'right') state.strokesRight = arr;
+  else if (pane === 'next-half') state.strokesNextHalf = arr;
   else state.strokes = arr;
 }
 
@@ -121,7 +130,7 @@ export function executeJumpPinNavigation(pin) {
   const total = Math.max(1, state.totalPages || 1);
   destinationPage = Math.min(total, Math.max(1, destinationPage));
 
-  if (destinationPage === originPage) {
+  if (destinationPage === originPage && !state.halfPageOffset) {
     showToast(`Already on Page ${destinationPage}`);
     return true;
   }
@@ -148,31 +157,59 @@ function areJumpPinsInteractive() {
 export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
   if (!areJumpPinsInteractive()) return false;
 
-  const candidates = [
-    { canvas: document.getElementById('draw-canvas'), strokes: state.strokes || [] }
-  ];
-  if (state.twoPageMode) {
-    candidates.push({
-      canvas: document.getElementById('draw-canvas-right'),
-      strokes: getStrokesForPane('right')
-    });
+  const leftCanvas = document.getElementById('draw-canvas');
+  if (leftCanvas) {
+    const rect = leftCanvas.getBoundingClientRect();
+    if (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    ) {
+      const nx = (clientX - rect.left) / rect.width;
+      const ny = (clientY - rect.top) / rect.height;
+
+      const strokesToCheck = isHalfSplitActive()
+        ? ny < 0.5
+          ? (state.strokesNextHalf || []).filter((it) => it && it.type === 'jump' && it.y < 0.5)
+          : (state.strokes || []).filter((it) => it && it.type === 'jump' && it.y >= 0.5)
+        : (state.strokes || []).filter((it) => it && it.type === 'jump');
+
+      for (let i = strokesToCheck.length - 1; i >= 0; i--) {
+        const item = strokesToCheck[i];
+        const { hw, hh } = getJumpPinHalfDimensions(item);
+        if (Math.abs(nx - item.x) <= hw + 0.015 && Math.abs(ny - item.y) <= hh + 0.012) {
+          return executeJumpPinNavigation(item);
+        }
+      }
+    }
   }
 
-  for (const { canvas, strokes } of candidates) {
-    if (!canvas || !strokes.length) continue;
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) continue;
-    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) continue;
-
-    const nx = (clientX - rect.left) / rect.width;
-    const ny = (clientY - rect.top) / rect.height;
-
-    for (let i = strokes.length - 1; i >= 0; i--) {
-      const item = strokes[i];
-      if (!item || item.type !== 'jump') continue;
-      const { hw, hh } = getJumpPinHalfDimensions(item);
-      if (Math.abs(nx - item.x) <= hw + 0.015 && Math.abs(ny - item.y) <= hh + 0.012) {
-        return executeJumpPinNavigation(item);
+  if (state.twoPageMode) {
+    const rightCanvas = document.getElementById('draw-canvas-right');
+    const rightStrokes = getStrokesForPane('right');
+    if (rightCanvas && rightStrokes.length) {
+      const rect = rightCanvas.getBoundingClientRect();
+      if (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom
+      ) {
+        const nx = (clientX - rect.left) / rect.width;
+        const ny = (clientY - rect.top) / rect.height;
+        for (let i = rightStrokes.length - 1; i >= 0; i--) {
+          const item = rightStrokes[i];
+          if (!item || item.type !== 'jump') continue;
+          const { hw, hh } = getJumpPinHalfDimensions(item);
+          if (Math.abs(nx - item.x) <= hw + 0.015 && Math.abs(ny - item.y) <= hh + 0.012) {
+            return executeJumpPinNavigation(item);
+          }
+        }
       }
     }
   }
@@ -207,7 +244,15 @@ function syncJumpPinHitButtonsForPane(pane, strokesArr) {
     return;
   }
 
-  const pins = strokesArr.filter((it) => it && it.type === 'jump');
+  let pins = [];
+  if (pane === 'left' && isHalfSplitActive()) {
+    const topPins = (state.strokesNextHalf || []).filter((it) => it && it.type === 'jump' && it.y < 0.49);
+    const bottomPins = (state.strokes || []).filter((it) => it && it.type === 'jump' && it.y >= 0.51);
+    pins = [...topPins, ...bottomPins];
+  } else {
+    pins = strokesArr.filter((it) => it && it.type === 'jump');
+  }
+
   if (!pins.length) {
     container.innerHTML = '';
     return;
@@ -470,15 +515,8 @@ function drawRoundedPill(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx) {
-  if (!canvasEl) return;
-  const drawCtx = canvasEl.getContext('2d');
-  const w = canvasEl.width;
-  const h = canvasEl.height;
+function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpInteractive) {
   const scaleFactor = w / 800;
-  const jumpInteractive = areJumpPinsInteractive();
-
-  drawCtx.clearRect(0, 0, w, h);
 
   strokesArr.forEach((item, idx) => {
     if (item.type === 'jump' && jumpInteractive) return;
@@ -605,12 +643,61 @@ function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx) {
   });
 }
 
+function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx, isPrimaryLeft = false) {
+  if (!canvasEl) return;
+  const drawCtx = canvasEl.getContext('2d');
+  const w = canvasEl.width;
+  const h = canvasEl.height;
+  const jumpInteractive = areJumpPinsInteractive();
+
+  drawCtx.clearRect(0, 0, w, h);
+
+  if (isPrimaryLeft && isHalfSplitActive()) {
+    const activePane = state.activePane || 'left';
+    const halfH = Math.floor(h / 2);
+
+    // Top half: annotations of NEXT page (y: 0 .. 0.5)
+    drawCtx.save();
+    drawCtx.beginPath();
+    drawCtx.rect(0, 0, w, halfH);
+    drawCtx.clip();
+    drawStrokesListOnContext(
+      drawCtx,
+      w,
+      h,
+      state.strokesNextHalf || [],
+      activePane === 'next-half' ? state.selectedIndex : -1,
+      jumpInteractive
+    );
+    drawCtx.restore();
+
+    // Bottom half: annotations of CURRENT page (y: 0.5 .. 1.0)
+    drawCtx.save();
+    drawCtx.beginPath();
+    drawCtx.rect(0, halfH, w, h - halfH);
+    drawCtx.clip();
+    drawStrokesListOnContext(
+      drawCtx,
+      w,
+      h,
+      strokesArr,
+      activePane === 'left' ? state.selectedIndex : -1,
+      jumpInteractive
+    );
+    drawCtx.restore();
+    return;
+  }
+
+  drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpInteractive);
+}
+
 export function redrawAnnotations() {
   const activePane = state.activePane || 'left';
   renderCanvasStrokes(
     document.getElementById('draw-canvas'),
     state.strokes,
-    activePane === 'left' ? state.selectedIndex : -1
+    activePane === 'left' ? state.selectedIndex : -1,
+    true
   );
   syncJumpPinHitButtonsForPane('left', state.strokes || []);
 
@@ -620,7 +707,8 @@ export function redrawAnnotations() {
     renderCanvasStrokes(
       rightCanvas,
       rightStrokes,
-      activePane === 'right' ? state.selectedIndex : -1
+      activePane === 'right' ? state.selectedIndex : -1,
+      false
     );
   }
   syncJumpPinHitButtonsForPane('right', rightStrokes);
@@ -654,6 +742,7 @@ export function initAnnotations({ getCurrentPageContext }) {
   getCurrentPageContextFn = getCurrentPageContext;
   state.activePane = state.activePane || 'left';
   state.strokesRight = state.strokesRight || [];
+  state.strokesNextHalf = state.strokesNextHalf || [];
   state.redoStackRight = state.redoStackRight || [];
 
   const drawCanvasLeft = document.getElementById('draw-canvas');
@@ -882,7 +971,14 @@ export function initAnnotations({ getCurrentPageContext }) {
   window.addEventListener('pointerup', resetStylusState, true);
   window.addEventListener('pointercancel', resetStylusState, true);
 
-  function bindDrawCanvasEvents(canvasEl, pane) {
+  function resolveEffectivePane(basePane, pt) {
+    if (basePane === 'left' && isHalfSplitActive() && pt.y < 0.5) {
+      return 'next-half';
+    }
+    return basePane;
+  }
+
+  function bindDrawCanvasEvents(canvasEl, basePane) {
     if (!canvasEl) return;
 
     function onTouch(e) {
@@ -909,6 +1005,9 @@ export function initAnnotations({ getCurrentPageContext }) {
       if (state.pencilOnly && e.pointerType === 'touch') return;
       e.preventDefault();
 
+      const pt = getNormalizedPoint(e, canvasEl);
+      const pane = resolveEffectivePane(basePane, pt);
+
       if (state.activePane !== pane) {
         state.selectedIndex = -1;
         activeResizeHandle = null;
@@ -917,7 +1016,6 @@ export function initAnnotations({ getCurrentPageContext }) {
       state.activePane = pane;
 
       const strokesArr = getStrokesForPane(pane);
-      const pt = getNormalizedPoint(e, canvasEl);
 
       if (state.tool === 'jump' && !state.activeStamp) {
         openJumpPinModal(pane, pt);
@@ -1026,8 +1124,12 @@ export function initAnnotations({ getCurrentPageContext }) {
     });
 
     canvasEl.addEventListener('pointermove', (e) => {
-      if (!state.drawMode || state.activePane !== pane) return;
+      if (!state.drawMode) return;
+      const pane = state.activePane || basePane;
+      if (basePane === 'right' && pane !== 'right') return;
+      if (basePane === 'left' && pane === 'right') return;
       if (state.pencilOnly && e.pointerType === 'touch') return;
+
       const strokesArr = getStrokesForPane(pane);
       const pt = getNormalizedPoint(e, canvasEl);
 
@@ -1123,7 +1225,10 @@ export function initAnnotations({ getCurrentPageContext }) {
     });
 
     async function finishPointerAction() {
-      if (state.activePane !== pane) return;
+      const pane = state.activePane || basePane;
+      if (basePane === 'right' && pane !== 'right') return;
+      if (basePane === 'left' && pane === 'right') return;
+
       if (state.isDraggingSelection) {
         state.isDraggingSelection = false;
         activeResizeHandle = null;
