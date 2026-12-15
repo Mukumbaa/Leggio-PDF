@@ -112,9 +112,10 @@ export function initAnnotations({ getCurrentPageContext }) {
   }, true);
 
   function resetStylusState(e) {
+    if (!isStylusActive) return;
     if (!e || e.pointerType === 'pen' || !hasStylusTouch(e)) {
       isStylusActive = false;
-      syncDrawCanvasTouchPolicy();
+      requestAnimationFrame(() => syncDrawCanvasTouchPolicy());
     }
   }
   window.addEventListener('pointerup', resetStylusState, true);

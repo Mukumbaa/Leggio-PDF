@@ -36,8 +36,6 @@ export function syncDrawCanvasTouchPolicy() {
       drawCanvas.style.touchAction = 'none';
     }
   });
-  syncJumpPinHitButtonsForPane('left', state.strokes || []);
-  syncJumpPinHitButtonsForPane('right', state.twoPageMode ? getStrokesForPane('right') : []);
 }
 
 export function hideSelectionFloatingBar() {

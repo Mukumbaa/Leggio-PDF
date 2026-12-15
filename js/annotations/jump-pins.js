@@ -153,8 +153,9 @@ function ensureJumpPinContainer(pane) {
     container.id = containerId;
     paneEl.appendChild(container);
   }
-  if (container) {
+  if (container && !container.dataset.pinInit) {
     container.style.cssText = 'position: absolute; inset: 0; pointer-events: none; z-index: 25;';
+    container.dataset.pinInit = '1';
   }
   return container;
 }
@@ -164,7 +165,10 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
   if (!container) return;
 
   if (!areJumpPinsInteractive()) {
-    container.innerHTML = '';
+    if (container.dataset.pinsSig !== '') {
+      container.dataset.pinsSig = '';
+      if (container.childElementCount > 0) container.innerHTML = '';
+    }
     return;
   }
 
@@ -178,9 +182,18 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
   }
 
   if (!pins.length) {
-    container.innerHTML = '';
+    if (container.dataset.pinsSig !== '') {
+      container.dataset.pinsSig = '';
+      if (container.childElementCount > 0) container.innerHTML = '';
+    }
     return;
   }
+
+  const sig = pins
+    .map((p) => `${p.x.toFixed(4)}_${p.y.toFixed(4)}_${p.targetPage}_${p.text || ''}_${p.color || ''}`)
+    .join('|');
+  if (container.dataset.pinsSig === sig) return;
+  container.dataset.pinsSig = sig;
 
   container.innerHTML = pins
     .map((pin, idx) => {
@@ -194,6 +207,7 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
 
   container.querySelectorAll('.jump-pin-hit-btn').forEach((btn) => {
     let lastTriggerAt = 0;
+    let downPt = null;
 
     const fireJump = (e) => {
       e.preventDefault();
@@ -206,9 +220,15 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
 
     btn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
+      downPt = { x: e.clientX, y: e.clientY };
     });
     btn.addEventListener('pointerup', (e) => {
       if (e.button !== undefined && e.button !== 0) return;
+      if (downPt && Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y) > 12) {
+        downPt = null;
+        return;
+      }
+      downPt = null;
       fireJump(e);
     });
     btn.addEventListener('click', fireJump);
@@ -237,6 +257,8 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
   });
 
   function closeJumpPinModal() {
+    jumpPageInput?.blur();
+    jumpLabelInput?.blur();
     if (modalJumpPin) modalJumpPin.style.display = 'none';
     if (modalBackdrop) modalBackdrop.style.display = 'none';
     pendingJumpPlacement = null;
