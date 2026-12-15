@@ -7,7 +7,7 @@
   <meta id="meta-theme-color" name="theme-color" content="#FAFAFA" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Leggio PDF" />
-  <title>Leggio PDF — Sheet Music Reader &amp; Concert Setlists</title>
+  <title>Leggio PDF</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
@@ -102,7 +102,6 @@
         </div>
         <div>
           <h1 class="text-base sm:text-lg font-bold tracking-tight leading-none">Leggio PDF</h1>
-          <p class="text-xs mt-1 hidden sm:block" style="color: var(--text-muted)">Offline Archive &amp; Concert Setlists</p>
         </div>
       </div>
 
@@ -234,7 +233,6 @@
       <div class="flex items-center gap-2 min-w-0">
         <button type="button" id="btn-back-library" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0" title="Back to Library">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" /></svg>
-          <span>Library</span>
         </button>
 
         <div class="min-w-0 pl-1">
@@ -269,7 +267,6 @@
 
         <button type="button" id="btn-reader-export-pdf" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium hidden sm:flex items-center gap-1.5" title="Export PDF with embedded annotations">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>
-          <span>PDF</span>
         </button>
 
         <button type="button" id="btn-reader-pedal" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5" title="Test Bluetooth Pedal">
@@ -279,12 +276,10 @@
 
         <button type="button" id="btn-reader-draw" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5" title="Pen &amp; Annotations">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" /></svg>
-          <span class="hidden sm:inline">Annotate</span>
         </button>
 
         <button type="button" id="btn-reader-fullscreen" class="mono-btn-solid px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5" title="Stage Full Screen">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" /></svg>
-          <span id="label-reader-fullscreen" class="hidden sm:inline">Full Screen</span>
         </button>
 
         <button type="button" id="btn-theme-toggle-reader" class="mono-btn p-2 rounded-lg" title="Toggle Light / Dark Theme">
