@@ -5,6 +5,10 @@ import { autoSyncDirectoryIfConnected } from './backup.js';
 
 let getCurrentPageContextFn = null;
 let isStylusActive = false;
+let pendingJumpPlacement = null;
+let activeResizeHandle = null;
+
+const DEFAULT_HAIRPIN_SPREAD = 0.0085;
 
 const CIRCLED_STRINGS = {
   '①': '1',
@@ -14,6 +18,14 @@ const CIRCLED_STRINGS = {
   '⑤': '5',
   '⑥': '6'
 };
+
+function escapeHtmlAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 function getStrokesForPane(pane) {
   if (pane === 'right') {
@@ -41,6 +53,159 @@ function setRedoForPane(pane, arr) {
   else state.redoStack = arr;
 }
 
+function formatJumpBadgeText(item) {
+  const lbl = String(item.text || '').trim();
+  const pg = item.targetPage || 1;
+  return lbl ? `↷ ${lbl} · p.${pg}` : `↷ p.${pg}`;
+}
+
+function getJumpPinHalfDimensions(item) {
+  const txt = formatJumpBadgeText(item);
+  const hw = Math.min(0.18, Math.max(0.055, (txt.length * 4.6 + 18) / 800));
+  const hh = 0.025;
+  return { hw, hh };
+}
+
+export function executeJumpPinNavigation(pin) {
+  if (!pin || !pin.targetPage) return false;
+  let destinationPage = parseInt(pin.targetPage, 10) || 1;
+
+  if (state.activeSetlist && pin.targetScoreId && Array.isArray(state.virtualPages)) {
+    const vIdx = state.virtualPages.findIndex(
+      (vp) => vp.scoreId === pin.targetScoreId && vp.realPage === destinationPage
+    );
+    if (vIdx >= 0) destinationPage = vIdx + 1;
+  }
+
+  const total = Math.max(1, state.totalPages || 1);
+  destinationPage = Math.min(total, Math.max(1, destinationPage));
+
+  if (destinationPage === state.pageNum) {
+    showToast(`Already on Page ${destinationPage}`);
+    return true;
+  }
+
+  if (typeof window.__leggioGoToPage === 'function') {
+    window.__leggioGoToPage(destinationPage);
+  }
+  window.dispatchEvent(
+    new CustomEvent('leggio:jump-page', {
+      detail: { targetPage: destinationPage, label: pin.text || '' }
+    })
+  );
+  showToast(pin.text ? `Jump (${pin.text}) → Page ${destinationPage}` : `Jump → Page ${destinationPage}`);
+  return true;
+}
+
+function areJumpPinsInteractive() {
+  if (!state.drawMode) return true;
+  if (state.activeStamp) return false;
+  return !['select', 'eraser', 'jump'].includes(state.tool);
+}
+
+export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
+  if (!areJumpPinsInteractive()) return false;
+
+  const candidates = [
+    { canvas: document.getElementById('draw-canvas'), strokes: state.strokes || [] }
+  ];
+  if (state.twoPageMode) {
+    candidates.push({
+      canvas: document.getElementById('draw-canvas-right'),
+      strokes: getStrokesForPane('right')
+    });
+  }
+
+  for (const { canvas, strokes } of candidates) {
+    if (!canvas || !strokes.length) continue;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) continue;
+
+    const nx = (clientX - rect.left) / rect.width;
+    const ny = (clientY - rect.top) / rect.height;
+
+    for (let i = strokes.length - 1; i >= 0; i--) {
+      const item = strokes[i];
+      if (!item || item.type !== 'jump') continue;
+      const { hw, hh } = getJumpPinHalfDimensions(item);
+      if (Math.abs(nx - item.x) <= hw + 0.015 && Math.abs(ny - item.y) <= hh + 0.012) {
+        return executeJumpPinNavigation(item);
+      }
+    }
+  }
+  return false;
+}
+
+function ensureJumpPinContainer(pane) {
+  const containerId = pane === 'right' ? 'jump-pins-right' : 'jump-pins-left';
+  const paneId = pane === 'right' ? 'sheet-pane-right' : 'sheet-pane-left';
+  const paneEl = document.getElementById(paneId);
+  if (paneEl && window.getComputedStyle(paneEl).position === 'static') {
+    paneEl.style.position = 'relative';
+  }
+  let container = document.getElementById(containerId);
+  if (!container && paneEl) {
+    container = document.createElement('div');
+    container.id = containerId;
+    paneEl.appendChild(container);
+  }
+  if (container) {
+    container.style.cssText = 'position: absolute; inset: 0; pointer-events: none; z-index: 25;';
+  }
+  return container;
+}
+
+function syncJumpPinHitButtonsForPane(pane, strokesArr) {
+  const container = ensureJumpPinContainer(pane);
+  if (!container) return;
+
+  if (!areJumpPinsInteractive()) {
+    container.innerHTML = '';
+    return;
+  }
+
+  const pins = strokesArr.filter((it) => it && it.type === 'jump');
+  if (!pins.length) {
+    container.innerHTML = '';
+    return;
+  }
+
+  container.innerHTML = pins
+    .map((pin, idx) => {
+      const leftPct = Math.min(96, Math.max(4, pin.x * 100));
+      const topPct = Math.min(97, Math.max(3, pin.y * 100));
+      const accent = escapeHtmlAttr(pin.color || '#0A0A0A');
+      const label = escapeHtmlAttr(formatJumpBadgeText(pin));
+      return `<button type="button" class="jump-pin-hit-btn" data-jump-idx="${idx}" aria-label="${label}" title="${label}" style="position: absolute; left: ${leftPct}%; top: ${topPct}%; transform: translate(-50%, -50%); pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; padding: 2px 9px; border-radius: 9999px; background: rgba(255, 255, 255, 0.96); color: ${accent}; border: 1.5px solid ${accent}; font-family: Inter, -apple-system, sans-serif; font-size: 11px; font-weight: 700; line-height: 1.2; white-space: nowrap; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;">${label}</button>`;
+    })
+    .join('');
+
+  container.querySelectorAll('.jump-pin-hit-btn').forEach((btn) => {
+    let lastTriggerAt = 0;
+
+    const fireJump = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (Date.now() - lastTriggerAt < 350) return;
+      lastTriggerAt = Date.now();
+      const idx = parseInt(btn.dataset.jumpIdx, 10);
+      if (pins[idx]) executeJumpPinNavigation(pins[idx]);
+    };
+
+    btn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+    });
+
+    btn.addEventListener('pointerup', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      fireJump(e);
+    });
+
+    btn.addEventListener('click', fireJump);
+  });
+}
+
 export function syncDrawCanvasTouchPolicy() {
   const canvases = [
     document.getElementById('draw-canvas'),
@@ -59,6 +224,8 @@ export function syncDrawCanvasTouchPolicy() {
       drawCanvas.style.touchAction = 'none';
     }
   });
+  syncJumpPinHitButtonsForPane('left', state.strokes || []);
+  syncJumpPinHitButtonsForPane('right', state.twoPageMode ? getStrokesForPane('right') : []);
 }
 
 export function hideSelectionFloatingBar() {
@@ -68,8 +235,15 @@ export function hideSelectionFloatingBar() {
 export function showSelectionFloatingBar(bounds, item, pane = 'left') {
   const selectionFloatingBar = document.getElementById('selection-floating-bar');
   const isStamp = !!(item && item.type === 'stamp');
+  const isLine = !!(item && item.type === 'line');
+  const isHairpin = !!(item && (item.type === 'cresc' || item.type === 'dim'));
+
   document.getElementById('btn-sel-smaller').style.display = isStamp ? 'inline-flex' : 'none';
   document.getElementById('btn-sel-larger').style.display = isStamp ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-shorter').style.display = isLine || isHairpin ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-longer').style.display = isLine || isHairpin ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-narrower').style.display = isHairpin ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-wider').style.display = isHairpin ? 'inline-flex' : 'none';
 
   const currentColor = ((item && item.color) || '#0A0A0A').toUpperCase();
   document.querySelectorAll('.sel-ink-btn').forEach((btn) => {
@@ -85,8 +259,9 @@ export function showSelectionFloatingBar(bounds, item, pane = 'left') {
   }
 
   selectionFloatingBar.style.display = 'flex';
-  selectionFloatingBar.style.left = `${Math.min(isStamp ? 45 : 58, Math.max(2, normMinX * 100))}%`;
-  const topPct = bounds.minY > 0.12 ? (bounds.minY - 0.075) * 100 : (bounds.maxY + 0.02) * 100;
+  const maxLeft = isHairpin ? 32 : isStamp || isLine ? 42 : 56;
+  selectionFloatingBar.style.left = `${Math.min(maxLeft, Math.max(2, normMinX * 100))}%`;
+  const topPct = bounds.minY > 0.12 ? (bounds.minY - 0.075) * 100 : (bounds.maxY + 0.025) * 100;
   selectionFloatingBar.style.top = `${Math.min(88, Math.max(2, topPct))}%`;
 }
 
@@ -98,11 +273,102 @@ function getNormalizedPoint(e, canvasEl) {
   };
 }
 
+function ensureHairpinMetrics(item) {
+  if (
+    typeof item.x1 === 'number' &&
+    typeof item.x2 === 'number' &&
+    typeof item.y === 'number' &&
+    typeof item.spread === 'number'
+  ) {
+    return;
+  }
+  const pts = item.points || [];
+  if (pts.length >= 3) {
+    if (item.type === 'dim') {
+      item.x1 = pts[0].x;
+      item.x2 = pts[1].x;
+      item.y = pts[1].y;
+      item.spread = Math.max(0.003, Math.abs(pts[2].y - pts[0].y) / 2);
+    } else {
+      item.x1 = pts[1].x;
+      item.x2 = pts[0].x;
+      item.y = pts[1].y;
+      item.spread = Math.max(0.003, Math.abs(pts[2].y - pts[0].y) / 2);
+    }
+  } else {
+    item.x1 = 0.2;
+    item.x2 = 0.4;
+    item.y = 0.5;
+    item.spread = DEFAULT_HAIRPIN_SPREAD;
+  }
+}
+
+function updateHairpinPoints(item) {
+  ensureHairpinMetrics(item);
+  const { x1, x2, y, spread } = item;
+  if (item.type === 'dim') {
+    item.points = [
+      { x: x1, y: Math.max(0.004, y - spread) },
+      { x: x2, y },
+      { x: x1, y: Math.min(0.996, y + spread) }
+    ];
+  } else {
+    item.points = [
+      { x: x2, y: Math.max(0.004, y - spread) },
+      { x: x1, y },
+      { x: x2, y: Math.min(0.996, y + spread) }
+    ];
+  }
+}
+
+function getSelectionHandles(item) {
+  if (!item) return [];
+  if (item.type === 'line' && (item.points || []).length >= 2) {
+    return [
+      { id: 'line-0', x: item.points[0].x, y: item.points[0].y },
+      { id: 'line-1', x: item.points[1].x, y: item.points[1].y }
+    ];
+  }
+  if (item.type === 'cresc' || item.type === 'dim') {
+    ensureHairpinMetrics(item);
+    const openX = item.type === 'dim' ? item.x1 : item.x2;
+    return [
+      { id: 'hp-left', x: item.x1, y: item.y },
+      { id: 'hp-right', x: item.x2, y: item.y },
+      { id: 'hp-spread', x: openX, y: Math.max(0.005, item.y - item.spread) }
+    ];
+  }
+  return [];
+}
+
+function hitTestSelectionHandle(pt, item) {
+  const handles = getSelectionHandles(item);
+  let bestId = null;
+  let bestDist = 0.026;
+  for (const h of handles) {
+    const d = Math.hypot(pt.x - h.x, pt.y - h.y);
+    if (d <= bestDist) {
+      bestDist = d;
+      bestId = h.id;
+    }
+  }
+  return bestId;
+}
+
 function getItemBounds(item) {
   if (item.type === 'stamp') {
     const sz = (item.fontSize || 16) / 16;
     const hw = Math.min(0.08, 0.022 * sz);
     const hh = Math.min(0.06, 0.017 * sz);
+    return {
+      minX: Math.max(0, item.x - hw),
+      maxX: Math.min(1, item.x + hw),
+      minY: Math.max(0, item.y - hh),
+      maxY: Math.min(1, item.y + hh)
+    };
+  }
+  if (item.type === 'jump') {
+    const { hw, hh } = getJumpPinHalfDimensions(item);
     return {
       minX: Math.max(0, item.x - hw),
       maxX: Math.min(1, item.x + hw),
@@ -134,16 +400,34 @@ function hitTestStroke(pt, strokesArr) {
   return -1;
 }
 
+function drawRoundedPill(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
 function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx) {
   if (!canvasEl) return;
   const drawCtx = canvasEl.getContext('2d');
   const w = canvasEl.width;
   const h = canvasEl.height;
   const scaleFactor = w / 800;
+  const jumpInteractive = areJumpPinsInteractive();
 
   drawCtx.clearRect(0, 0, w, h);
 
   strokesArr.forEach((item, idx) => {
+    if (item.type === 'jump' && jumpInteractive) return;
+
     drawCtx.save();
     if (item.type === 'stamp') {
       const basePx = item.fontSize || 16;
@@ -172,6 +456,32 @@ function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx) {
         drawCtx.textBaseline = 'middle';
         drawCtx.fillText(item.text, cx, cy);
       }
+    } else if (item.type === 'jump') {
+      const labelText = formatJumpBadgeText(item);
+      const fontSize = Math.max(10, Math.round(11 * scaleFactor));
+      drawCtx.font = `700 ${fontSize}px Inter, sans-serif`;
+      const textWidth = drawCtx.measureText(labelText).width;
+      const pillW = Math.max(46 * scaleFactor, textWidth + 14 * scaleFactor);
+      const pillH = Math.max(18, Math.round(21 * scaleFactor));
+      const cx = item.x * w;
+      const cy = item.y * h;
+      const rx = cx - pillW / 2;
+      const ry = cy - pillH / 2;
+      const accent = item.color || '#0A0A0A';
+
+      drawCtx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+      drawRoundedPill(drawCtx, rx, ry, pillW, pillH, pillH / 2);
+      drawCtx.fill();
+
+      drawCtx.strokeStyle = accent;
+      drawCtx.lineWidth = Math.max(1.4, 1.6 * scaleFactor);
+      drawRoundedPill(drawCtx, rx, ry, pillW, pillH, pillH / 2);
+      drawCtx.stroke();
+
+      drawCtx.fillStyle = accent;
+      drawCtx.textAlign = 'center';
+      drawCtx.textBaseline = 'middle';
+      drawCtx.fillText(labelText, cx, cy + 0.5);
     } else {
       const pts = item.points || [];
       if (pts.length > 0) {
@@ -198,6 +508,21 @@ function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx) {
       drawCtx.lineWidth = Math.max(1.5, 1.5 * scaleFactor);
       drawCtx.setLineDash([6 * scaleFactor, 4 * scaleFactor]);
       drawCtx.strokeRect(b.minX * w, b.minY * h, (b.maxX - b.minX) * w, (b.maxY - b.minY) * h);
+      drawCtx.setLineDash([]);
+
+      const handles = getSelectionHandles(item);
+      for (const hnd of handles) {
+        const hx = hnd.x * w;
+        const hy = hnd.y * h;
+        const hr = Math.max(5, 5.5 * scaleFactor);
+        drawCtx.beginPath();
+        drawCtx.arc(hx, hy, hr, 0, Math.PI * 2);
+        drawCtx.fillStyle = '#FFFFFF';
+        drawCtx.fill();
+        drawCtx.lineWidth = Math.max(1.8, 2 * scaleFactor);
+        drawCtx.strokeStyle = '#0A0A0A';
+        drawCtx.stroke();
+      }
     }
     drawCtx.restore();
   });
@@ -210,14 +535,18 @@ export function redrawAnnotations() {
     state.strokes,
     activePane === 'left' ? state.selectedIndex : -1
   );
+  syncJumpPinHitButtonsForPane('left', state.strokes || []);
+
   const rightCanvas = document.getElementById('draw-canvas-right');
+  const rightStrokes = state.twoPageMode ? getStrokesForPane('right') : [];
   if (rightCanvas && state.twoPageMode) {
     renderCanvasStrokes(
       rightCanvas,
-      getStrokesForPane('right'),
+      rightStrokes,
       activePane === 'right' ? state.selectedIndex : -1
     );
   }
+  syncJumpPinHitButtonsForPane('right', rightStrokes);
 }
 
 export async function saveCurrentPageAnnotations(pane = state.activePane || 'left') {
@@ -255,6 +584,111 @@ export function initAnnotations({ getCurrentPageContext }) {
   const annotationPalette = document.getElementById('annotation-palette');
   const btnReaderDraw = document.getElementById('btn-reader-draw');
   const btnPencilOnly = document.getElementById('btn-pencil-only');
+
+  const modalJumpPin = document.getElementById('modal-jump-pin');
+  const modalBackdrop = document.getElementById('modal-backdrop');
+  const jumpPageInput = document.getElementById('jump-target-page-input');
+  const jumpLabelInput = document.getElementById('jump-label-input');
+
+  function updateToolButtonsUI() {
+    document.querySelectorAll('.tool-btn').forEach((btn) => {
+      const active = !state.activeStamp && btn.dataset.tool === state.tool;
+      btn.classList.toggle('mono-btn-solid', active);
+      btn.classList.toggle('mono-btn', !active);
+    });
+    document.querySelectorAll('.stamp-btn').forEach((btn) => {
+      const active = state.activeStamp === btn.dataset.stamp;
+      btn.classList.toggle('mono-btn-solid', active);
+      btn.classList.toggle('mono-btn', !active);
+    });
+    redrawAnnotations();
+  }
+
+  function closeJumpPinModal() {
+    if (modalJumpPin) modalJumpPin.style.display = 'none';
+    if (modalBackdrop) modalBackdrop.style.display = 'none';
+    pendingJumpPlacement = null;
+  }
+
+  function openJumpPinModal(pane, pt) {
+    pendingJumpPlacement = { pane, pt };
+    const ctx = getCurrentPageContextFn ? getCurrentPageContextFn(pane) : null;
+    const total = Math.max(1, state.totalPages || 1);
+    const defaultTarget = state.pageNum > 1 ? 1 : Math.min(total, 2);
+
+    jumpPageInput.min = 1;
+    jumpPageInput.max = total;
+    jumpPageInput.value = defaultTarget;
+    jumpLabelInput.value = 'D.S.';
+
+    const favWrap = document.getElementById('jump-favorites-quickpick');
+    const favList = document.getElementById('jump-favorites-list');
+    const bms = (ctx?.score?.bookmarks || []).slice().sort((a, b) => a - b);
+    const labelsMap = ctx?.score?.bookmarkLabels || {};
+
+    if (bms.length > 0 && favWrap && favList) {
+      favWrap.style.display = 'block';
+      favList.innerHTML = bms
+        .map((realPg) => {
+          const targetReaderPage = ctx.isSetlist
+            ? (state.virtualPages.findIndex((vp) => vp.scoreId === ctx.score.id && vp.realPage === realPg) + 1) || realPg
+            : realPg;
+          const lbl = labelsMap[realPg] || `Page ${realPg}`;
+          return `<button type="button" data-fav-jump-page="${targetReaderPage}" data-fav-jump-label="${lbl.replace(/"/g, '&quot;')}" class="mono-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold">&#9733; ${lbl} (p.${targetReaderPage})</button>`;
+        })
+        .join('');
+
+      favList.querySelectorAll('[data-fav-jump-page]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          jumpPageInput.value = chip.dataset.favJumpPage;
+          jumpLabelInput.value = chip.dataset.favJumpLabel;
+        });
+      });
+    } else if (favWrap) {
+      favWrap.style.display = 'none';
+    }
+
+    if (modalBackdrop) modalBackdrop.style.display = 'block';
+    if (modalJumpPin) modalJumpPin.style.display = 'block';
+    jumpLabelInput.focus();
+    jumpLabelInput.select();
+  }
+
+  document.querySelectorAll('[data-jump-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      jumpLabelInput.value = btn.dataset.jumpPreset || '';
+      jumpPageInput.focus();
+      jumpPageInput.select();
+    });
+  });
+
+  document.getElementById('btn-jump-pin-cancel')?.addEventListener('click', closeJumpPinModal);
+
+  document.getElementById('btn-jump-pin-confirm')?.addEventListener('click', async () => {
+    if (!pendingJumpPlacement) return;
+    const { pane, pt } = pendingJumpPlacement;
+    const total = Math.max(1, state.totalPages || 1);
+    const targetPage = Math.min(total, Math.max(1, parseInt(jumpPageInput.value, 10) || 1));
+    const label = String(jumpLabelInput.value || '').trim();
+
+    const strokesArr = getStrokesForPane(pane);
+    strokesArr.push({
+      type: 'jump',
+      x: pt.x,
+      y: pt.y,
+      targetPage,
+      text: label,
+      color: state.strokeColor
+    });
+    setRedoForPane(pane, []);
+    state.activePane = pane;
+    state.selectedIndex = -1;
+    state.tool = 'pen';
+    closeJumpPinModal();
+    updateToolButtonsUI();
+    await saveCurrentPageAnnotations(pane);
+    showToast(`Jump button placed → Page ${targetPage}`);
+  });
 
   function hasStylusTouch(e) {
     if (isStylusActive) return true;
@@ -312,16 +746,23 @@ export function initAnnotations({ getCurrentPageContext }) {
       if (!state.drawMode) return;
       if (state.pencilOnly && e.pointerType === 'touch') return;
       e.preventDefault();
-      canvasEl.setPointerCapture(e.pointerId);
 
       if (state.activePane !== pane) {
         state.selectedIndex = -1;
+        activeResizeHandle = null;
         hideSelectionFloatingBar();
       }
       state.activePane = pane;
 
       const strokesArr = getStrokesForPane(pane);
       const pt = getNormalizedPoint(e, canvasEl);
+
+      if (state.tool === 'jump' && !state.activeStamp) {
+        openJumpPinModal(pane, pt);
+        return;
+      }
+
+      canvasEl.setPointerCapture(e.pointerId);
 
       if (state.activeStamp) {
         strokesArr.push({
@@ -335,6 +776,7 @@ export function initAnnotations({ getCurrentPageContext }) {
         setRedoForPane(pane, []);
         state.selectedIndex = strokesArr.length - 1;
         state.isDraggingSelection = true;
+        activeResizeHandle = null;
         state.dragLastNorm = pt;
         state.dragMoved = false;
         redrawAnnotations();
@@ -342,8 +784,21 @@ export function initAnnotations({ getCurrentPageContext }) {
       }
 
       if (state.tool === 'select') {
+        if (state.selectedIndex >= 0 && strokesArr[state.selectedIndex]) {
+          const handleId = hitTestSelectionHandle(pt, strokesArr[state.selectedIndex]);
+          if (handleId) {
+            activeResizeHandle = handleId;
+            state.isDraggingSelection = true;
+            state.dragLastNorm = pt;
+            state.dragMoved = false;
+            redrawAnnotations();
+            return;
+          }
+        }
+
         const hit = hitTestStroke(pt, strokesArr);
         state.selectedIndex = hit;
+        activeResizeHandle = null;
         if (hit >= 0) {
           state.isDraggingSelection = true;
           state.dragLastNorm = pt;
@@ -369,12 +824,35 @@ export function initAnnotations({ getCurrentPageContext }) {
       }
 
       state.isDrawing = true;
-      state.currentStroke = {
-        type: state.tool,
-        color: state.strokeColor,
-        size: state.tool === 'highlighter' ? state.strokeSize * 5 : state.strokeSize,
-        points: [pt]
-      };
+      if (state.tool === 'line') {
+        state.currentStroke = {
+          type: 'line',
+          color: state.strokeColor,
+          size: state.strokeSize,
+          startPt: pt,
+          points: [pt, pt]
+        };
+      } else if (state.tool === 'cresc' || state.tool === 'dim') {
+        const item = {
+          type: state.tool,
+          color: state.strokeColor,
+          size: state.strokeSize,
+          x1: pt.x,
+          x2: pt.x,
+          y: pt.y,
+          spread: DEFAULT_HAIRPIN_SPREAD,
+          points: []
+        };
+        updateHairpinPoints(item);
+        state.currentStroke = item;
+      } else {
+        state.currentStroke = {
+          type: state.tool,
+          color: state.strokeColor,
+          size: state.tool === 'highlighter' ? state.strokeSize * 5 : state.strokeSize,
+          points: [pt]
+        };
+      }
       strokesArr.push(state.currentStroke);
       setRedoForPane(pane, []);
       redrawAnnotations();
@@ -388,15 +866,53 @@ export function initAnnotations({ getCurrentPageContext }) {
 
       if (state.isDraggingSelection && state.selectedIndex >= 0 && state.dragLastNorm) {
         e.preventDefault();
+        const item = strokesArr[state.selectedIndex];
+
+        if (activeResizeHandle) {
+          if (activeResizeHandle === 'line-0' && item.points?.[0] && item.points?.[1]) {
+            const other = item.points[1];
+            item.points[0] = {
+              x: Math.abs(pt.x - other.x) < 0.006 ? other.x : pt.x,
+              y: Math.abs(pt.y - other.y) < 0.008 ? other.y : pt.y
+            };
+          } else if (activeResizeHandle === 'line-1' && item.points?.[0] && item.points?.[1]) {
+            const other = item.points[0];
+            item.points[1] = {
+              x: Math.abs(pt.x - other.x) < 0.006 ? other.x : pt.x,
+              y: Math.abs(pt.y - other.y) < 0.008 ? other.y : pt.y
+            };
+          } else if (activeResizeHandle === 'hp-left') {
+            ensureHairpinMetrics(item);
+            item.x1 = Math.min(0.99, Math.max(0.01, pt.x));
+            updateHairpinPoints(item);
+          } else if (activeResizeHandle === 'hp-right') {
+            ensureHairpinMetrics(item);
+            item.x2 = Math.min(0.99, Math.max(0.01, pt.x));
+            updateHairpinPoints(item);
+          } else if (activeResizeHandle === 'hp-spread') {
+            ensureHairpinMetrics(item);
+            item.spread = Math.min(0.045, Math.max(0.003, Math.abs(pt.y - item.y)));
+            updateHairpinPoints(item);
+          }
+          showSelectionFloatingBar(getItemBounds(item), item, pane);
+          redrawAnnotations();
+          return;
+        }
+
         const dx = pt.x - state.dragLastNorm.x;
         const dy = pt.y - state.dragLastNorm.y;
         state.dragLastNorm = pt;
         state.dragMoved = true;
 
-        const item = strokesArr[state.selectedIndex];
-        if (item.type === 'stamp') {
+        if (item.type === 'stamp' || item.type === 'jump') {
           item.x = Math.min(0.98, Math.max(0.02, item.x + dx));
           item.y = Math.min(0.98, Math.max(0.02, item.y + dy));
+        } else if (item.type === 'cresc' || item.type === 'dim') {
+          ensureHairpinMetrics(item);
+          item.x1 = Math.min(0.99, Math.max(0.01, item.x1 + dx));
+          item.x2 = Math.min(0.99, Math.max(0.01, item.x2 + dx));
+          item.y = Math.min(0.98, Math.max(0.02, item.y + dy));
+          updateHairpinPoints(item);
         } else {
           for (const p of item.points || []) {
             p.x = Math.min(0.99, Math.max(0.01, p.x + dx));
@@ -421,7 +937,20 @@ export function initAnnotations({ getCurrentPageContext }) {
       }
 
       if (state.currentStroke) {
-        state.currentStroke.points.push(pt);
+        if (state.currentStroke.type === 'line') {
+          const s = state.currentStroke.startPt;
+          const snappedEnd = {
+            x: Math.abs(pt.x - s.x) < 0.006 ? s.x : pt.x,
+            y: Math.abs(pt.y - s.y) < 0.008 ? s.y : pt.y
+          };
+          state.currentStroke.points = [s, snappedEnd];
+        } else if (state.currentStroke.type === 'cresc' || state.currentStroke.type === 'dim') {
+          state.currentStroke.x2 = pt.x;
+          state.currentStroke.y = (state.currentStroke.y + pt.y) * 0.5;
+          updateHairpinPoints(state.currentStroke);
+        } else {
+          state.currentStroke.points.push(pt);
+        }
         redrawAnnotations();
       }
     });
@@ -430,6 +959,7 @@ export function initAnnotations({ getCurrentPageContext }) {
       if (state.activePane !== pane) return;
       if (state.isDraggingSelection) {
         state.isDraggingSelection = false;
+        activeResizeHandle = null;
         state.dragLastNorm = null;
         if (state.activeStamp) {
           state.selectedIndex = -1;
@@ -440,6 +970,9 @@ export function initAnnotations({ getCurrentPageContext }) {
       }
       if (state.isDrawing) {
         state.isDrawing = false;
+        if (state.currentStroke && state.currentStroke.startPt) {
+          delete state.currentStroke.startPt;
+        }
         state.currentStroke = null;
         await saveCurrentPageAnnotations(pane);
       }
@@ -456,12 +989,13 @@ export function initAnnotations({ getCurrentPageContext }) {
     annotationPalette.style.display = state.drawMode ? 'flex' : 'none';
     btnReaderDraw.classList.toggle('mono-btn-solid', state.drawMode);
     btnReaderDraw.classList.toggle('mono-btn', !state.drawMode);
-    syncDrawCanvasTouchPolicy();
     if (!state.drawMode) {
       state.selectedIndex = -1;
+      activeResizeHandle = null;
       hideSelectionFloatingBar();
-      redrawAnnotations();
     }
+    syncDrawCanvasTouchPolicy();
+    redrawAnnotations();
   });
 
   btnPencilOnly.addEventListener('click', () => {
@@ -473,27 +1007,14 @@ export function initAnnotations({ getCurrentPageContext }) {
     showToast(state.pencilOnly ? 'Apple Pencil only writes • Fingers scroll and zoom' : 'Drawing enabled with finger as well');
   });
 
-  function updateToolButtonsUI() {
-    document.querySelectorAll('.tool-btn').forEach((btn) => {
-      const active = !state.activeStamp && btn.dataset.tool === state.tool;
-      btn.classList.toggle('mono-btn-solid', active);
-      btn.classList.toggle('mono-btn', !active);
-    });
-    document.querySelectorAll('.stamp-btn').forEach((btn) => {
-      const active = state.activeStamp === btn.dataset.stamp;
-      btn.classList.toggle('mono-btn-solid', active);
-      btn.classList.toggle('mono-btn', !active);
-    });
-  }
-
   document.querySelectorAll('.tool-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.activeStamp = null;
       state.tool = btn.dataset.tool;
       if (state.tool !== 'select') {
         state.selectedIndex = -1;
+        activeResizeHandle = null;
         hideSelectionFloatingBar();
-        redrawAnnotations();
       }
       updateToolButtonsUI();
     });
@@ -539,8 +1060,8 @@ export function initAnnotations({ getCurrentPageContext }) {
     btn.addEventListener('click', () => {
       state.activeStamp = state.activeStamp === btn.dataset.stamp ? null : btn.dataset.stamp;
       state.selectedIndex = -1;
+      activeResizeHandle = null;
       hideSelectionFloatingBar();
-      redrawAnnotations();
       updateToolButtonsUI();
     });
   });
@@ -561,14 +1082,75 @@ export function initAnnotations({ getCurrentPageContext }) {
   document.getElementById('btn-sel-smaller').addEventListener('click', () => resizeSelectedStamp(-2));
   document.getElementById('btn-sel-larger').addEventListener('click', () => resizeSelectedStamp(2));
 
+  async function adjustSelectedLength(delta) {
+    const pane = state.activePane || 'left';
+    const strokesArr = getStrokesForPane(pane);
+    if (state.selectedIndex < 0) return;
+    const item = strokesArr[state.selectedIndex];
+    if (!item) return;
+
+    if (item.type === 'line' && item.points?.length >= 2) {
+      const p0 = item.points[0];
+      const p1 = item.points[1];
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const len = Math.hypot(dx, dy) || 0.05;
+      const nextLen = Math.max(0.02, len + delta);
+      const scale = nextLen / len;
+      item.points[1] = {
+        x: Math.min(0.99, Math.max(0.01, p0.x + dx * scale)),
+        y: Math.min(0.99, Math.max(0.01, p0.y + dy * scale))
+      };
+    } else if (item.type === 'cresc' || item.type === 'dim') {
+      ensureHairpinMetrics(item);
+      const dir = item.x2 >= item.x1 ? 1 : -1;
+      const currLen = Math.abs(item.x2 - item.x1);
+      const nextLen = Math.max(0.025, currLen + delta);
+      item.x2 = Math.min(0.99, Math.max(0.01, item.x1 + dir * nextLen));
+      updateHairpinPoints(item);
+    } else {
+      return;
+    }
+
+    showSelectionFloatingBar(getItemBounds(item), item, pane);
+    redrawAnnotations();
+    await saveCurrentPageAnnotations(pane);
+  }
+
+  async function adjustSelectedHairpinHeight(delta) {
+    const pane = state.activePane || 'left';
+    const strokesArr = getStrokesForPane(pane);
+    if (state.selectedIndex < 0) return;
+    const item = strokesArr[state.selectedIndex];
+    if (!item || (item.type !== 'cresc' && item.type !== 'dim')) return;
+
+    ensureHairpinMetrics(item);
+    item.spread = Math.min(0.045, Math.max(0.003, item.spread + delta));
+    updateHairpinPoints(item);
+    showSelectionFloatingBar(getItemBounds(item), item, pane);
+    redrawAnnotations();
+    await saveCurrentPageAnnotations(pane);
+  }
+
+  document.getElementById('btn-sel-shorter')?.addEventListener('click', () => adjustSelectedLength(-0.025));
+  document.getElementById('btn-sel-longer')?.addEventListener('click', () => adjustSelectedLength(0.025));
+  document.getElementById('btn-sel-narrower')?.addEventListener('click', () => adjustSelectedHairpinHeight(-0.002));
+  document.getElementById('btn-sel-wider')?.addEventListener('click', () => adjustSelectedHairpinHeight(0.002));
+
   document.getElementById('btn-sel-duplicate').addEventListener('click', async () => {
     const pane = state.activePane || 'left';
     const strokesArr = getStrokesForPane(pane);
     if (state.selectedIndex < 0 || !strokesArr[state.selectedIndex]) return;
     const copy = JSON.parse(JSON.stringify(strokesArr[state.selectedIndex]));
-    if (copy.type === 'stamp') {
+    if (copy.type === 'stamp' || copy.type === 'jump') {
       copy.x = Math.min(0.95, copy.x + 0.03);
       copy.y = Math.min(0.95, copy.y + 0.03);
+    } else if (copy.type === 'cresc' || copy.type === 'dim') {
+      ensureHairpinMetrics(copy);
+      copy.x1 = Math.min(0.96, copy.x1 + 0.03);
+      copy.x2 = Math.min(0.98, copy.x2 + 0.03);
+      copy.y = Math.min(0.96, copy.y + 0.03);
+      updateHairpinPoints(copy);
     } else {
       for (const p of copy.points || []) {
         p.x = Math.min(0.98, p.x + 0.03);
@@ -588,6 +1170,7 @@ export function initAnnotations({ getCurrentPageContext }) {
     if (state.selectedIndex < 0) return;
     strokesArr.splice(state.selectedIndex, 1);
     state.selectedIndex = -1;
+    activeResizeHandle = null;
     hideSelectionFloatingBar();
     redrawAnnotations();
     await saveCurrentPageAnnotations(pane);
@@ -599,6 +1182,7 @@ export function initAnnotations({ getCurrentPageContext }) {
     if (!strokesArr.length) return;
     getRedoForPane(pane).push(strokesArr.pop());
     state.selectedIndex = -1;
+    activeResizeHandle = null;
     hideSelectionFloatingBar();
     redrawAnnotations();
     await saveCurrentPageAnnotations(pane);
@@ -615,6 +1199,7 @@ export function initAnnotations({ getCurrentPageContext }) {
         setStrokesForPane(pane, []);
         setRedoForPane(pane, []);
         state.selectedIndex = -1;
+        activeResizeHandle = null;
         hideSelectionFloatingBar();
         redrawAnnotations();
         await saveCurrentPageAnnotations(pane);
@@ -655,6 +1240,8 @@ export function initAnnotations({ getCurrentPageContext }) {
 
         const { width, height } = copiedPage.getSize();
         for (const item of strokes) {
+          if (item.type === 'jump') continue;
+
           const hex = (item.color || '#0A0A0A').replace('#', '');
           const col = rgb(
             parseInt(hex.substring(0, 2), 16) / 255 || 0,

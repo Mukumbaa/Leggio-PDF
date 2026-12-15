@@ -465,7 +465,8 @@ export function renderLibraryUI() {
   if (q) {
     filtered = filtered.filter((s) => {
       const folder = state.folders.find((f) => f.id === s.folderId);
-      return normalizeText(`${s.title} ${s.fileName || ''} ${folder ? folder.name : ''}`).includes(q);
+      const labelsText = Object.values(s.bookmarkLabels || {}).join(' ');
+      return normalizeText(`${s.title} ${s.fileName || ''} ${folder ? folder.name : ''} ${labelsText}`).includes(q);
     });
   }
 
@@ -520,14 +521,15 @@ function renderScoreCardsGrid(scoresList) {
   };
 
   return `<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">${scoresList
-    .map((sc) => {
+      .map((sc) => {
       const bmCount = (sc.bookmarks || []).length;
+      const labelsPreview = Object.values(sc.bookmarkLabels || {}).filter(Boolean).slice(0, 2).join(', ');
       return `<article draggable="true" data-drag-score="${sc.id}" class="score-card rounded-xl border p-4 flex flex-col justify-between gap-3 mono-surface transition hover:border-neutral-400">
       <div class="flex items-start justify-between gap-2">
         <button type="button" data-open-score="${sc.id}" class="text-left flex-1 min-w-0 group">
           <h4 class="text-sm font-bold leading-snug line-clamp-2 group-hover:underline">${escapeHtml(sc.title)}</h4>
           <div class="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]" style="color: var(--text-muted)">
-            <span>Last page ${sc.lastPage || 1}</span>${bmCount > 0 ? `<span>&bull; &#9733; ${bmCount} ${bmCount === 1 ? 'favorite' : 'favorites'}</span>` : ''}
+            <span>Last page ${sc.lastPage || 1}</span>${bmCount > 0 ? `<span>&bull; &#9733; ${bmCount} ${bmCount === 1 ? 'favorite' : 'favorites'}${labelsPreview ? ` (${escapeHtml(labelsPreview)})` : ''}</span>` : ''}
           </div>
         </button>
         <div class="flex items-center gap-1 shrink-0">
