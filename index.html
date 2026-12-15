@@ -329,6 +329,7 @@
         <button type="button" data-tool="dim" class="tool-btn mono-btn h-9 rounded-lg flex items-center justify-center" title="Diminuendo Hairpin (>)">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7l16 5-16 5" /></svg>
         </button>
+        <button type="button" data-tool="text" class="tool-btn mono-btn h-9 rounded-lg flex items-center justify-center font-serif font-bold text-base" title="Free Text Note">T</button>
         <button type="button" data-tool="jump" class="tool-btn mono-btn h-9 rounded-lg flex items-center justify-center" title="Place Repeat / Coda Jump Button">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" /></svg>
         </button>
@@ -428,6 +429,9 @@
       <div id="pedal-flash-badge" class="fixed bottom-20 right-5 z-30 px-3.5 py-2 rounded-lg text-xs font-semibold tracking-wide pointer-events-none opacity-0 mono-btn-solid shadow-md">
         <span id="pedal-flash-text">Pedal: Next</span>
       </div>
+      <button type="button" id="jump-return-badge" style="display: none;" class="fixed bottom-28 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full text-xs font-bold tracking-wide mono-btn-solid shadow-lg flex items-center gap-1.5 cursor-pointer">
+        <span id="jump-return-text">↶ Back to p.1</span>
+      </button>
     </main>
 
     <footer class="bottom-reader-bar reader-bar border-t px-4 sm:px-6 pt-2.5 flex items-center justify-between gap-3 shrink-0 z-20" style="padding-bottom: calc(0.625rem + var(--safe-bottom));">
@@ -510,6 +514,36 @@
     <div class="flex justify-end gap-2 pt-1">
       <button type="button" id="btn-jump-pin-cancel" class="mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Cancel</button>
       <button type="button" id="btn-jump-pin-confirm" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Place Jump Button</button>
+    </div>
+  </div>
+
+<div id="modal-text-note" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface space-y-3.5">
+    <div>
+      <h3 class="text-base font-bold">Free Text Note</h3>
+      <p class="text-xs mt-0.5" style="color: var(--text-muted)">Add a custom note, tuning reminder, or performance cue on the score</p>
+    </div>
+
+    <div class="space-y-1.5">
+      <div class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Quick Cues</div>
+      <div class="flex flex-wrap gap-1.5">
+        <button type="button" data-text-preset="⑥ = D" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold">⑥ = D</button>
+        <button type="button" data-text-preset="Capo II" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold">Capo II</button>
+        <button type="button" data-text-preset="Capo III" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold">Capo III</button>
+        <button type="button" data-text-preset="attacca" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold">attacca</button>
+        <button type="button" data-text-preset="tacet" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold">tacet</button>
+        <button type="button" data-text-preset="loco" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold">loco</button>
+        <button type="button" data-text-preset="8va" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold">8va</button>
+      </div>
+    </div>
+
+    <div>
+      <label class="block text-[11px] font-bold mb-1" for="text-note-input">Annotation Text</label>
+      <input type="text" id="text-note-input" placeholder="e.g. Tuning: ⑥ = D, Capo III, attacca subito..." class="w-full px-3 py-2 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+    </div>
+
+    <div class="flex justify-end gap-2 pt-1">
+      <button type="button" id="btn-text-note-cancel" class="mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Cancel</button>
+      <button type="button" id="btn-text-note-confirm" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Add Text</button>
     </div>
   </div>
 

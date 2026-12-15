@@ -6,7 +6,10 @@ import { autoSyncDirectoryIfConnected } from './backup.js';
 let getCurrentPageContextFn = null;
 let isStylusActive = false;
 let pendingJumpPlacement = null;
+let pendingTextPlacement = null;
 let activeResizeHandle = null;
+let jumpReturnTimer = null;
+let jumpReturnTargetPage = null;
 
 const DEFAULT_HAIRPIN_SPREAD = 0.0085;
 
@@ -25,6 +28,18 @@ function escapeHtmlAttr(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function toWinAnsiSafe(str) {
+  return String(str || '')
+    .replace(/①/g, '(1)')
+    .replace(/②/g, '(2)')
+    .replace(/③/g, '(3)')
+    .replace(/④/g, '(4)')
+    .replace(/⑤/g, '(5)')
+    .replace(/⑥/g, '(6)')
+    .replace(/½/g, '1/2')
+    .replace(/[^\x20-\xFF]/g, '');
 }
 
 function getStrokesForPane(pane) {
@@ -53,6 +68,31 @@ function setRedoForPane(pane, arr) {
   else state.redoStack = arr;
 }
 
+function hideJumpReturnBadge() {
+  if (jumpReturnTimer) {
+    clearTimeout(jumpReturnTimer);
+    jumpReturnTimer = null;
+  }
+  jumpReturnTargetPage = null;
+  const badge = document.getElementById('jump-return-badge');
+  if (badge) badge.style.display = 'none';
+}
+
+function showJumpReturnBadge(originPage) {
+  const badge = document.getElementById('jump-return-badge');
+  const label = document.getElementById('jump-return-text');
+  if (!badge || !label) return;
+
+  if (jumpReturnTimer) clearTimeout(jumpReturnTimer);
+  jumpReturnTargetPage = originPage;
+  label.textContent = `↶ Back to p.${originPage}`;
+  badge.style.display = 'flex';
+
+  jumpReturnTimer = setTimeout(() => {
+    hideJumpReturnBadge();
+  }, 6000);
+}
+
 function formatJumpBadgeText(item) {
   const lbl = String(item.text || '').trim();
   const pg = item.targetPage || 1;
@@ -68,6 +108,7 @@ function getJumpPinHalfDimensions(item) {
 
 export function executeJumpPinNavigation(pin) {
   if (!pin || !pin.targetPage) return false;
+  const originPage = state.pageNum || 1;
   let destinationPage = parseInt(pin.targetPage, 10) || 1;
 
   if (state.activeSetlist && pin.targetScoreId && Array.isArray(state.virtualPages)) {
@@ -80,7 +121,7 @@ export function executeJumpPinNavigation(pin) {
   const total = Math.max(1, state.totalPages || 1);
   destinationPage = Math.min(total, Math.max(1, destinationPage));
 
-  if (destinationPage === state.pageNum) {
+  if (destinationPage === originPage) {
     showToast(`Already on Page ${destinationPage}`);
     return true;
   }
@@ -90,17 +131,18 @@ export function executeJumpPinNavigation(pin) {
   }
   window.dispatchEvent(
     new CustomEvent('leggio:jump-page', {
-      detail: { targetPage: destinationPage, label: pin.text || '' }
+      detail: { targetPage: destinationPage, originPage, label: pin.text || '' }
     })
   );
   showToast(pin.text ? `Jump (${pin.text}) → Page ${destinationPage}` : `Jump → Page ${destinationPage}`);
+  showJumpReturnBadge(originPage);
   return true;
 }
 
 function areJumpPinsInteractive() {
   if (!state.drawMode) return true;
   if (state.activeStamp) return false;
-  return !['select', 'eraser', 'jump'].includes(state.tool);
+  return !['select', 'eraser', 'jump', 'text'].includes(state.tool);
 }
 
 export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
@@ -234,12 +276,12 @@ export function hideSelectionFloatingBar() {
 
 export function showSelectionFloatingBar(bounds, item, pane = 'left') {
   const selectionFloatingBar = document.getElementById('selection-floating-bar');
-  const isStamp = !!(item && item.type === 'stamp');
+  const isScalableText = !!(item && (item.type === 'stamp' || item.type === 'text'));
   const isLine = !!(item && item.type === 'line');
   const isHairpin = !!(item && (item.type === 'cresc' || item.type === 'dim'));
 
-  document.getElementById('btn-sel-smaller').style.display = isStamp ? 'inline-flex' : 'none';
-  document.getElementById('btn-sel-larger').style.display = isStamp ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-smaller').style.display = isScalableText ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-larger').style.display = isScalableText ? 'inline-flex' : 'none';
   document.getElementById('btn-sel-shorter').style.display = isLine || isHairpin ? 'inline-flex' : 'none';
   document.getElementById('btn-sel-longer').style.display = isLine || isHairpin ? 'inline-flex' : 'none';
   document.getElementById('btn-sel-narrower').style.display = isHairpin ? 'inline-flex' : 'none';
@@ -259,7 +301,7 @@ export function showSelectionFloatingBar(bounds, item, pane = 'left') {
   }
 
   selectionFloatingBar.style.display = 'flex';
-  const maxLeft = isHairpin ? 32 : isStamp || isLine ? 42 : 56;
+  const maxLeft = isHairpin ? 32 : isScalableText || isLine ? 42 : 56;
   selectionFloatingBar.style.left = `${Math.min(maxLeft, Math.max(2, normMinX * 100))}%`;
   const topPct = bounds.minY > 0.12 ? (bounds.minY - 0.075) * 100 : (bounds.maxY + 0.025) * 100;
   selectionFloatingBar.style.top = `${Math.min(88, Math.max(2, topPct))}%`;
@@ -367,6 +409,19 @@ function getItemBounds(item) {
       maxY: Math.min(1, item.y + hh)
     };
   }
+  if (item.type === 'text') {
+    const basePx = item.fontSize || 15;
+    const txt = String(item.text || '');
+    const estWidthPx = txt.length * basePx * 0.58 + 16;
+    const hw = Math.min(0.45, Math.max(0.03, (estWidthPx / 2) / 800));
+    const hh = Math.min(0.12, Math.max(0.018, ((basePx + 10) / 2) / 1100));
+    return {
+      minX: Math.max(0, item.x - hw),
+      maxX: Math.min(1, item.x + hw),
+      minY: Math.max(0, item.y - hh),
+      maxY: Math.min(1, item.y + hh)
+    };
+  }
   if (item.type === 'jump') {
     const { hw, hh } = getJumpPinHalfDimensions(item);
     return {
@@ -456,6 +511,28 @@ function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx) {
         drawCtx.textBaseline = 'middle';
         drawCtx.fillText(item.text, cx, cy);
       }
+    } else if (item.type === 'text') {
+      const basePx = item.fontSize || 15;
+      const sz = Math.max(10, Math.round(basePx * scaleFactor));
+      const cx = item.x * w;
+      const cy = item.y * h;
+      const txt = String(item.text || '');
+
+      drawCtx.font = `600 ${sz}px Inter, -apple-system, sans-serif`;
+      const textWidth = drawCtx.measureText(txt).width;
+      const padX = 6 * scaleFactor;
+      const padY = 4 * scaleFactor;
+      const boxW = textWidth + padX * 2;
+      const boxH = sz + padY * 2;
+
+      drawCtx.fillStyle = 'rgba(255, 255, 255, 0.86)';
+      drawRoundedPill(drawCtx, cx - boxW / 2, cy - boxH / 2, boxW, boxH, 4 * scaleFactor);
+      drawCtx.fill();
+
+      drawCtx.fillStyle = item.color || '#0A0A0A';
+      drawCtx.textAlign = 'center';
+      drawCtx.textBaseline = 'middle';
+      drawCtx.fillText(txt, cx, cy + 0.5);
     } else if (item.type === 'jump') {
       const labelText = formatJumpBadgeText(item);
       const fontSize = Math.max(10, Math.round(11 * scaleFactor));
@@ -586,9 +663,26 @@ export function initAnnotations({ getCurrentPageContext }) {
   const btnPencilOnly = document.getElementById('btn-pencil-only');
 
   const modalJumpPin = document.getElementById('modal-jump-pin');
+  const modalTextNote = document.getElementById('modal-text-note');
   const modalBackdrop = document.getElementById('modal-backdrop');
   const jumpPageInput = document.getElementById('jump-target-page-input');
   const jumpLabelInput = document.getElementById('jump-label-input');
+  const textNoteInput = document.getElementById('text-note-input');
+
+  document.getElementById('jump-return-badge')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const target = jumpReturnTargetPage;
+    hideJumpReturnBadge();
+    if (target && typeof window.__leggioGoToPage === 'function') {
+      window.__leggioGoToPage(target);
+      showToast(`Returned to Page ${target}`);
+    }
+  });
+
+  ['btn-prev-page', 'btn-next-page', 'reader-page-slider', 'btn-back-library'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('pointerdown', hideJumpReturnBadge);
+  });
 
   function updateToolButtonsUI() {
     document.querySelectorAll('.tool-btn').forEach((btn) => {
@@ -609,6 +703,74 @@ export function initAnnotations({ getCurrentPageContext }) {
     if (modalBackdrop) modalBackdrop.style.display = 'none';
     pendingJumpPlacement = null;
   }
+
+  function closeTextNoteModal() {
+    if (modalTextNote) modalTextNote.style.display = 'none';
+    if (modalBackdrop) modalBackdrop.style.display = 'none';
+    pendingTextPlacement = null;
+  }
+
+  function openTextNoteModal(pane, pt) {
+    pendingTextPlacement = { pane, pt };
+    if (textNoteInput) textNoteInput.value = '';
+    if (modalBackdrop) modalBackdrop.style.display = 'block';
+    if (modalTextNote) modalTextNote.style.display = 'block';
+    textNoteInput?.focus();
+  }
+
+  document.querySelectorAll('[data-text-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!textNoteInput) return;
+      const preset = btn.dataset.textPreset || '';
+      textNoteInput.value = textNoteInput.value.trim()
+        ? `${textNoteInput.value.trim()} · ${preset}`
+        : preset;
+      textNoteInput.focus();
+    });
+  });
+
+  document.getElementById('btn-text-note-cancel')?.addEventListener('click', closeTextNoteModal);
+
+  async function confirmTextNotePlacement() {
+    if (!pendingTextPlacement) return;
+    const { pane, pt } = pendingTextPlacement;
+    const content = String(textNoteInput?.value || '').trim();
+    if (!content) {
+      closeTextNoteModal();
+      return;
+    }
+
+    const strokesArr = getStrokesForPane(pane);
+    strokesArr.push({
+      type: 'text',
+      text: content,
+      x: pt.x,
+      y: pt.y,
+      color: state.strokeColor,
+      fontSize: state.stampSize || 15
+    });
+    setRedoForPane(pane, []);
+    state.activePane = pane;
+    state.selectedIndex = -1;
+    state.tool = 'select';
+    closeTextNoteModal();
+    updateToolButtonsUI();
+    state.selectedIndex = strokesArr.length - 1;
+    showSelectionFloatingBar(getItemBounds(strokesArr[state.selectedIndex]), strokesArr[state.selectedIndex], pane);
+    redrawAnnotations();
+    await saveCurrentPageAnnotations(pane);
+    showToast('Text note added');
+  }
+
+  document.getElementById('btn-text-note-confirm')?.addEventListener('click', confirmTextNotePlacement);
+  textNoteInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      confirmTextNotePlacement();
+    } else if (e.key === 'Escape') {
+      closeTextNoteModal();
+    }
+  });
 
   function openJumpPinModal(pane, pt) {
     pendingJumpPlacement = { pane, pt };
@@ -762,6 +924,11 @@ export function initAnnotations({ getCurrentPageContext }) {
         return;
       }
 
+      if (state.tool === 'text' && !state.activeStamp) {
+        openTextNoteModal(pane, pt);
+        return;
+      }
+
       canvasEl.setPointerCapture(e.pointerId);
 
       if (state.activeStamp) {
@@ -904,7 +1071,7 @@ export function initAnnotations({ getCurrentPageContext }) {
         state.dragLastNorm = pt;
         state.dragMoved = true;
 
-        if (item.type === 'stamp' || item.type === 'jump') {
+        if (item.type === 'stamp' || item.type === 'jump' || item.type === 'text') {
           item.x = Math.min(0.98, Math.max(0.02, item.x + dx));
           item.y = Math.min(0.98, Math.max(0.02, item.y + dy));
         } else if (item.type === 'cresc' || item.type === 'dim') {
@@ -1071,7 +1238,7 @@ export function initAnnotations({ getCurrentPageContext }) {
     const strokesArr = getStrokesForPane(pane);
     if (state.selectedIndex < 0) return;
     const item = strokesArr[state.selectedIndex];
-    if (!item || item.type !== 'stamp') return;
+    if (!item || (item.type !== 'stamp' && item.type !== 'text')) return;
     const next = Math.max(8, Math.min(44, (item.fontSize || 16) + delta));
     item.fontSize = next;
     state.stampSize = next;
@@ -1142,7 +1309,7 @@ export function initAnnotations({ getCurrentPageContext }) {
     const strokesArr = getStrokesForPane(pane);
     if (state.selectedIndex < 0 || !strokesArr[state.selectedIndex]) return;
     const copy = JSON.parse(JSON.stringify(strokesArr[state.selectedIndex]));
-    if (copy.type === 'stamp' || copy.type === 'jump') {
+    if (copy.type === 'stamp' || copy.type === 'jump' || copy.type === 'text') {
       copy.x = Math.min(0.95, copy.x + 0.03);
       copy.y = Math.min(0.95, copy.y + 0.03);
     } else if (copy.type === 'cresc' || copy.type === 'dim') {
@@ -1220,6 +1387,7 @@ export function initAnnotations({ getCurrentPageContext }) {
       const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
       const outDoc = await PDFDocument.create();
       const stampFont = await outDoc.embedFont(StandardFonts.TimesRomanBold);
+      const noteFont = await outDoc.embedFont(StandardFonts.HelveticaBold);
       const pagesPlan = ctx.isSetlist
         ? state.virtualPages.map((vp) => ({ score: vp.score, realPage: vp.realPage }))
         : Array.from({ length: state.totalPages }, (_, i) => ({ score: ctx.score, realPage: i + 1 }));
@@ -1273,7 +1441,7 @@ export function initAnnotations({ getCurrentPageContext }) {
                 color: col
               });
             } else {
-              copiedPage.drawText(item.text, {
+              copiedPage.drawText(toWinAnsiSafe(item.text), {
                 x: cx - sz * 0.3,
                 y: cy - sz * 0.3,
                 size: sz,
@@ -1281,6 +1449,20 @@ export function initAnnotations({ getCurrentPageContext }) {
                 color: col
               });
             }
+          } else if (item.type === 'text') {
+            const sz = (item.fontSize || 15) * (width / 800);
+            const safeTxt = toWinAnsiSafe(item.text);
+            if (!safeTxt) continue;
+            const textW = noteFont.widthOfTextAtSize(safeTxt, sz);
+            const cx = item.x * width;
+            const cy = height - item.y * height;
+            copiedPage.drawText(safeTxt, {
+              x: cx - textW / 2,
+              y: cy - sz * 0.35,
+              size: sz,
+              font: noteFont,
+              color: col
+            });
           } else {
             const pts = item.points || [];
             const thickness = (item.size || 2) * (width / 800);
