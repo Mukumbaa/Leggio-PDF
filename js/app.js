@@ -14,6 +14,28 @@ import {
 } from './library.js';
 
 if ('serviceWorker' in navigator && window.isSecureContext) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let updateNotified = false;
+
+  const notifySwReady = (msg) => {
+    const trigger = () => showToast(msg);
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', trigger, { once: true });
+    } else {
+      trigger();
+    }
+  };
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (updateNotified) return;
+    updateNotified = true;
+    if (hadController) {
+      notifySwReady('Update completed!');
+    } else {
+      notifySwReady('Offline mode ready');
+    }
+  });
+
   const registerSW = () => {
     navigator.serviceWorker
       .register('./sw.js')
