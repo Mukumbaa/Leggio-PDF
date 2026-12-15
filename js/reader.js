@@ -34,14 +34,22 @@ function isSpreadActive() {
   return !!(state.twoPageMode && state.totalPages > 1);
 }
 
-function getCurrentLayoutSignature() {
+function getStageInnerDimensions() {
   const stageViewport = document.getElementById('stage-viewport');
-  const availW = Math.max(280, stageViewport.clientWidth - (state.stageMode ? 12 : 32));
-  const availH = Math.max(320, stageViewport.clientHeight - 16);
+  const style = window.getComputedStyle(stageViewport);
+  const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+  const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+  const innerW = Math.max(200, stageViewport.clientWidth - padX - 4);
+  const innerH = Math.max(200, stageViewport.clientHeight - padY - 4);
+  return { innerW, innerH };
+}
+
+function getCurrentLayoutSignature() {
+  const { innerW, innerH } = getStageInnerDimensions();
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
   const scaleKey = state.zoomMode === 'custom' ? state.customScale.toFixed(3) : state.zoomMode;
   const modeKey = isSpreadActive() ? '2p' : '1p';
-  return `${availW}x${availH}_${scaleKey}_${modeKey}_dpr${dpr}`;
+  return `${innerW}x${innerH}_${scaleKey}_${modeKey}_dpr${dpr}`;
 }
 
 export async function loadPdfDocumentForScore(score) {
@@ -110,6 +118,9 @@ export async function openScoreInReader(scoreId, initialPage) {
   viewReader.style.display = 'flex';
   focusReaderPedalInput();
 
+  // Attende un frame per permettere a Safari iPadOS di calcolare le dimensioni reali del lettore
+  await new Promise((r) => requestAnimationFrame(r));
+
   try {
     const pdf = await loadPdfDocumentForScore(score);
     state.activeSetlist = null;
@@ -121,6 +132,7 @@ export async function openScoreInReader(scoreId, initialPage) {
     state.zoomMode = 'fit-page';
     state.customScale = 1.0;
     state.lastRenderedPageKey = null;
+    clearPageRenderCache();
     await renderCurrentPage();
   } catch (err) {
     console.error('Error opening PDF:', err);
@@ -139,18 +151,17 @@ async function renderPageToCache(ctx, layoutSignature) {
     return existing;
   }
 
-  const stageViewport = document.getElementById('stage-viewport');
   const pdf = await loadPdfDocumentForScore(ctx.score);
   const page = await pdf.getPage(ctx.realPage);
   const baseViewport = page.getViewport({ scale: 1 });
-  const totalAvailW = Math.max(280, stageViewport.clientWidth - (state.stageMode ? 12 : 32));
-  const availW = isSpreadActive() ? Math.max(140, (totalAvailW - 12) / 2) : totalAvailW;
-  const availH = Math.max(320, stageViewport.clientHeight - 16);
+  const { innerW, innerH } = getStageInnerDimensions();
+  const availW = isSpreadActive() ? Math.max(100, (innerW - 12) / 2) : innerW;
+  const availH = innerH;
 
   let scale = state.customScale;
   if (state.zoomMode === 'fit-page') scale = Math.min(availW / baseViewport.width, availH / baseViewport.height);
   else if (state.zoomMode === 'fit-width') scale = availW / baseViewport.width;
-  scale = Math.max(0.3, Math.min(4.0, scale));
+  scale = Math.max(0.1, Math.min(4.0, scale));
 
   const cssViewport = page.getViewport({ scale });
   const rawDpr = Math.min(window.devicePixelRatio || 1, 2.5);
@@ -560,12 +571,15 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   btnTwoPage?.addEventListener('click', async () => {
     state.twoPageMode = !state.twoPageMode;
     localStorage.setItem('leggio_two_page_mode', String(state.twoPageMode));
+    state.zoomMode = 'fit-page';
     state.selectedIndex = -1;
     state.activePane = 'left';
     hideSelectionFloatingBar();
     syncTwoPageButtonUI();
     clearPageRenderCache();
     await renderCurrentPage();
+    stageViewport.scrollTop = 0;
+    stageViewport.scrollLeft = 0;
     showToast(state.twoPageMode ? 'Two-page spread (2P)' : 'Single page (1P)');
   });
 
@@ -651,14 +665,16 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   });
 
   let resizeTimer = null;
-  window.addEventListener('resize', () => {
+  function handleViewportResize() {
     if (viewReader.style.display === 'none') return;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       clearPageRenderCache();
       renderCurrentPage();
-    }, 120);
-  });
+    }, 180);
+  }
+  window.addEventListener('resize', handleViewportResize);
+  window.addEventListener('orientationchange', handleViewportResize);
 
   let fullscreenAttemptTime = 0;
   let enteredBrowserFullscreenAt = 0;
