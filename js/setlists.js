@@ -11,6 +11,17 @@ let refreshLibraryDataFn = null;
 let renderLibraryUIFn = null;
 let setMobileSidebarOpenFn = null;
 
+// Visual page picker state
+let pickerScore = null;
+let pickerPdf = null;
+let pickerTotalPages = 0;
+let pickerSelectionStep = 'start'; // 'start' | 'end'
+let pickerRenderToken = 0;
+let pickerObserver = null;
+let pickerRenderQueue = [];
+let pickerQueueRunning = false;
+let zoomPreviewPage = 1;
+
 export function countSetlistVirtualPages(setlist) {
   let total = 0;
   for (const it of setlist.items || []) {
@@ -41,13 +52,388 @@ export async function buildSetlistVirtualPages(setlist) {
   return virtualPages;
 }
 
-export function openSetlistEditor(setlistId, preselectScoreId, preselectPage) {
-  editingSetlistId = setlistId || null;
-  const existing = setlistId ? state.setlists.find((s) => s.id === setlistId) : null;
+function cleanupVisualPicker() {
+  pickerRenderToken++;
+  pickerRenderQueue = [];
+  pickerQueueRunning = false;
+  if (pickerObserver) {
+    pickerObserver.disconnect();
+    pickerObserver = null;
+  }
+  const zoomOverlay = document.getElementById('sl-page-zoom-overlay');
+  if (zoomOverlay) zoomOverlay.style.display = 'none';
+}
+
+function hideVisualPicker() {
+  cleanupVisualPicker();
+  pickerScore = null;
+  pickerPdf = null;
+  pickerTotalPages = 0;
+  const wrap = document.getElementById('sl-visual-picker-wrap');
+  const grid = document.getElementById('sl-thumb-grid');
+  const bmBar = document.getElementById('sl-bookmarks-bar');
+  if (wrap) wrap.style.display = 'none';
+  if (grid) grid.innerHTML = '';
+  if (bmBar) {
+    bmBar.innerHTML = '';
+    bmBar.style.display = 'none';
+  }
+}
+
+function getValidatedPickerRange() {
+  const maxP = Math.max(1, pickerTotalPages || 9999);
+  const fromEl = document.getElementById('sl-add-from-page');
+  const toEl = document.getElementById('sl-add-to-page');
+  const from = Math.min(Math.max(1, parseInt(fromEl.value, 10) || 1), maxP);
+  const to = Math.min(Math.max(from, parseInt(toEl.value, 10) || from), maxP);
+  return { from, to };
+}
+
+function syncVisualPickerHighlights({ scrollToPage = null } = {}) {
+  const wrap = document.getElementById('sl-visual-picker-wrap');
+  if (!wrap || wrap.style.display === 'none' || !pickerTotalPages) return;
+
+  const { from, to } = getValidatedPickerRange();
+  const rangeBadge = document.getElementById('sl-picker-range-badge');
+  const hintEl = document.getElementById('sl-picker-hint');
+
+  if (rangeBadge) {
+    const count = to - from + 1;
+    rangeBadge.textContent =
+      from === to ? `p. ${from} (1 page)` : `p. ${from}–${to} (${count} pages)`;
+  }
+
+  if (hintEl) {
+    if (pickerSelectionStep === 'end') {
+      hintEl.textContent = `Start: p. ${from} • Tap end page (or tap p. ${from} again for 1 page)`;
+    } else {
+      hintEl.textContent = `Selected p. ${from}${to > from ? `–${to}` : ''} • Tap any page to start a new selection`;
+    }
+  }
+
+  const grid = document.getElementById('sl-thumb-grid');
+  if (!grid) return;
+
+  grid.querySelectorAll('[data-picker-page]').forEach((card) => {
+    const p = parseInt(card.dataset.pickerPage, 10);
+    const inRange = p >= from && p <= to;
+    const isStart = p === from;
+    const isEnd = p === to;
+    const roleTag = card.querySelector('[data-role-tag]');
+
+    if (inRange) {
+      card.style.borderColor = 'var(--text-primary)';
+      card.style.borderWidth = '2px';
+      card.style.backgroundColor = 'var(--bg-subtle)';
+    } else {
+      card.style.borderColor = 'var(--border-line)';
+      card.style.borderWidth = '1px';
+      card.style.backgroundColor = 'var(--bg-surface)';
+    }
+
+    if (roleTag) {
+      if (isStart && isEnd) {
+        roleTag.textContent = '1 PG';
+        roleTag.style.display = 'inline-block';
+      } else if (isStart) {
+        roleTag.textContent = 'FROM';
+        roleTag.style.display = 'inline-block';
+      } else if (isEnd) {
+        roleTag.textContent = 'TO';
+        roleTag.style.display = 'inline-block';
+      } else {
+        roleTag.style.display = 'none';
+      }
+    }
+  });
+
+  if (scrollToPage) {
+    const targetCard = grid.querySelector(`[data-picker-page="${scrollToPage}"]`);
+    if (targetCard) {
+      targetCard.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }
+}
+
+function applyBookmarkTitleIfPresent(pageNum) {
+  if (!pickerScore || !pickerScore.bookmarkLabels) return;
+  const label = pickerScore.bookmarkLabels[pageNum];
+  if (label && String(label).trim()) {
+    document.getElementById('sl-add-piece-title').value = String(label).trim();
+  }
+}
+
+function handleThumbnailTap(pageNum) {
+  if (!pickerTotalPages) return;
+  const fromEl = document.getElementById('sl-add-from-page');
+  const toEl = document.getElementById('sl-add-to-page');
+  const currentFrom = Math.min(Math.max(1, parseInt(fromEl.value, 10) || 1), pickerTotalPages);
+
+  if (pickerSelectionStep === 'start') {
+    fromEl.value = pageNum;
+    toEl.value = pageNum;
+    pickerSelectionStep = 'end';
+    applyBookmarkTitleIfPresent(pageNum);
+  } else if (pageNum < currentFrom) {
+    fromEl.value = pageNum;
+    toEl.value = pageNum;
+    pickerSelectionStep = 'end';
+    applyBookmarkTitleIfPresent(pageNum);
+  } else {
+    fromEl.value = currentFrom;
+    toEl.value = pageNum;
+    pickerSelectionStep = 'start';
+  }
+
+  syncVisualPickerHighlights();
+}
+
+async function processThumbnailRenderQueue(token) {
+  if (pickerQueueRunning) return;
+  pickerQueueRunning = true;
+
+  try {
+    while (pickerRenderQueue.length > 0) {
+      if (token !== pickerRenderToken || !pickerPdf) return;
+      const { pageNum, canvas } = pickerRenderQueue.shift();
+      if (!canvas || canvas.dataset.rendered === '1') continue;
+
+      try {
+        const page = await pickerPdf.getPage(pageNum);
+        if (token !== pickerRenderToken) return;
+
+        const baseVp = page.getViewport({ scale: 1 });
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const targetWidth = 140 * dpr;
+        const scale = Math.max(0.15, Math.min(1.2, targetWidth / Math.max(1, baseVp.width)));
+        const vp = page.getViewport({ scale });
+
+        canvas.width = Math.max(1, Math.floor(vp.width));
+        canvas.height = Math.max(1, Math.floor(vp.height));
+        const ctx = canvas.getContext('2d', { alpha: false });
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        if (token !== pickerRenderToken) return;
+        canvas.dataset.rendered = '1';
+      } catch (err) {}
+
+      await new Promise((r) => setTimeout(r, 12));
+    }
+  } finally {
+    pickerQueueRunning = false;
+  }
+}
+
+async function openZoomPreview(pageNum) {
+  if (!pickerPdf || !pickerTotalPages) return;
+  zoomPreviewPage = Math.min(Math.max(1, pageNum), pickerTotalPages);
+
+  const overlay = document.getElementById('sl-page-zoom-overlay');
+  const labelEl = document.getElementById('sl-zoom-page-label');
+  const prevBtn = document.getElementById('btn-sl-zoom-prev');
+  const nextBtn = document.getElementById('btn-sl-zoom-next');
+  const canvas = document.getElementById('sl-zoom-canvas');
+  const wrap = document.getElementById('sl-zoom-canvas-wrap');
+
+  overlay.style.display = 'flex';
+  labelEl.textContent = `Page ${zoomPreviewPage} of ${pickerTotalPages}`;
+  prevBtn.disabled = zoomPreviewPage <= 1;
+  nextBtn.disabled = zoomPreviewPage >= pickerTotalPages;
+
+  try {
+    const page = await pickerPdf.getPage(zoomPreviewPage);
+    const baseVp = page.getViewport({ scale: 1 });
+    const availW = Math.max(240, (wrap.clientWidth || 560) - 24);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const scale = Math.max(0.4, Math.min(2.5, (availW / Math.max(1, baseVp.width)) * dpr));
+    const vp = page.getViewport({ scale });
+
+    canvas.width = Math.max(1, Math.floor(vp.width));
+    canvas.height = Math.max(1, Math.floor(vp.height));
+    canvas.style.width = `${Math.round(vp.width / dpr)}px`;
+    canvas.style.height = `${Math.round(vp.height / dpr)}px`;
+
+    const ctx = canvas.getContext('2d', { alpha: false });
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    wrap.scrollTop = 0;
+  } catch (err) {
+    showToast('Unable to preview page');
+  }
+}
+
+async function loadVisualPickerForScore(
+  score,
+  { initialFrom = 1, initialTo = null, nextStep = 'start', scrollToPage = 1 } = {}
+) {
+  cleanupVisualPicker();
+  if (!score) {
+    hideVisualPicker();
+    return;
+  }
+
+  const token = pickerRenderToken;
+  const wrap = document.getElementById('sl-visual-picker-wrap');
+  const grid = document.getElementById('sl-thumb-grid');
+  const bmBar = document.getElementById('sl-bookmarks-bar');
+
+  wrap.style.display = 'block';
+  grid.innerHTML = `<div class="col-span-full py-6 text-center text-xs" style="color: var(--text-muted)">Loading page thumbnails...</div>`;
+
+  try {
+    const pdf = await loadPdfDocumentForScore(score);
+    if (token !== pickerRenderToken) return;
+
+    pickerScore = score;
+    pickerPdf = pdf;
+    pickerTotalPages = pdf.numPages;
+
+    const fromEl = document.getElementById('sl-add-from-page');
+    const toEl = document.getElementById('sl-add-to-page');
+    fromEl.max = pdf.numPages;
+    toEl.max = pdf.numPages;
+
+    const safeFrom = Math.min(Math.max(1, initialFrom || 1), pdf.numPages);
+    const safeTo = Math.min(Math.max(safeFrom, initialTo || pdf.numPages), pdf.numPages);
+    fromEl.value = safeFrom;
+    toEl.value = safeTo;
+    pickerSelectionStep = nextStep;
+
+    const bookmarks = Array.isArray(score.bookmarks)
+      ? [...score.bookmarks].filter((p) => p >= 1 && p <= pdf.numPages).sort((a, b) => a - b)
+      : [];
+
+    if (bookmarks.length > 0) {
+      bmBar.style.display = 'flex';
+      bmBar.innerHTML = bookmarks
+        .map((p) => {
+          const lbl = score.bookmarkLabels && score.bookmarkLabels[p] ? ` · ${escapeHtml(score.bookmarkLabels[p])}` : '';
+          return `<button type="button" data-bm-jump="${p}" class="mono-btn px-2 py-1 rounded-md text-[11px] font-semibold shrink-0">&#9733; p. ${p}${lbl}</button>`;
+        })
+        .join('');
+
+      bmBar.querySelectorAll('[data-bm-jump]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetP = parseInt(btn.dataset.bmJump, 10);
+          fromEl.value = targetP;
+          toEl.value = targetP;
+          pickerSelectionStep = 'end';
+          applyBookmarkTitleIfPresent(targetP);
+          syncVisualPickerHighlights({ scrollToPage: targetP });
+        });
+      });
+    } else {
+      bmBar.innerHTML = '';
+      bmBar.style.display = 'none';
+    }
+
+    const bookmarkSet = new Set(bookmarks);
+    const cardsHtml = [];
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const starBadge = bookmarkSet.has(p) ? `<span class="text-[10px] font-bold">&#9733;</span>` : '';
+      cardsHtml.push(`
+        <div data-picker-page="${p}" class="relative rounded-lg border p-1.5 cursor-pointer select-none flex flex-col items-center gap-1 transition-colors" style="border-color: var(--border-line); background-color: var(--bg-surface);">
+          <button type="button" data-zoom-page="${p}" title="Inspect page ${p}" class="absolute top-1 right-1 z-10 w-6 h-6 rounded-md border flex items-center justify-center text-[11px] mono-surface shadow-sm">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+          </button>
+          <div class="w-full aspect-[3/4] rounded overflow-hidden border flex items-center justify-center bg-white" style="border-color: var(--border-line);">
+            <canvas data-thumb-canvas="${p}" class="w-full h-full object-contain"></canvas>
+          </div>
+        <div class="w-full flex items-center justify-between gap-1 px-0.5">
+        <span class="text-[11px] font-bold whitespace-nowrap shrink-0">p. ${p} ${starBadge}</span>
+        <span data-role-tag style="display: none;" class="text-[9px] font-bold px-1.5 py-0.5 rounded mono-btn-solid whitespace-nowrap shrink-0">FROM</span>
+        </div>
+        </div>
+      `);
+    }
+    grid.innerHTML = cardsHtml.join('');
+
+    grid.querySelectorAll('[data-picker-page]').forEach((card) => {
+      const p = parseInt(card.dataset.pickerPage, 10);
+      card.addEventListener('click', () => handleThumbnailTap(p));
+    });
+    grid.querySelectorAll('[data-zoom-page]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openZoomPreview(parseInt(btn.dataset.zoomPage, 10));
+      });
+    });
+
+    pickerObserver = new IntersectionObserver(
+      (entries) => {
+        let added = false;
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const card = entry.target;
+          const p = parseInt(card.dataset.pickerPage, 10);
+          const canvas = card.querySelector('canvas');
+          if (canvas && canvas.dataset.rendered !== '1' && !canvas.dataset.queued) {
+            canvas.dataset.queued = '1';
+            pickerRenderQueue.push({ pageNum: p, canvas });
+            added = true;
+          }
+          pickerObserver.unobserve(card);
+        }
+        if (added) processThumbnailRenderQueue(token);
+      },
+      { root: grid, rootMargin: '140px' }
+    );
+
+    grid.querySelectorAll('[data-picker-page]').forEach((card) => pickerObserver.observe(card));
+    syncVisualPickerHighlights({ scrollToPage });
+  } catch (err) {
+    grid.innerHTML = `<div class="col-span-full py-4 text-center text-xs" style="color: var(--text-muted)">Unable to render thumbnails for this PDF.</div>`;
+  }
+}
+
+function applyEditorTargetSetlist(targetId) {
+  const existing = targetId && targetId !== '__new__' ? state.setlists.find((s) => s.id === targetId) : null;
+  editingSetlistId = existing ? existing.id : null;
+  editingSetlistItems = existing ? JSON.parse(JSON.stringify(existing.items || [])) : [];
 
   document.getElementById('setlist-editor-heading').textContent = existing ? 'Edit Concert Setlist' : 'New Concert Setlist';
   document.getElementById('setlist-name-input').value = existing ? existing.name : '';
-  editingSetlistItems = existing ? JSON.parse(JSON.stringify(existing.items || [])) : [];
+
+  const delBtn = document.getElementById('btn-sl-delete-in-modal');
+  if (delBtn) delBtn.style.display = existing ? 'inline-flex' : 'none';
+
+  renderSetlistEditorItems();
+}
+
+function confirmAndDeleteSetlist(sl) {
+  if (!sl) return;
+  openConfirmModal(`Delete "${sl.name}"`, 'Delete this setlist? Original PDF files will remain untouched.', async () => {
+    await dbDelete('setlists', sl.id);
+    if (state.activeSetlist && state.activeSetlist.id === sl.id) state.activeSetlist = null;
+    if (state.activeFilter === `setlist:${sl.id}`) state.activeFilter = 'setlists';
+    cleanupVisualPicker();
+    closeAllModals();
+    markBackupDirty(true);
+    await autoSyncDirectoryIfConnected();
+    if (refreshLibraryDataFn) await refreshLibraryDataFn();
+    showToast('Setlist deleted');
+  });
+}
+
+export function openSetlistEditor(setlistId, preselectScoreId, preselectPage) {
+  const destWrap = document.getElementById('sl-destination-wrap');
+  const destSelect = document.getElementById('sl-target-setlist-select');
+
+  if (preselectScoreId && destWrap && destSelect) {
+    // Opened from "+ Setlist" inside a score: always let user pick New vs Existing
+    destWrap.style.display = 'block';
+    destSelect.innerHTML =
+      `<option value="__new__">+ New Setlist</option>` +
+      state.setlists.map((s) => `<option value="${s.id}">Existing: ${escapeHtml(s.name)}</option>`).join('');
+    destSelect.value = '__new__';
+    applyEditorTargetSetlist('__new__');
+  } else {
+    if (destWrap) destWrap.style.display = 'none';
+    applyEditorTargetSetlist(setlistId || '__new__');
+  }
 
   const sel = document.getElementById('sl-add-score-select');
   sel.innerHTML =
@@ -57,16 +443,24 @@ export function openSetlistEditor(setlistId, preselectScoreId, preselectPage) {
   if (preselectScoreId) {
     sel.value = preselectScoreId;
     const sc = state.scores.find((s) => s.id === preselectScoreId);
-    document.getElementById('sl-add-from-page').value = preselectPage || 1;
-    document.getElementById('sl-add-to-page').value = preselectPage || 1;
-    document.getElementById('sl-add-piece-title').value = sc ? sc.title : '';
+    const startP = preselectPage || 1;
+    document.getElementById('sl-add-from-page').value = startP;
+    document.getElementById('sl-add-to-page').value = startP;
+    const bmLabel = sc && sc.bookmarkLabels ? sc.bookmarkLabels[startP] : '';
+    document.getElementById('sl-add-piece-title').value = bmLabel || (sc ? sc.title : '');
+    loadVisualPickerForScore(sc, {
+      initialFrom: startP,
+      initialTo: startP,
+      nextStep: 'end',
+      scrollToPage: startP
+    });
   } else {
     document.getElementById('sl-add-from-page').value = 1;
     document.getElementById('sl-add-to-page').value = 1;
     document.getElementById('sl-add-piece-title').value = '';
+    hideVisualPicker();
   }
 
-  renderSetlistEditorItems();
   openModal('modal-setlist-editor');
 }
 
@@ -144,6 +538,7 @@ async function saveEditedSetlist(andPlay) {
   };
 
   await dbPut('setlists', slObj);
+  cleanupVisualPicker();
   markBackupDirty(true);
   await autoSyncDirectoryIfConnected();
   closeAllModals();
@@ -208,15 +603,7 @@ export function renderSetlistsOverview(container) {
   container.querySelectorAll('[data-del-sl]').forEach((b) =>
     b.addEventListener('click', () => {
       const sl = state.setlists.find((x) => x.id === b.dataset.delSl);
-      if (!sl) return;
-      openConfirmModal(`Delete "${sl.name}"`, 'Delete this setlist? Original PDF files will remain untouched.', async () => {
-        await dbDelete('setlists', sl.id);
-        if (state.activeSetlist && state.activeSetlist.id === sl.id) state.activeSetlist = null;
-        markBackupDirty(true);
-        await autoSyncDirectoryIfConnected();
-        if (refreshLibraryDataFn) await refreshLibraryDataFn();
-        showToast('Setlist deleted');
-      });
+      confirmAndDeleteSetlist(sl);
     })
   );
 }
@@ -244,11 +631,13 @@ export function renderSetlistDetailView(container, sl) {
   container.innerHTML = `<div class="flex flex-wrap items-center gap-2 mb-4">
     <button type="button" id="btn-sl-detail-play" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Start Concert (Page 1)</button>
     <button type="button" id="btn-sl-detail-edit" class="mono-btn px-3.5 py-2 rounded-lg text-xs font-semibold">Edit Setlist</button>
+    <button type="button" id="btn-sl-detail-delete" class="mono-btn px-3.5 py-2 rounded-lg text-xs font-semibold">Delete Setlist</button>
   </div>
   <div class="space-y-2.5">${rowsHtml || '<div class="text-xs" style="color: var(--text-muted)">This setlist does not contain any pieces yet.</div>'}</div>`;
 
   document.getElementById('btn-sl-detail-play').addEventListener('click', () => openSetlistInReader(sl.id, 1));
   document.getElementById('btn-sl-detail-edit').addEventListener('click', () => openSetlistEditor(sl.id));
+  document.getElementById('btn-sl-detail-delete').addEventListener('click', () => confirmAndDeleteSetlist(sl));
   container.querySelectorAll('[data-play-sl-at]').forEach((b) =>
     b.addEventListener('click', () => openSetlistInReader(sl.id, parseInt(b.dataset.playSlAt, 10)))
   );
@@ -289,15 +678,76 @@ export function initSetlists({ refreshLibraryData, renderLibraryUI, setMobileSid
   });
   document.getElementById('btn-header-new-setlist').addEventListener('click', () => openSetlistEditor(null));
 
+  document.getElementById('sl-target-setlist-select')?.addEventListener('change', (e) => {
+    applyEditorTargetSetlist(e.target.value);
+  });
+
+  document.getElementById('btn-sl-delete-in-modal')?.addEventListener('click', () => {
+    if (!editingSetlistId) return;
+    const sl = state.setlists.find((s) => s.id === editingSetlistId);
+    confirmAndDeleteSetlist(sl);
+  });
+
   document.getElementById('sl-add-score-select').addEventListener('change', async (e) => {
     const sc = state.scores.find((s) => s.id === e.target.value);
-    if (!sc) return;
+    if (!sc) {
+      hideVisualPicker();
+      return;
+    }
     document.getElementById('sl-add-piece-title').value = sc.title;
-    try {
-      const pdf = await loadPdfDocumentForScore(sc);
-      document.getElementById('sl-add-from-page').value = 1;
-      document.getElementById('sl-add-to-page').value = pdf.numPages;
-    } catch (err) {}
+    await loadVisualPickerForScore(sc, {
+      initialFrom: 1,
+      initialTo: null,
+      nextStep: 'start',
+      scrollToPage: 1
+    });
+  });
+
+  document.getElementById('sl-add-from-page').addEventListener('input', () => {
+    const fromVal = parseInt(document.getElementById('sl-add-from-page').value, 10);
+    if (!fromVal) return;
+    pickerSelectionStep = 'end';
+    syncVisualPickerHighlights({ scrollToPage: fromVal });
+  });
+
+  document.getElementById('sl-add-to-page').addEventListener('input', () => {
+    const toVal = parseInt(document.getElementById('sl-add-to-page').value, 10);
+    if (!toVal) return;
+    pickerSelectionStep = 'start';
+    syncVisualPickerHighlights({ scrollToPage: toVal });
+  });
+
+  document.getElementById('btn-sl-zoom-prev')?.addEventListener('click', () => {
+    if (zoomPreviewPage > 1) openZoomPreview(zoomPreviewPage - 1);
+  });
+  document.getElementById('btn-sl-zoom-next')?.addEventListener('click', () => {
+    if (zoomPreviewPage < pickerTotalPages) openZoomPreview(zoomPreviewPage + 1);
+  });
+  document.getElementById('btn-sl-zoom-set-from')?.addEventListener('click', () => {
+    const fromEl = document.getElementById('sl-add-from-page');
+    const toEl = document.getElementById('sl-add-to-page');
+    fromEl.value = zoomPreviewPage;
+    if ((parseInt(toEl.value, 10) || 1) < zoomPreviewPage) {
+      toEl.value = zoomPreviewPage;
+    }
+    pickerSelectionStep = 'end';
+    applyBookmarkTitleIfPresent(zoomPreviewPage);
+    document.getElementById('sl-page-zoom-overlay').style.display = 'none';
+    syncVisualPickerHighlights({ scrollToPage: zoomPreviewPage });
+  });
+  document.getElementById('btn-sl-zoom-set-to')?.addEventListener('click', () => {
+    const fromEl = document.getElementById('sl-add-from-page');
+    const toEl = document.getElementById('sl-add-to-page');
+    if ((parseInt(fromEl.value, 10) || 1) > zoomPreviewPage) {
+      fromEl.value = zoomPreviewPage;
+    }
+    toEl.value = zoomPreviewPage;
+    pickerSelectionStep = 'start';
+    document.getElementById('sl-page-zoom-overlay').style.display = 'none';
+    syncVisualPickerHighlights({ scrollToPage: zoomPreviewPage });
+  });
+  document.getElementById('btn-sl-zoom-close')?.addEventListener('click', () => {
+    document.getElementById('sl-page-zoom-overlay').style.display = 'none';
   });
 
   document.getElementById('btn-sl-add-item').addEventListener('click', () => {
@@ -306,8 +756,9 @@ export function initSetlists({ refreshLibraryData, renderLibraryUI, setMobileSid
       showToast('Select a PDF score first');
       return;
     }
-    const fromP = Math.max(1, parseInt(document.getElementById('sl-add-from-page').value, 10) || 1);
-    const toP = Math.max(fromP, parseInt(document.getElementById('sl-add-to-page').value, 10) || fromP);
+    const maxP = Math.max(1, pickerTotalPages || 9999);
+    const fromP = Math.min(Math.max(1, parseInt(document.getElementById('sl-add-from-page').value, 10) || 1), maxP);
+    const toP = Math.min(Math.max(fromP, parseInt(document.getElementById('sl-add-to-page').value, 10) || fromP), maxP);
     const sc = state.scores.find((s) => s.id === scoreId);
     const pieceTitle = document.getElementById('sl-add-piece-title').value.trim() || (sc ? sc.title : 'Piece');
 
@@ -319,6 +770,10 @@ export function initSetlists({ refreshLibraryData, renderLibraryUI, setMobileSid
       pieceTitle
     });
     renderSetlistEditorItems();
+
+    pickerSelectionStep = 'start';
+    syncVisualPickerHighlights();
+    showToast(`Added "${pieceTitle}" (p. ${fromP}${toP > fromP ? `–${toP}` : ''})`);
   });
 
   document.getElementById('btn-sl-save-only').addEventListener('click', () => saveEditedSetlist(false));

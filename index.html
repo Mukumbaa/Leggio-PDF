@@ -550,8 +550,8 @@
         </div>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
-        <input type="password" id="gist-token-input" placeholder="GitHub Token (gist scope)" autocomplete="off" class="sm:col-span-7 px-2.5 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);" />
-        <input type="text" id="gist-id-input" placeholder="Gist ID (auto if empty)" autocomplete="off" class="sm:col-span-5 px-2.5 py-2 rounded-lg text-xs font-mono border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);" />
+        <input type="password" id="gist-token-input" placeholder="GitHub Token (gist scope)" autocomplete="off" class="sm:col-span-6 px-2.5 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);" />
+        <input type="text" id="gist-id-input" placeholder="Gist ID (auto if empty)" autocomplete="off" class="sm:col-span-6 px-2.5 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);" />
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <button type="button" id="btn-gist-connect" class="mono-btn-solid px-3 py-1.5 rounded-lg text-xs font-semibold">Connect &amp; Sync</button>
@@ -601,55 +601,94 @@
     <p id="backup-status-msg" class="text-xs mt-3 text-center font-medium" style="color: var(--text-secondary)"></p>
   </div>
 
-  <div id="modal-setlist-editor" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[94%] max-w-2xl max-h-[90dvh] rounded-2xl border p-5 shadow-2xl mono-surface flex-col">
-    <div class="flex items-center justify-between pb-3 border-b shrink-0" style="border-color: var(--border-line)">
-      <div>
-        <h3 id="setlist-editor-heading" class="text-base font-bold">New Concert Setlist</h3>
-        <p class="text-[11px]" style="color: var(--text-muted)">Combine pages and ranges from multiple PDF books without duplicating files</p>
-      </div>
-      <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold">Close</button>
+  <div id="modal-setlist-editor" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[94%] max-w-2xl max-h-[90dvh] overflow-y-auto rounded-2xl border p-5 shadow-2xl mono-surface flex-col">
+    <div class="flex items-center justify-between gap-3 w-full mb-4 shrink-0">
+      <h3 id="setlist-editor-heading" class="text-base font-bold m-0 text-left">New Concert Setlist</h3>
+      <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0">Close</button>
     </div>
 
-    <div class="overflow-y-auto py-4 space-y-4 flex-1">
-      <div>
-        <label class="block text-xs font-bold mb-1" for="setlist-name-input">Setlist Name</label>
-        <input type="text" id="setlist-name-input" placeholder="e.g. Spring Concert, Exam, Bach Repertoire..." class="w-full px-3 py-2 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+    <div class="space-y-3 w-full">
+      <!-- Shown when opening +Setlist from a score: choose New vs Existing setlist -->
+      <div id="sl-destination-wrap" style="display: none;">
+        <label class="block text-xs font-semibold mb-1">Destination Setlist</label>
+        <select id="sl-target-setlist-select" class="w-full px-3 py-2 rounded-lg text-xs font-semibold border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);"></select>
       </div>
 
-      <div class="p-3.5 rounded-xl border space-y-3" style="border-color: var(--border-line)">
-        <div class="text-xs font-bold">Add piece or page range</div>
-        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
-          <select id="sl-add-score-select" class="sm:col-span-6 px-2.5 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);">
-            <option value="">Select a PDF score...</option>
-          </select>
-          <div class="sm:col-span-3 flex items-center gap-1">
-            <span class="text-[11px]" style="color: var(--text-muted)">From:</span>
-            <input type="number" id="sl-add-from-page" min="1" value="1" class="w-full px-2 py-2 rounded-lg text-xs border text-center focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
-          </div>
-          <div class="sm:col-span-3 flex items-center gap-1">
-            <span class="text-[11px]" style="color: var(--text-muted)">To:</span>
-            <input type="number" id="sl-add-to-page" min="1" value="1" class="w-full px-2 py-2 rounded-lg text-xs border text-center focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+      <div id="sl-name-field-wrap">
+        <label class="block text-xs font-semibold mb-1">Setlist Name</label>
+        <input type="text" id="setlist-name-input" placeholder="e.g. Spring Recital, Sunday Concert..." class="w-full px-3 py-2 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+      </div>
+
+      <!-- Add score / page range block -->
+      <div class="p-3 rounded-xl border space-y-2.5" style="border-color: var(--border-line); background-color: var(--bg-subtle);">
+        <div class="text-xs font-bold">Add Score or Page Range</div>
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <select id="sl-add-score-select" class="flex-1 min-w-0 px-2.5 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);"></select>
+          <div class="flex items-center gap-2 shrink-0">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[11px] shrink-0" style="color: var(--text-muted)">From</span>
+              <input type="number" id="sl-add-from-page" min="1" value="1" class="w-16 px-2 py-1.5 rounded-lg text-xs border text-center" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);" />
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="text-[11px] shrink-0" style="color: var(--text-muted)">To</span>
+              <input type="number" id="sl-add-to-page" min="1" value="1" class="w-16 px-2 py-1.5 rounded-lg text-xs border text-center" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);" />
+            </div>
           </div>
         </div>
-        <div class="flex flex-col sm:flex-row gap-2">
-          <input type="text" id="sl-add-piece-title" placeholder="Piece title in setlist (optional, e.g. Study No. 5)" class="flex-1 px-3 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
-          <button type="button" id="btn-sl-add-item" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold shrink-0">+ Add Pages</button>
+
+        <!-- Visual PDF Page Thumbnail Picker -->
+        <div id="sl-visual-picker-wrap" style="display: none; border-color: var(--border-line); background-color: var(--bg-surface);" class="p-2.5 rounded-xl border space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span id="sl-picker-hint" class="text-[11px] font-medium" style="color: var(--text-secondary)">Tap a page to set From, then tap the end page for To</span>
+            <span id="sl-picker-range-badge" class="text-[11px] font-bold px-2 py-0.5 rounded-full mono-subtle">p. 1</span>
+          </div>
+
+          <div id="sl-bookmarks-bar" style="display: none;" class="flex items-center gap-1.5 overflow-x-auto pb-1"></div>
+
+          <div id="sl-thumb-grid" class="grid grid-cols-3 sm:grid-cols-5 gap-2 max-h-56 overflow-y-auto pr-1"></div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <input type="text" id="sl-add-piece-title" placeholder="Piece title in setlist (optional)" class="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);" />
+          <button type="button" id="btn-sl-add-item" class="mono-btn-solid px-3.5 py-1.5 rounded-lg text-xs font-semibold shrink-0">+ Add Pages</button>
         </div>
       </div>
 
+      <!-- Current items in setlist -->
       <div>
-        <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-bold">Page sequence in setlist</span>
-          <span id="sl-total-pages-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full mono-subtle">0 pages</span>
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-xs font-bold">Pieces in Setlist</span>
+          <span id="sl-total-pages-badge" class="text-[11px] font-semibold" style="color: var(--text-muted)">0 pages</span>
         </div>
-        <div id="sl-editor-items-list" class="space-y-1.5"></div>
+        <div id="sl-editor-items-list" class="space-y-1.5 max-h-48 overflow-y-auto pr-1"></div>
+      </div>
+
+      <div class="pt-3 border-t flex flex-wrap items-center justify-between gap-2" style="border-color: var(--border-line)">
+        <button type="button" id="btn-sl-delete-in-modal" style="display: none;" class="mono-btn px-3.5 py-2 rounded-lg text-xs font-semibold">Delete Setlist</button>
+        <div class="flex flex-wrap items-center gap-2 ml-auto">
+          <button type="button" id="btn-sl-save-only" class="mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Save Setlist</button>
+          <button type="button" id="btn-sl-save-and-play" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Save &amp; Start Concert</button>
+        </div>
       </div>
     </div>
 
-    <div class="pt-3 border-t flex items-center justify-end gap-2 shrink-0" style="border-color: var(--border-line)">
-      <button type="button" class="close-modals mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Cancel</button>
-      <button type="button" id="btn-sl-save-only" class="mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Save Setlist</button>
-      <button type="button" id="btn-sl-save-and-play" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Save &amp; Play</button>
+    <!-- Full-page Zoom Preview Overlay -->
+    <div id="sl-page-zoom-overlay" style="display: none; background-color: var(--bg-surface);" class="fixed inset-3 sm:inset-6 z-[60] rounded-2xl border shadow-2xl flex-col overflow-hidden">
+      <div class="px-4 py-2.5 border-b flex items-center justify-between gap-2 shrink-0" style="border-color: var(--border-line); background-color: var(--bg-subtle);">
+        <div class="flex items-center gap-2">
+          <button type="button" id="btn-sl-zoom-prev" class="mono-btn px-2.5 py-1 rounded-lg text-xs font-bold">&larr;</button>
+          <span id="sl-zoom-page-label" class="text-xs font-bold">Page 1 of 1</span>
+          <button type="button" id="btn-sl-zoom-next" class="mono-btn px-2.5 py-1 rounded-lg text-xs font-bold">&rarr;</button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button type="button" id="btn-sl-zoom-set-from" class="mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold">Set From</button>
+          <button type="button" id="btn-sl-zoom-set-to" class="mono-btn-solid px-2.5 py-1 rounded-lg text-xs font-semibold">Set To</button>
+          <button type="button" id="btn-sl-zoom-close" class="mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold">Close</button>
+        </div>
+      </div>
+      <div id="sl-zoom-canvas-wrap" class="flex-1 overflow-auto p-3 flex items-start justify-center" style="background-color: var(--bg-subtle);">
+        <canvas id="sl-zoom-canvas" class="rounded shadow border bg-white" style="border-color: var(--border-line);"></canvas>
+      </div>
     </div>
   </div>
 
