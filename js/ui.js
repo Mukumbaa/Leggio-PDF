@@ -33,8 +33,14 @@ export function applyTheme(isDark) {
   const statusMeta = document.getElementById('meta-status-bar-style');
   if (statusMeta) statusMeta.setAttribute('content', isDark ? 'black' : 'default');
 
-  const themeMeta = document.getElementById('meta-theme-color');
-  if (themeMeta) themeMeta.setAttribute('content', isDark ? '#141414' : '#FFFFFF');
+  const oldThemeMeta = document.getElementById('meta-theme-color');
+  if (oldThemeMeta) {
+    const newThemeMeta = document.createElement('meta');
+    newThemeMeta.id = 'meta-theme-color';
+    newThemeMeta.name = 'theme-color';
+    newThemeMeta.content = isDark ? '#141414' : '#FFFFFF';
+    oldThemeMeta.replaceWith(newThemeMeta);
+  }
 
   refreshIosStatusBarStrip();
   setTimeout(refreshIosStatusBarStrip, 60);
