@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'leggio-pdf-v18';
+const CACHE_VERSION = 'leggio-pdf-v20';
 const LOCAL_CACHE = `${CACHE_VERSION}-local`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;
 
@@ -27,6 +27,7 @@ const LOCAL_ASSETS = [
   './js/reader.js',
   './js/reader/pdf-cache.js',
   './js/reader/bookmarks.js',
+  './js/reader/crop-editor.js',
   './js/reader/gestures.js',
   './js/library.js',
   './js/library/importer.js',

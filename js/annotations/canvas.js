@@ -335,8 +335,8 @@ export async function saveCurrentPageAnnotations(pane = state.activePane || 'lef
   const ctx = getCurrentPageContextFn ? getCurrentPageContextFn(pane) : null;
   if (!ctx) return;
 
-  const targetScore = pane === 'right' ? (ctx.rightScore || ctx.score) : ctx.score;
-  const targetPage = pane === 'right' ? (ctx.rightRealPage || (ctx.realPage + 1)) : ctx.realPage;
+  const targetScore = ctx.score;
+  const targetPage = ctx.realPage;
   const strokesArr = getStrokesForPane(pane);
 
   const annKey = `${targetScore.id}_p${targetPage}`;

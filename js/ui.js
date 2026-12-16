@@ -7,6 +7,13 @@ let onModalCloseHook = null;
 
 export function markBackupDirty(isDirty) {
   state.hasUnsavedBackupChanges = !!isDirty;
+  try {
+    if (state.hasUnsavedBackupChanges) {
+      localStorage.setItem('leggio_backup_dirty', '1');
+    } else {
+      localStorage.removeItem('leggio_backup_dirty');
+    }
+  } catch (e) {}
   const dot = document.getElementById('backup-unsaved-dot');
   if (dot) {
     dot.style.display = state.hasUnsavedBackupChanges && !state.localDirHandle ? 'inline-block' : 'none';
@@ -113,6 +120,10 @@ export function showToast(msg) {
 
 export function initUI({ onModalClose }) {
   onModalCloseHook = onModalClose;
+
+  if (localStorage.getItem('leggio_backup_dirty') === '1') {
+    markBackupDirty(true);
+  }
 
   document.getElementById('btn-theme-toggle-lib').addEventListener('click', () => {
     applyTheme(!document.documentElement.classList.contains('dark'));

@@ -27,6 +27,7 @@ export async function refreshLibraryData() {
   try {
     const pendingStr = localStorage.getItem('leggio_pending_db');
     if (pendingStr && state.scores.length > 0) {
+      localStorage.removeItem('leggio_pending_db');
       const stats = await applyLightweightDbPayload(JSON.parse(pendingStr));
       if (stats.matchedScores > 0) {
         state.folders = (await dbGetAll('folders')).sort((a, b) => a.name.localeCompare(b.name));
