@@ -193,3 +193,13 @@ body.stage-mode #stage-next-hint {
 .crop-corner-tr { right: -18px; top: -18px; cursor: nesw-resize; }
 .crop-corner-bl { left: -18px; bottom: -18px; cursor: nesw-resize; }
 .crop-corner-br { right: -18px; bottom: -18px; cursor: nwse-resize; }
+#view-library > header,
+#view-reader > header,
+#crop-editor-modal > header {
+  position: sticky;
+  top: 0;
+  background-color: var(--bg-surface);
+}
+#crop-editor-modal > header {
+  z-index: 10;
+}

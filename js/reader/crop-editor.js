@@ -147,20 +147,21 @@ export function initCropEditor({ onCropSaved }) {
       }
     }
 
+    document.body.classList.add('crop-editor-open');
     modal.style.display = 'flex';
+    refreshIosStatusBarStrip();
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     await renderEditorPage(startRealPage);
-
-    refreshIosStatusBarStrip();
+    setTimeout(refreshIosStatusBarStrip, 50);
   }
 
   function closeCropEditor() {
     modal.style.display = 'none';
+    document.body.classList.remove('crop-editor-open');
     activeDrag = null;
     workingScore = null;
     currentPdfPage = null;
     currentBaseVp = null;
-
     refreshIosStatusBarStrip();
   }
 

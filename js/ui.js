@@ -34,9 +34,10 @@ export function applyTheme(isDark) {
   if (statusMeta) statusMeta.setAttribute('content', isDark ? 'black' : 'default');
 
   const themeMeta = document.getElementById('meta-theme-color');
-  if (themeMeta) themeMeta.setAttribute('content', isDark ? '#0A0A0A' : '#FAFAFA');
+  if (themeMeta) themeMeta.setAttribute('content', isDark ? '#141414' : '#FFFFFF');
 
   refreshIosStatusBarStrip();
+  setTimeout(refreshIosStatusBarStrip, 60);
 }
 
 export function closeAllModals(restoreFocus = true) {
