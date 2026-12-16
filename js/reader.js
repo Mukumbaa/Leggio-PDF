@@ -100,10 +100,10 @@ function updateStageNextHint() {
   if (!hintEl) return;
 
   const parts = [];
-  if (isHalfPageModeEnabled() && !state.halfPageOffset && state.pageNum < state.totalPages) {
+  const armedJump = findArmedPedalJumpHint();
+  if (!armedJump && isHalfPageModeEnabled() && !state.halfPageOffset && state.pageNum < state.totalPages) {
     parts.push('½P');
   }
-  const armedJump = findArmedPedalJumpHint();
   if (armedJump) {
     const lbl = armedJump.text ? `${armedJump.text} · ` : '';
     parts.push(`↷ ${lbl}p.${armedJump.targetPage}`);
@@ -542,7 +542,12 @@ function tryHandlePedalJumpOnExit(fromPedal) {
 }
 
 export function nextPage(fromPedal) {
-  if (isHalfPageModeEnabled() && !state.halfPageOffset && state.pageNum < state.totalPages) {
+  if (
+    isHalfPageModeEnabled() &&
+    !state.halfPageOffset &&
+    state.pageNum < state.totalPages &&
+    !findArmedPedalJumpHint()
+  ) {
     state.halfPageOffset = true;
     renderCurrentPage();
     if (fromPedal) triggerPedalBadge('Pedal: Half Page');
