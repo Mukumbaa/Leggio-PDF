@@ -1,6 +1,6 @@
 import { FULL_PAGE_CROP, parseCropRect, serializeCropRect, state } from '../state.js';
 import { dbPut } from '../db.js';
-import { markBackupDirty, showToast } from '../ui.js';
+import { markBackupDirty, refreshIosStatusBarStrip, showToast } from '../ui.js';
 import { autoSyncDirectoryIfConnected } from '../backup.js';
 import {
   clearPageRenderCache,
@@ -150,6 +150,8 @@ export function initCropEditor({ onCropSaved }) {
     modal.style.display = 'flex';
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     await renderEditorPage(startRealPage);
+
+    refreshIosStatusBarStrip();
   }
 
   function closeCropEditor() {
@@ -158,6 +160,8 @@ export function initCropEditor({ onCropSaved }) {
     workingScore = null;
     currentPdfPage = null;
     currentBaseVp = null;
+
+    refreshIosStatusBarStrip();
   }
 
   boxLayer.addEventListener('pointerdown', (e) => {

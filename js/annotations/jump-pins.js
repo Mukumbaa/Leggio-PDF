@@ -1,5 +1,5 @@
 import { FULL_PAGE_CROP, getActiveCropForPage, state, toStoredCropPoint, toVisibleCropPoint } from '../state.js';
-import { showToast } from '../ui.js';
+import { refreshIosStatusBarStrip, showToast } from '../ui.js';
 import {
   escapeHtmlAttr,
   formatJumpBadgeText,
@@ -392,6 +392,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
     if (modalJumpPin) modalJumpPin.style.display = 'none';
     if (modalBackdrop) modalBackdrop.style.display = 'none';
     pendingJumpPlacement = null;
+    refreshIosStatusBarStrip();
   }
 
   function populateFavoritesQuickPick(ctx) {
@@ -464,6 +465,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
     if (modalJumpPin) modalJumpPin.style.display = 'block';
     jumpLabelInput.focus();
     jumpLabelInput.select();
+    refreshIosStatusBarStrip();
   }
 
   function openEditJumpPinModal(pane, pinIndex) {

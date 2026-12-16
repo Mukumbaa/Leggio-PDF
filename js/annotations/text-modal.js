@@ -1,5 +1,5 @@
 import { state } from '../state.js';
-import { showToast } from '../ui.js';
+import { showToast, refreshIosStatusBarStrip} from '../ui.js';
 import { getStrokesForPane, setRedoForPane } from './geometry.js';
 
 let pendingTextPlacement = null;
@@ -13,6 +13,7 @@ export function initTextNoteModal({ onTextAdded }) {
     if (modalTextNote) modalTextNote.style.display = 'none';
     if (modalBackdrop) modalBackdrop.style.display = 'none';
     pendingTextPlacement = null;
+    refreshIosStatusBarStrip();
   }
 
   function openTextNoteModal(pane, pt) {
@@ -21,6 +22,7 @@ export function initTextNoteModal({ onTextAdded }) {
     if (modalBackdrop) modalBackdrop.style.display = 'block';
     if (modalTextNote) modalTextNote.style.display = 'block';
     textNoteInput?.focus();
+    refreshIosStatusBarStrip();
   }
 
   document.querySelectorAll('[data-text-preset]').forEach((btn) => {

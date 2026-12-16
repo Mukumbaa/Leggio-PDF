@@ -1,6 +1,6 @@
 import { isFullCropRect, parseCropRect, state } from './state.js';
 import { dbPut, dbGet } from './db.js';
-import { markBackupDirty, showToast } from './ui.js';
+import { markBackupDirty, showToast, refreshIosStatusBarStrip } from './ui.js';
 import { autoSyncDirectoryIfConnected } from './backup.js';
 import { redrawAnnotations, hideSelectionFloatingBar } from './annotations.js';
 import { getJumpPinKey, getJumpPinStatus, getStrokesForPane } from './annotations/geometry.js';
@@ -189,6 +189,7 @@ export async function openScoreInReader(scoreId, initialPage) {
   const viewReader = document.getElementById('view-reader');
   viewLibrary.style.display = 'none';
   viewReader.style.display = 'flex';
+  refreshIosStatusBarStrip();
   focusReaderPedalInput();
 
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -696,6 +697,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     viewReader.style.display = 'none';
     viewLibrary.style.display = 'flex';
     if (refreshLibraryDataFn) refreshLibraryDataFn();
+    refreshIosStatusBarStrip();
   });
 
   document.getElementById('btn-reader-add-to-setlist').addEventListener('click', () => {

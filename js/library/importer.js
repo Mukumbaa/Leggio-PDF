@@ -1,6 +1,6 @@
 import { state, normalizeText } from '../state.js';
 import { dbPut, dbGet, dbGetAll, dbDelete } from '../db.js';
-import { showToast } from '../ui.js';
+import { showToast, refreshIosStatusBarStrip } from '../ui.js';
 import { applyLightweightDbPayload, computePdfFingerprint } from '../backup.js';
 import { evictScoreFromPageRenderCache } from '../reader.js';
 
@@ -38,6 +38,7 @@ function updateImportProgress({ title, subtitle, pct, currentFile, counter, newC
 function hideImportProgress() {
   const overlay = document.getElementById('import-progress-overlay');
   if (overlay) overlay.style.display = 'none';
+  refreshIosStatusBarStrip();
 }
 
 export async function ensureFolderByName(name) {

@@ -63,6 +63,7 @@ export function closeAllModals(restoreFocus = true) {
   if (restoreFocus !== false && viewReader.style.display !== 'none' && typeof onModalCloseHook === 'function') {
     onModalCloseHook();
   }
+  refreshIosStatusBarStrip();
 }
 
 export function openModal(modalId) {
@@ -70,6 +71,7 @@ export function openModal(modalId) {
   document.getElementById('modal-backdrop').style.display = 'block';
   const el = document.getElementById(modalId);
   if (el) el.style.display = modalId === 'modal-setlist-editor' ? 'flex' : 'block';
+  refreshIosStatusBarStrip();
 }
 
 export function openPromptModal(title, desc, defaultValue, onConfirm) {
@@ -134,4 +136,11 @@ export function initUI({ onModalClose }) {
     closeAllModals();
     if (typeof confirmCallback === 'function') await confirmCallback();
   });
+  if (window.visualViewport) {
+    let vpStripTimer = null;
+    window.visualViewport.addEventListener('resize', () => {
+      clearTimeout(vpStripTimer);
+      vpStripTimer = setTimeout(refreshIosStatusBarStrip, 80);
+    });
+  }
 }
