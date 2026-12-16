@@ -253,10 +253,9 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
     )
     .join('|');
   if (container.dataset.pinsSig === sig) return;
-  container.dataset.pinsSig = sig;
 
   container.innerHTML = enriched
-    .map(({ pin, status, labelText }, idx) => {
+    .map(({ pin, visPos, status, labelText }, idx) => {
       const leftPct = Math.min(96, Math.max(4, visPos.x * 100));
       const topPct = Math.min(97, Math.max(3, visPos.y * 100));
       const accent = escapeHtmlAttr(pin.color || '#0A0A0A');
@@ -270,6 +269,8 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
       return `<button type="button" class="jump-pin-hit-btn" data-jump-idx="${idx}" aria-label="${label}" title="${label}" style="position: absolute; left: ${leftPct}%; top: ${topPct}%; transform: translate(-50%, -50%); pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; padding: 2px 9px; border-radius: 9999px; background: rgba(255, 255, 255, 0.96); color: ${accent}; border: ${borderWidth} solid ${accent}; opacity: ${opacity}; font-family: Inter, -apple-system, sans-serif; font-size: 11px; font-weight: 700; line-height: 1.2; white-space: nowrap; box-shadow: ${shadow}; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;">${label}</button>`;
     })
     .join('');
+
+  container.dataset.pinsSig = sig;
 
   container.querySelectorAll('.jump-pin-hit-btn').forEach((btn) => {
     let lastTriggerAt = 0;
