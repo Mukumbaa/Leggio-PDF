@@ -62,6 +62,32 @@ function syncTwoPageButtonUI() {
   labelTwoPage.textContent = state.twoPageMode ? '2P' : '1P';
 }
 
+function syncWarmPaperUI() {
+  const level = Number(state.warmPaper) || 0;
+  const btn = document.getElementById('btn-warm-paper-toggle');
+  if (btn) {
+    btn.classList.toggle('mono-btn-solid', level > 0);
+    btn.classList.toggle('mono-btn', level === 0);
+    btn.textContent = level > 0 ? `Warm ${level}` : 'Warm';
+  }
+  const wrapper = document.getElementById('sheet-wrapper');
+  if (wrapper) {
+    wrapper.classList.remove('warm-paper', 'warm-paper-1', 'warm-paper-2', 'warm-paper-3');
+    if (level >= 1 && level <= 3) {
+      wrapper.classList.add(`warm-paper-${level}`);
+    }
+  }
+}
+
+function syncCropButtonUI() {
+  const btn = document.getElementById('btn-crop-toggle');
+  if (!btn) return;
+  const ctx = getPageContextAt(state.pageNum);
+  const enabled = !!(ctx?.score?.autoCrop);
+  btn.classList.toggle('mono-btn-solid', enabled);
+  btn.classList.toggle('mono-btn', !enabled);
+}
+
 function syncPedalJumpToggleUI() {
   const btn = document.getElementById('btn-pedal-jump-toggle');
   if (btn) {
@@ -298,6 +324,8 @@ async function applyRenderedPageEntryToStage(
   updateReaderHeaderAndControls(ctx, hasRight ? rightCtx : null, isHalfSplit);
   updateZoomControlsUI();
   syncHalfPageButtonUI();
+  syncCropButtonUI();
+  syncWarmPaperUI();
   updateStageNextHint();
 
   const pageKey = `${ctx.isSetlist ? 'sl' : 'sc'}_${state.pageNum}_${isHalfSplit ? 'half' : 'full'}_${ctx.score.id}_${ctx.realPage}_${hasRight ? '2p' : '1p'}`;
@@ -684,6 +712,47 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   syncTwoPageButtonUI();
   syncHalfPageButtonUI();
   syncPedalJumpToggleUI();
+  syncWarmPaperUI();
+  syncCropButtonUI();
+
+  document.getElementById('btn-warm-paper-toggle')?.addEventListener('click', () => {
+    state.warmPaper = ((Number(state.warmPaper) || 0) + 1) % 4;
+    localStorage.setItem('leggio_warm_paper', String(state.warmPaper));
+    syncWarmPaperUI();
+    const labels = [
+      'Warm paper OFF',
+      'Warm paper: Level 1 (Light)',
+      'Warm paper: Level 2 (Medium)',
+      'Warm paper: Level 3 (Strong)'
+    ];
+    showToast(labels[state.warmPaper]);
+  });
+
+  document.getElementById('btn-crop-toggle')?.addEventListener('click', async () => {
+    const ctx = getCurrentPageContext('left');
+    if (!ctx || !ctx.score) return;
+
+    ctx.score.autoCrop = !ctx.score.autoCrop;
+    ctx.score.updatedAt = Date.now();
+
+    state.selectedIndex = -1;
+    hideSelectionFloatingBar();
+    syncCropButtonUI();
+
+    await dbPut('scores', ctx.score);
+    markBackupDirty(true);
+    await autoSyncDirectoryIfConnected();
+
+    clearPageRenderCache();
+    await renderCurrentPage();
+    stageViewport.scrollTop = 0;
+    stageViewport.scrollLeft = 0;
+    showToast(
+      ctx.score.autoCrop
+      ? `Auto-crop ON for "${ctx.score.title}"`
+      : `Auto-crop OFF for "${ctx.score.title}"`
+    );
+  });
 
   document.getElementById('btn-pedal-jump-toggle')?.addEventListener('click', () => {
     state.pedalJumpsEnabled = !state.pedalJumpsEnabled;

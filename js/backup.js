@@ -81,6 +81,7 @@ export async function buildLightweightDbObject() {
       halfPages: Array.isArray(s.halfPages) ? s.halfPages : [],
       halfPageMode: !!s.halfPageMode,
       bookmarkLabels: s.bookmarkLabels || {},
+      autoCrop: !!s.autoCrop,
     })),
     annotations: allAnnotations.map((a) => ({
       ...a,
@@ -152,6 +153,7 @@ export async function applyLightweightDbPayload(payload, onProgress) {
       localScore.bookmarkLabels = { ...(localScore.bookmarkLabels || {}), ...meta.bookmarkLabels };
     }
     if (meta.lastPage) localScore.lastPage = meta.lastPage;
+    if (meta.autoCrop) localScore.autoCrop = true;
     await dbPut('scores', localScore);
     doneSteps++;
     await report(`Syncing favorites (${matchedScores} scores)...`);

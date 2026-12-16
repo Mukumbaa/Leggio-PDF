@@ -1,4 +1,4 @@
-import { state } from '../state.js';
+import { FULL_PAGE_CROP, state, toStoredCropPoint } from '../state.js';
 
 export const DEFAULT_HAIRPIN_SPREAD = 0.0085;
 
@@ -178,12 +178,13 @@ export function getJumpPinHalfDimensions(item, pinKey = null) {
   return { hw, hh };
 }
 
-export function getNormalizedPoint(e, canvasEl) {
+export function getNormalizedPoint(e, canvasEl, crop = FULL_PAGE_CROP) {
   const rect = canvasEl.getBoundingClientRect();
-  return {
+  const visPt = {
     x: Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
     y: Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height))
   };
+  return toStoredCropPoint(visPt, crop);
 }
 
 export function ensureHairpinMetrics(item) {

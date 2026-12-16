@@ -1,4 +1,4 @@
-import { state } from '../state.js';
+import { FULL_PAGE_CROP, getActiveCropForPage, state, toVisibleCropPoint } from '../state.js';
 import { dbPut, dbDelete } from '../db.js';
 import { markBackupDirty } from '../ui.js';
 import { autoSyncDirectoryIfConnected } from '../backup.js';
@@ -67,16 +67,24 @@ export function showSelectionFloatingBar(bounds, item, pane = 'left') {
     btn.style.outlineOffset = '1.5px';
   });
 
+  const ctx = getCurrentPageContextFn ? getCurrentPageContextFn(pane) : null;
+  const crop = ctx?.score ? getActiveCropForPage(ctx.score, ctx.realPage) : FULL_PAGE_CROP;
+  const visTL = toVisibleCropPoint({ x: bounds.minX, y: bounds.minY }, crop);
+  const visBR = toVisibleCropPoint({ x: bounds.maxX, y: bounds.maxY }, crop);
+  const visMinX = Math.min(1, Math.max(0, visTL.x));
+  const visMinY = Math.min(1, Math.max(0, visTL.y));
+  const visMaxY = Math.min(1, Math.max(0, visBR.y));
+
   const isSpread = !!state.twoPageMode && document.getElementById('sheet-pane-right')?.style.display !== 'none';
-  let normMinX = bounds.minX;
+  let normMinX = visMinX;
   if (isSpread) {
-    normMinX = pane === 'right' ? 0.5 + bounds.minX * 0.5 : bounds.minX * 0.5;
+    normMinX = pane === 'right' ? 0.5 + visMinX * 0.5 : visMinX * 0.5;
   }
 
   selectionFloatingBar.style.display = 'flex';
   const maxLeft = isHairpin ? 32 : isScalableText || isLine ? 42 : 56;
   selectionFloatingBar.style.left = `${Math.min(maxLeft, Math.max(2, normMinX * 100))}%`;
-  const topPct = bounds.minY > 0.12 ? (bounds.minY - 0.075) * 100 : (bounds.maxY + 0.025) * 100;
+  const topPct = visMinY > 0.12 ? (visMinY - 0.075) * 100 : (visMaxY + 0.025) * 100;
   selectionFloatingBar.style.top = `${Math.min(88, Math.max(2, topPct))}%`;
 }
 
@@ -96,7 +104,11 @@ function drawRoundedPill(ctx, x, y, w, h, r) {
 }
 
 function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpInteractive, pageCtx = null) {
-  const scaleFactor = w / 800;
+  const crop = pageCtx?.score
+    ? getActiveCropForPage(pageCtx.score, pageCtx.realPage)
+    : FULL_PAGE_CROP;
+  const cw = Math.max(0.05, crop.right - crop.left);
+  const scaleFactor = w / (800 * cw);
 
   strokesArr.forEach((item, idx) => {
     if (item.type === 'jump' && jumpInteractive) return;
@@ -110,8 +122,9 @@ function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpIn
     if (item.type === 'stamp') {
       const basePx = item.fontSize || 16;
       const sz = Math.max(10, Math.round(basePx * scaleFactor));
-      const cx = item.x * w;
-      const cy = item.y * h;
+      const vis = toVisibleCropPoint({ x: item.x, y: item.y }, crop);
+      const cx = vis.x * w;
+      const cy = vis.y * h;
       const stringDigit = CIRCLED_STRINGS[item.text];
 
       if (stringDigit) {
@@ -137,8 +150,9 @@ function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpIn
     } else if (item.type === 'text') {
       const basePx = item.fontSize || 15;
       const sz = Math.max(10, Math.round(basePx * scaleFactor));
-      const cx = item.x * w;
-      const cy = item.y * h;
+      const vis = toVisibleCropPoint({ x: item.x, y: item.y }, crop);
+      const cx = vis.x * w;
+      const cy = vis.y * h;
       const txt = String(item.text || '');
 
       drawCtx.font = `600 ${sz}px Inter, -apple-system, sans-serif`;
@@ -164,8 +178,9 @@ function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpIn
       const textWidth = drawCtx.measureText(labelText).width;
       const pillW = Math.max(46 * scaleFactor, textWidth + 14 * scaleFactor);
       const pillH = Math.max(18, Math.round(21 * scaleFactor));
-      const cx = item.x * w;
-      const cy = item.y * h;
+      const vis = toVisibleCropPoint({ x: item.x, y: item.y }, crop);
+      const cx = vis.x * w;
+      const cy = vis.y * h;
       const rx = cx - pillW / 2;
       const ry = cy - pillH / 2;
       const accent = item.color || '#0A0A0A';
@@ -193,11 +208,15 @@ function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpIn
         drawCtx.strokeStyle = item.color || '#0A0A0A';
         drawCtx.globalAlpha = item.type === 'highlighter' ? 0.28 : 1.0;
         drawCtx.lineWidth = Math.max(1.5, (item.size || 2) * scaleFactor);
-        drawCtx.moveTo(pts[0].x * w, pts[0].y * h);
+        const p0 = toVisibleCropPoint(pts[0], crop);
+        drawCtx.moveTo(p0.x * w, p0.y * h);
         if (pts.length === 1) {
-          drawCtx.lineTo(pts[0].x * w + 0.5, pts[0].y * h + 0.5);
+          drawCtx.lineTo(p0.x * w + 0.5, p0.y * h + 0.5);
         } else {
-          for (let i = 1; i < pts.length; i++) drawCtx.lineTo(pts[i].x * w, pts[i].y * h);
+          for (let i = 1; i < pts.length; i++) {
+            const pi = toVisibleCropPoint(pts[i], crop);
+            drawCtx.lineTo(pi.x * w, pi.y * h);
+          }
         }
         drawCtx.stroke();
       }
@@ -205,17 +224,20 @@ function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpIn
 
     if (idx === selectedIdx) {
       const b = getItemBounds(item, pinKey);
+      const bTL = toVisibleCropPoint({ x: b.minX, y: b.minY }, crop);
+      const bBR = toVisibleCropPoint({ x: b.maxX, y: b.maxY }, crop);
       drawCtx.globalAlpha = 1;
       drawCtx.strokeStyle = '#0A0A0A';
       drawCtx.lineWidth = Math.max(1.5, 1.5 * scaleFactor);
       drawCtx.setLineDash([6 * scaleFactor, 4 * scaleFactor]);
-      drawCtx.strokeRect(b.minX * w, b.minY * h, (b.maxX - b.minX) * w, (b.maxY - b.minY) * h);
+      drawCtx.strokeRect(bTL.x * w, bTL.y * h, (bBR.x - bTL.x) * w, (bBR.y - bTL.y) * h);
       drawCtx.setLineDash([]);
 
       const handles = getSelectionHandles(item);
       for (const hnd of handles) {
-        const hx = hnd.x * w;
-        const hy = hnd.y * h;
+        const vh = toVisibleCropPoint(hnd, crop);
+        const hx = vh.x * w;
+        const hy = vh.y * h;
         const hr = Math.max(5, 5.5 * scaleFactor);
         drawCtx.beginPath();
         drawCtx.arc(hx, hy, hr, 0, Math.PI * 2);

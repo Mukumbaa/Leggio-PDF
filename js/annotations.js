@@ -1,4 +1,4 @@
-import { state } from './state.js';
+import { FULL_PAGE_CROP, getActiveCropForPage, state, toStoredCropPoint } from './state.js';
 import { openConfirmModal, showToast } from './ui.js';
 import {
   DEFAULT_HAIRPIN_SPREAD,
@@ -46,6 +46,10 @@ let activeResizeHandle = null;
 
 export function initAnnotations({ getCurrentPageContext }) {
   setPageContextProvider(getCurrentPageContext);
+  function getCropForPane(pane) {
+    const ctx = getCurrentPageContext ? getCurrentPageContext(pane) : null;
+    return ctx?.score ? getActiveCropForPage(ctx.score, ctx.realPage) : FULL_PAGE_CROP;
+  }
   state.activePane = state.activePane || 'left';
   state.strokesRight = state.strokesRight || [];
   state.strokesNextHalf = state.strokesNextHalf || [];
@@ -156,8 +160,9 @@ export function initAnnotations({ getCurrentPageContext }) {
       if (state.pencilOnly && e.pointerType === 'touch') return;
       e.preventDefault();
 
-      const pt = getNormalizedPoint(e, canvasEl);
-      const pane = resolveEffectivePane(basePane, pt);
+      const rawPt = getNormalizedPoint(e, canvasEl);
+      const pane = resolveEffectivePane(basePane, rawPt);
+      const pt = toStoredCropPoint(rawPt, getCropForPane(pane));
 
       if (state.activePane !== pane) {
         state.selectedIndex = -1;
@@ -289,7 +294,7 @@ export function initAnnotations({ getCurrentPageContext }) {
       if (state.pencilOnly && e.pointerType === 'touch') return;
 
       const strokesArr = getStrokesForPane(pane);
-      const pt = getNormalizedPoint(e, canvasEl);
+      const pt = getNormalizedPoint(e, canvasEl, getCropForPane(pane));
 
       if (state.isDraggingSelection && state.selectedIndex >= 0 && state.dragLastNorm) {
         e.preventDefault();

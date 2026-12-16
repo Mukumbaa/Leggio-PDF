@@ -1,4 +1,4 @@
-import { state } from '../state.js';
+import { FULL_PAGE_CROP, state } from '../state.js';
 
 const MAX_CACHED_RENDERED_PAGES = 12;
 
@@ -14,6 +14,11 @@ export function evictScoreFromPageRenderCache(scoreId) {
     if (key.startsWith(`${scoreId}_p`)) {
       evictPageCacheEntry(entry);
       state.pageRenderCache.delete(key);
+    }
+  }
+  for (const key of state.cropBoxCache.keys()) {
+    if (key.startsWith(`${scoreId}_p`)) {
+      state.cropBoxCache.delete(key);
     }
   }
 }
@@ -111,7 +116,9 @@ export function getCurrentLayoutSignature() {
   const ratio = state.zoomMode === 'custom' ? (state.zoomRatio || 1).toFixed(3) : '1.000';
   const scaleKey = `${state.zoomMode}_${ratio}`;
   const modeKey = isSpreadActive() ? '2p' : '1p';
-  return `${innerW}x${innerH}_${scaleKey}_${modeKey}_dpr${dpr}`;
+  const ctx = getPageContextAt(state.pageNum);
+  const cropKey = ctx?.score?.autoCrop ? 'crop' : 'full';
+  return `${innerW}x${innerH}_${scaleKey}_${modeKey}_${cropKey}_dpr${dpr}`;
 }
 
 export async function loadPdfDocumentForScore(score) {
@@ -120,6 +127,74 @@ export async function loadPdfDocumentForScore(score) {
   const pdf = await window.pdfjsLib.getDocument({ data: score.data.slice(0) }).promise;
   state.pdfCache.set(score.id, pdf);
   return pdf;
+}
+
+async function detectPageContentBounds(page, baseViewport) {
+  const probeScale = Math.min(0.5, Math.max(0.15, 280 / Math.max(1, baseViewport.width)));
+  const probeVp = page.getViewport({ scale: probeScale });
+  const pw = Math.max(20, Math.floor(probeVp.width));
+  const ph = Math.max(20, Math.floor(probeVp.height));
+
+  const probeCanvas = document.createElement('canvas');
+  probeCanvas.width = pw;
+  probeCanvas.height = ph;
+  const probeCtx = probeCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  probeCtx.fillStyle = '#FFFFFF';
+  probeCtx.fillRect(0, 0, pw, ph);
+  await page.render({ canvasContext: probeCtx, viewport: probeVp }).promise;
+
+  const data = probeCtx.getImageData(0, 0, pw, ph).data;
+  probeCanvas.width = 0;
+  probeCanvas.height = 0;
+
+  const borderGuard = 2;
+  const rowCounts = new Uint16Array(ph);
+  const colCounts = new Uint16Array(pw);
+
+  for (let y = borderGuard; y < ph - borderGuard; y++) {
+    const rowOff = y * pw * 4;
+    for (let x = borderGuard; x < pw - borderGuard; x++) {
+      const i = rowOff + x * 4;
+      if (data[i] < 238 || data[i + 1] < 238 || data[i + 2] < 238) {
+        rowCounts[y]++;
+        colCounts[x]++;
+      }
+    }
+  }
+
+  const rowMin = Math.max(2, Math.floor(pw * 0.005));
+  const colMin = Math.max(2, Math.floor(ph * 0.005));
+
+  let minY = ph;
+  let maxY = -1;
+  for (let y = borderGuard; y < ph - borderGuard; y++) {
+    if (rowCounts[y] >= rowMin) {
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+
+  let minX = pw;
+  let maxX = -1;
+  for (let x = borderGuard; x < pw - borderGuard; x++) {
+    if (colCounts[x] >= colMin) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+    }
+  }
+
+  if (minX > maxX || minY > maxY) return FULL_PAGE_CROP;
+
+  const pad = 0.02;
+  const left = Math.max(0, minX / pw - pad);
+  const right = Math.min(1, (maxX + 1) / pw + pad);
+  const top = Math.max(0, minY / ph - pad);
+  const bottom = Math.min(1, (maxY + 1) / ph + pad);
+
+  if (right - left < 0.22 || bottom - top < 0.22) return FULL_PAGE_CROP;
+  if (right - left > 0.94 && bottom - top > 0.94) return FULL_PAGE_CROP;
+
+  return { left, top, right, bottom };
 }
 
 export async function renderPageToCache(ctx, layoutSignature) {
@@ -134,12 +209,25 @@ export async function renderPageToCache(ctx, layoutSignature) {
   const pdf = await loadPdfDocumentForScore(ctx.score);
   const page = await pdf.getPage(ctx.realPage);
   const baseViewport = page.getViewport({ scale: 1 });
+
+  let crop = FULL_PAGE_CROP;
+  if (ctx.score.autoCrop) {
+    crop = state.cropBoxCache.get(cacheKey);
+    if (!crop) {
+      crop = await detectPageContentBounds(page, baseViewport);
+      state.cropBoxCache.set(cacheKey, crop);
+    }
+  }
+
+  const cropW = Math.max(10, (crop.right - crop.left) * baseViewport.width);
+  const cropH = Math.max(10, (crop.bottom - crop.top) * baseViewport.height);
+
   const { innerW, innerH } = getStageInnerDimensions();
   const availW = isSpreadActive() ? Math.max(100, (innerW - 12) / 2) : innerW;
   const availH = innerH;
 
-  const baseFitScale = Math.min(availW / baseViewport.width, availH / baseViewport.height);
-  const widthFitScale = availW / baseViewport.width;
+  const baseFitScale = Math.min(availW / cropW, availH / cropH);
+  const widthFitScale = availW / cropW;
 
   let scale = baseFitScale;
   let zoomRatio = 1.0;
@@ -154,16 +242,23 @@ export async function renderPageToCache(ctx, layoutSignature) {
 
   scale = Math.max(0.1, Math.min(5.0, scale));
 
-  const cssViewport = page.getViewport({ scale });
+  const cssWidth = cropW * scale;
+  const cssHeight = cropH * scale;
   const rawDpr = Math.min(window.devicePixelRatio || 1, 2.5);
   const maxCanvasDim = 2400;
-  const maxCssSide = Math.max(cssViewport.width, cssViewport.height);
+  const maxCssSide = Math.max(cssWidth, cssHeight);
   const safeDpr = maxCssSide * rawDpr > maxCanvasDim ? Math.max(1, maxCanvasDim / maxCssSide) : rawDpr;
-  const renderViewport = page.getViewport({ scale: scale * safeDpr });
+  const totalScale = scale * safeDpr;
+
+  const renderViewport = page.getViewport({
+    scale: totalScale,
+    offsetX: -crop.left * baseViewport.width * totalScale,
+    offsetY: -crop.top * baseViewport.height * totalScale
+  });
 
   const offCanvas = document.createElement('canvas');
-  offCanvas.width = Math.floor(renderViewport.width);
-  offCanvas.height = Math.floor(renderViewport.height);
+  offCanvas.width = Math.max(1, Math.floor(cropW * totalScale));
+  offCanvas.height = Math.max(1, Math.floor(cropH * totalScale));
   const offCtx = offCanvas.getContext('2d', { alpha: false });
   offCtx.fillStyle = '#FFFFFF';
   offCtx.fillRect(0, 0, offCanvas.width, offCanvas.height);
@@ -181,10 +276,11 @@ export async function renderPageToCache(ctx, layoutSignature) {
 
   const entry = {
     canvas: offCanvas,
-    cssWidth: cssViewport.width,
-    cssHeight: cssViewport.height,
+    cssWidth,
+    cssHeight,
     scale,
     zoomRatio,
+    cropBox: crop,
     layoutSignature
   };
   state.pageRenderCache.set(cacheKey, entry);

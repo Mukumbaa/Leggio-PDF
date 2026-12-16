@@ -1,4 +1,4 @@
-import { state } from '../state.js';
+import { FULL_PAGE_CROP, getActiveCropForPage, state, toStoredCropPoint, toVisibleCropPoint } from '../state.js';
 import { showToast } from '../ui.js';
 import {
   escapeHtmlAttr,
@@ -104,17 +104,25 @@ export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
 
       const split = isHalfSplitActive();
       const ctxMain = getCurrentPageContextFn ? getCurrentPageContextFn(split && ny < 0.5 ? 'next-half' : 'left') : null;
+      const crop = ctxMain?.score ? getActiveCropForPage(ctxMain.score, ctxMain.realPage) : FULL_PAGE_CROP;
+      const cw = Math.max(0.05, crop.right - crop.left);
+      const ch = Math.max(0.05, crop.bottom - crop.top);
+      const storedPt = toStoredCropPoint({ x: nx, y: ny }, crop);
+
       const strokesToCheck = split
         ? ny < 0.5
-          ? (state.strokesNextHalf || []).filter((it) => it && it.type === 'jump' && it.y < 0.5)
-          : (state.strokes || []).filter((it) => it && it.type === 'jump' && it.y >= 0.5)
+        ? (state.strokesNextHalf || []).filter((it) => it && it.type === 'jump' && it.y < 0.5)
+        : (state.strokes || []).filter((it) => it && it.type === 'jump' && it.y >= 0.5)
         : (state.strokes || []).filter((it) => it && it.type === 'jump');
 
       for (let i = strokesToCheck.length - 1; i >= 0; i--) {
         const item = strokesToCheck[i];
         const pinKey = ctxMain?.score ? getJumpPinKey(ctxMain.score.id, ctxMain.realPage, item) : null;
         const { hw, hh } = getJumpPinHalfDimensions(item, pinKey);
-        if (Math.abs(nx - item.x) <= hw + 0.015 && Math.abs(ny - item.y) <= hh + 0.012) {
+        if (
+          Math.abs(storedPt.x - item.x) <= (hw + 0.015) * cw &&
+          Math.abs(storedPt.y - item.y) <= (hh + 0.012) * ch
+        ) {
           return executeJumpPinNavigation(item);
         }
       }
@@ -137,12 +145,20 @@ export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
       ) {
         const nx = (clientX - rect.left) / rect.width;
         const ny = (clientY - rect.top) / rect.height;
+        const crop = rightCtx?.score ? getActiveCropForPage(rightCtx.score, rightCtx.realPage) : FULL_PAGE_CROP;
+        const cw = Math.max(0.05, crop.right - crop.left);
+        const ch = Math.max(0.05, crop.bottom - crop.top);
+        const storedPt = toStoredCropPoint({ x: nx, y: ny }, crop);
+
         for (let i = rightStrokes.length - 1; i >= 0; i--) {
           const item = rightStrokes[i];
           if (!item || item.type !== 'jump') continue;
           const pinKey = rightCtx?.score ? getJumpPinKey(rightCtx.score.id, rightCtx.realPage, item) : null;
           const { hw, hh } = getJumpPinHalfDimensions(item, pinKey);
-          if (Math.abs(nx - item.x) <= hw + 0.015 && Math.abs(ny - item.y) <= hh + 0.012) {
+          if (
+            Math.abs(storedPt.x - item.x) <= (hw + 0.015) * cw &&
+            Math.abs(storedPt.y - item.y) <= (hh + 0.012) * ch
+          ) {
             return executeJumpPinNavigation(item);
           }
         }
@@ -192,13 +208,15 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
       .filter((it) => it && it.type === 'jump' && it.y < 0.49)
       .map((pin) => ({
         pin,
-        pinKey: nextCtx?.score ? getJumpPinKey(nextCtx.score.id, nextCtx.realPage, pin) : null
+        pinKey: nextCtx?.score ? getJumpPinKey(nextCtx.score.id, nextCtx.realPage, pin) : null,
+        crop: nextCtx?.score ? getActiveCropForPage(nextCtx.score, nextCtx.realPage) : FULL_PAGE_CROP
       }));
     const bottomPins = (state.strokes || [])
       .filter((it) => it && it.type === 'jump' && it.y >= 0.51)
       .map((pin) => ({
         pin,
-        pinKey: leftCtx?.score ? getJumpPinKey(leftCtx.score.id, leftCtx.realPage, pin) : null
+        pinKey: leftCtx?.score ? getJumpPinKey(leftCtx.score.id, leftCtx.realPage, pin) : null,
+        crop: leftCtx?.score ? getActiveCropForPage(leftCtx.score, leftCtx.realPage) : FULL_PAGE_CROP
       }));
     entries = [...topPins, ...bottomPins];
   } else {
@@ -207,7 +225,8 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
       .filter((it) => it && it.type === 'jump')
       .map((pin) => ({
         pin,
-        pinKey: ctx?.score ? getJumpPinKey(ctx.score.id, ctx.realPage, pin) : null
+        pinKey: ctx?.score ? getJumpPinKey(ctx.score.id, ctx.realPage, pin) : null,
+        crop: ctx?.score ? getActiveCropForPage(ctx.score, ctx.realPage) : FULL_PAGE_CROP
       }));
   }
 
@@ -219,17 +238,18 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
     return;
   }
 
-  const enriched = entries.map(({ pin, pinKey }) => ({
+  const enriched = entries.map(({ pin, pinKey, crop }) => ({
     pin,
     pinKey,
+    visPos: toVisibleCropPoint({ x: pin.x, y: pin.y }, crop),
     status: getJumpPinStatus(pin, pinKey),
     labelText: formatJumpBadgeText(pin, pinKey)
   }));
 
   const sig = enriched
     .map(
-      ({ pin, status, labelText }) =>
-        `${pin.x.toFixed(4)}_${pin.y.toFixed(4)}_${pin.color || ''}_${status.mode}_${labelText}`
+      ({ pin, visPos, status, labelText }) =>
+      `${visPos.x.toFixed(4)}_${visPos.y.toFixed(4)}_${pin.color || ''}_${status.mode}_${labelText}`
     )
     .join('|');
   if (container.dataset.pinsSig === sig) return;
@@ -237,8 +257,8 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
 
   container.innerHTML = enriched
     .map(({ pin, status, labelText }, idx) => {
-      const leftPct = Math.min(96, Math.max(4, pin.x * 100));
-      const topPct = Math.min(97, Math.max(3, pin.y * 100));
+      const leftPct = Math.min(96, Math.max(4, visPos.x * 100));
+      const topPct = Math.min(97, Math.max(3, visPos.y * 100));
       const accent = escapeHtmlAttr(pin.color || '#0A0A0A');
       const label = escapeHtmlAttr(labelText);
       const borderWidth = status.armedNow ? '2px' : '1.5px';

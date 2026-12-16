@@ -87,3 +87,27 @@
 body.stage-mode #stage-next-hint {
   bottom: calc(0.9rem + var(--safe-bottom));
 }
+/* Warm Paper (3 intensity levels) */
+#sheet-wrapper.warm-paper-1 {
+  background-color: #FCF2DE;
+}
+#sheet-wrapper.warm-paper-1 #pdf-canvas,
+#sheet-wrapper.warm-paper-1 #pdf-canvas-right {
+  filter: brightness(0.90) sepia(0.32) contrast(1.04);
+}
+
+#sheet-wrapper.warm-paper-2 {
+  background-color: #F0E0C3;
+}
+#sheet-wrapper.warm-paper-2 #pdf-canvas,
+#sheet-wrapper.warm-paper-2 #pdf-canvas-right {
+  filter: brightness(0.84) sepia(0.55) brightness(0.94) contrast(1.06);
+}
+
+#sheet-wrapper.warm-paper-3 {
+  background-color: #EFD7AC;
+}
+#sheet-wrapper.warm-paper-3 #pdf-canvas,
+#sheet-wrapper.warm-paper-3 #pdf-canvas-right {
+  filter: brightness(0.76) sepia(0.85) brightness(0.92) contrast(1.08);
+}

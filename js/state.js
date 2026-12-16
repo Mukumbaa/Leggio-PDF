@@ -6,6 +6,16 @@ export const isStandalonePWA =
   window.navigator.standalone === true ||
   (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
 
+export const FULL_PAGE_CROP = { left: 0, top: 0, right: 1, bottom: 1 };
+
+function readStoredWarmLevel() {
+  const raw = localStorage.getItem('leggio_warm_paper');
+  if (raw === 'true') return 2;
+  if (raw === 'false' || !raw) return 0;
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) ? Math.min(3, Math.max(0, n)) : 0;
+}
+
 export const state = {
   folders: [],
   scores: [],
@@ -19,6 +29,7 @@ export const state = {
   virtualPages: [],
   pdfCache: new Map(),
   pageRenderCache: new Map(),
+  cropBoxCache: new Map(),
   preloadSessionId: 0,
   pdfDoc: null,
   pageNum: 1,
@@ -52,6 +63,7 @@ export const state = {
 
   localDirHandle: null,
   twoPageMode: localStorage.getItem('leggio_two_page_mode') === 'true',
+  warmPaper: readStoredWarmLevel(),
   halfPageOffset: false,
   strokesNextHalf: [],
   strokesRight: [],
@@ -62,6 +74,35 @@ export const state = {
   jumpPassCounts: new Map(),
   pedalJumpHistory: []
 };
+
+export function getActiveCropForPage(score, realPage) {
+  if (!score || !score.autoCrop) return FULL_PAGE_CROP;
+  return state.cropBoxCache.get(`${score.id}_p${realPage}`) || FULL_PAGE_CROP;
+}
+
+export function toVisibleCropPoint(pt, crop) {
+  if (!crop || (crop.left === 0 && crop.top === 0 && crop.right === 1 && crop.bottom === 1)) {
+    return pt;
+  }
+  const cw = Math.max(0.05, crop.right - crop.left);
+  const ch = Math.max(0.05, crop.bottom - crop.top);
+  return {
+    x: (pt.x - crop.left) / cw,
+    y: (pt.y - crop.top) / ch
+  };
+}
+
+export function toStoredCropPoint(pt, crop) {
+  if (!crop || (crop.left === 0 && crop.top === 0 && crop.right === 1 && crop.bottom === 1)) {
+    return pt;
+  }
+  const cw = Math.max(0.05, crop.right - crop.left);
+  const ch = Math.max(0.05, crop.bottom - crop.top);
+  return {
+    x: Math.min(1, Math.max(0, crop.left + pt.x * cw)),
+    y: Math.min(1, Math.max(0, crop.top + pt.y * ch))
+  };
+}
 
 export function normalizeText(str) {
   return String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
