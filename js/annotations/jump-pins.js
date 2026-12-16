@@ -86,6 +86,10 @@ export function resolveDestinationResolution(pin, sourceScore = null) {
 export function resolveDestinationReaderPage(pin, sourceScore = null) {
   const res = resolveDestinationResolution(pin, sourceScore);
   if (res.found) return res.readerPage;
+  if (state.activeSetlist) {
+    showToast(`Jump p.${res.realTargetPage} non risolto nella setlist`);
+    return state.pageNum || 1;
+  }
   const total = Math.max(1, state.totalPages || 1);
   return Math.min(total, Math.max(1, res.realTargetPage));
 }
