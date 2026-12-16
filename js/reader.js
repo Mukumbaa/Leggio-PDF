@@ -85,8 +85,12 @@ function findArmedPedalJumpHint() {
   }
   for (const { ctx, strokes } of panes) {
     if (!ctx?.score) continue;
-    for (const item of strokes) {
-      if (!item || item.type !== 'jump' || !item.pedalEnabled) continue;
+    const sortedJumps = strokes
+      .filter((it) => it && it.type === 'jump' && it.pedalEnabled)
+      .slice()
+      .sort((a, b) => (a.y || 0) - (b.y || 0) || (a.x || 0) - (b.x || 0));
+
+    for (const item of sortedJumps) {
       const key = getJumpPinKey(ctx.score.id, ctx.realPage, item);
       const status = getJumpPinStatus(item, key);
       if (status.armedNow) return item;
@@ -497,20 +501,27 @@ function tryHandlePedalJumpOnExit(fromPedal) {
   const increments = [];
   let triggeredPin = null;
 
-  for (const { ctx, strokes } of panes) {
+  outer: for (const { ctx, strokes } of panes) {
     if (!ctx?.score) continue;
-    for (const item of strokes) {
-      if (!item || item.type !== 'jump' || !item.pedalEnabled) continue;
+    const sortedJumps = strokes
+      .filter((it) => it && it.type === 'jump' && it.pedalEnabled)
+      .slice()
+      .sort((a, b) => (a.y || 0) - (b.y || 0) || (a.x || 0) - (b.x || 0));
+
+    for (const item of sortedJumps) {
       const key = getJumpPinKey(ctx.score.id, ctx.realPage, item);
       const prevCount = state.jumpPassCounts.get(key) || 0;
-      const nextCount = prevCount + 1;
       const targetPass = item.pedalOnPass === undefined ? 1 : Number(item.pedalOnPass);
 
+      if (targetPass > 0 && prevCount >= targetPass) continue;
+
+      const nextCount = prevCount + 1;
       increments.push([key, prevCount]);
       state.jumpPassCounts.set(key, nextCount);
 
-      if (!triggeredPin && (targetPass === 0 || nextCount === targetPass)) {
+      if (targetPass === 0 || nextCount === targetPass) {
         triggeredPin = item;
+        break outer;
       }
     }
   }
