@@ -1,6 +1,6 @@
 import { initDB } from './db.js';
 import { applyTheme, showToast, initUI } from './ui.js';
-import { initBackup } from './backup.js';
+import { initBackup, syncCloudGistOnStartup } from './backup.js';
 import { syncDrawCanvasTouchPolicy, initAnnotations } from './annotations.js';
 import { focusReaderPedalInput, initPedal } from './pedal.js';
 import { getCurrentPageContext, nextPage, prevPage, setStageMode, initReader } from './reader.js';
@@ -77,8 +77,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     await initDB();
     await refreshLibraryData();
+    await syncCloudGistOnStartup();
   } catch (err) {
     console.error('Errore inizializzazione Leggio PDF:', err);
     showToast('Errore di inizializzazione archivio locale');
   }
+
 });

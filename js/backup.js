@@ -2,8 +2,274 @@ import { state, isIPadOS, normalizeText, triggerBinaryDownload } from './state.j
 import { dbPut, dbGetAll } from './db.js';
 import { markBackupDirty, openModal, showToast } from './ui.js';
 
+const GIST_TOKEN_KEY = 'leggio_gist_token';
+const GIST_ID_KEY = 'leggio_gist_id';
+const GIST_FILENAME = 'leggio-db.json';
+const GIST_DESC = 'Leggio PDF Sync Database';
+const CLOUD_DIRTY_KEY = 'leggio_cloud_dirty';
+const CLOUD_LAST_SYNC_KEY = 'leggio_last_cloud_sync_at';
+
 let refreshLibraryDataFn = null;
 let ensureFolderByNameFn = null;
+let cloudPushTimer = null;
+let cloudSyncInFlight = false;
+
+function getGistConfig() {
+  return {
+    token: (localStorage.getItem(GIST_TOKEN_KEY) || '').trim(),
+    gistId: (localStorage.getItem(GIST_ID_KEY) || '').trim()
+  };
+}
+
+function isCloudDirty() {
+  return localStorage.getItem(CLOUD_DIRTY_KEY) === '1';
+}
+
+function setCloudDirty(dirty) {
+  try {
+    if (dirty) localStorage.setItem(CLOUD_DIRTY_KEY, '1');
+    else localStorage.removeItem(CLOUD_DIRTY_KEY);
+  } catch (e) {}
+}
+
+function updateGistModalUI(overrideStatus = null) {
+  const { token, gistId } = getGistConfig();
+  const tokenInput = document.getElementById('gist-token-input');
+  const idInput = document.getElementById('gist-id-input');
+  const statusEl = document.getElementById('gist-status-text');
+  const btnSync = document.getElementById('btn-gist-sync-now');
+  const btnDisconnect = document.getElementById('btn-gist-disconnect');
+
+  if (tokenInput && document.activeElement !== tokenInput) tokenInput.value = token;
+  if (idInput && document.activeElement !== idInput) idInput.value = gistId;
+  if (btnSync) btnSync.style.display = token ? 'inline-flex' : 'none';
+  if (btnDisconnect) btnDisconnect.style.display = token ? 'inline-flex' : 'none';
+
+  if (statusEl) {
+    if (overrideStatus) {
+      statusEl.textContent = overrideStatus;
+    } else if (!token) {
+      statusEl.textContent = 'Not connected • Saves locally offline and syncs automatically when online';
+    } else if (!navigator.onLine) {
+      statusEl.textContent = isCloudDirty()
+        ? 'Offline • Pending changes queued for automatic upload'
+        : 'Offline • Connected (will check for updates when online)';
+    } else if (isCloudDirty()) {
+      statusEl.textContent = 'Connected • Syncing pending changes...';
+    } else {
+      const lastTs = Number(localStorage.getItem(CLOUD_LAST_SYNC_KEY) || 0);
+      const when = lastTs ? new Date(lastTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'ready';
+      statusEl.textContent = `Connected${gistId ? ` (${gistId.slice(0, 8)}…)` : ''} • Last sync: ${when}`;
+    }
+  }
+}
+
+async function gistRequest(path, token, options = {}) {
+  const res = await fetch(`https://api.github.com${path}`, {
+    ...options,
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {})
+    }
+  });
+  if (!res.ok) {
+    const err = new Error(`GitHub API ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+async function findExistingLeggioGist(token) {
+  const list = await gistRequest('/gists?per_page=50', token);
+  if (!Array.isArray(list)) return null;
+  const match = list.find(
+    (g) => g && g.files && g.files[GIST_FILENAME] && (g.description === GIST_DESC || !g.public)
+  );
+  return match ? match.id : null;
+}
+
+export async function pushToCloudGist({ silent = true } = {}) {
+  const { token } = getGistConfig();
+  let { gistId } = getGistConfig();
+  if (!token) return false;
+
+  if (!navigator.onLine) {
+    setCloudDirty(true);
+    updateGistModalUI();
+    return false;
+  }
+
+  if (cloudSyncInFlight) return false;
+  cloudSyncInFlight = true;
+  updateGistModalUI('Uploading leggio-db.json to GitHub Gist...');
+
+  try {
+    const payload = await buildLightweightDbObject();
+    const content = JSON.stringify(payload, null, 2);
+
+    if (!gistId) {
+      gistId = await findExistingLeggioGist(token);
+      if (gistId) localStorage.setItem(GIST_ID_KEY, gistId);
+    }
+
+    let result;
+    if (gistId) {
+      try {
+        result = await gistRequest(`/gists/${gistId}`, token, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            description: GIST_DESC,
+            files: { [GIST_FILENAME]: { content } }
+          })
+        });
+      } catch (patchErr) {
+        if (patchErr.status === 404) {
+          localStorage.removeItem(GIST_ID_KEY);
+          gistId = null;
+        } else {
+          throw patchErr;
+        }
+      }
+    }
+
+    if (!gistId) {
+      result = await gistRequest('/gists', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          description: GIST_DESC,
+          public: false,
+          files: { [GIST_FILENAME]: { content } }
+        })
+      });
+      if (result && result.id) {
+        localStorage.setItem(GIST_ID_KEY, result.id);
+      }
+    }
+
+    setCloudDirty(false);
+    localStorage.setItem(CLOUD_LAST_SYNC_KEY, String(Date.parse(payload.exportedAt) || Date.now()));
+    markBackupDirty(false);
+    updateGistModalUI();
+    if (!silent) showToast('Synced to GitHub Gist');
+    return true;
+  } catch (err) {
+    setCloudDirty(true);
+    markBackupDirty(true);
+    const msg =
+      err && (err.status === 401 || err.status === 403)
+        ? 'Invalid GitHub token or missing "gist" permission'
+        : 'Offline or network error — changes kept safely in queue';
+    updateGistModalUI(msg);
+    if (!silent) showToast(msg);
+    return false;
+  } finally {
+    cloudSyncInFlight = false;
+  }
+}
+
+export async function pullFromCloudGistIfNewer({ silent = true, force = false } = {}) {
+  const { token } = getGistConfig();
+  let { gistId } = getGistConfig();
+  if (!token || !navigator.onLine) return false;
+
+  if (isCloudDirty() && !force) {
+    return pushToCloudGist({ silent });
+  }
+
+  if (cloudSyncInFlight) return false;
+  cloudSyncInFlight = true;
+  updateGistModalUI('Checking GitHub Gist for updates...');
+
+  try {
+    if (!gistId) {
+      gistId = await findExistingLeggioGist(token);
+      if (!gistId) {
+        cloudSyncInFlight = false;
+        return pushToCloudGist({ silent });
+      }
+      localStorage.setItem(GIST_ID_KEY, gistId);
+    }
+
+    const gist = await gistRequest(`/gists/${gistId}`, token);
+    const fileEntry = gist && gist.files && gist.files[GIST_FILENAME];
+    if (!fileEntry) {
+      updateGistModalUI();
+      return false;
+    }
+
+    let rawJson = fileEntry.content;
+    if (fileEntry.truncated && fileEntry.raw_url) {
+      const rawRes = await fetch(fileEntry.raw_url);
+      if (rawRes.ok) rawJson = await rawRes.text();
+    }
+
+    const remotePayload = JSON.parse(rawJson);
+    if (!remotePayload || remotePayload.app !== 'LeggioPDF') {
+      updateGistModalUI();
+      return false;
+    }
+
+    const remoteTs = Date.parse(remotePayload.exportedAt) || 0;
+    const localSyncTs = Number(localStorage.getItem(CLOUD_LAST_SYNC_KEY) || 0);
+
+    if (force || remoteTs > localSyncTs + 1000) {
+      const stats = await applyLightweightDbPayload(remotePayload);
+      localStorage.setItem(CLOUD_LAST_SYNC_KEY, String(remoteTs || Date.now()));
+      setCloudDirty(false);
+      markBackupDirty(false);
+      if (refreshLibraryDataFn) await refreshLibraryDataFn();
+      updateGistModalUI();
+      if (!silent) {
+        showToast(`Cloud sync complete (${stats.matchedScores} scores updated)`);
+      } else if (stats.matchedScores > 0) {
+        showToast('Library synced from GitHub Gist');
+      }
+      return true;
+    }
+
+    updateGistModalUI();
+    if (!silent) showToast('Already up to date with GitHub Gist');
+    return false;
+  } catch (err) {
+    const msg =
+      err && (err.status === 401 || err.status === 403)
+        ? 'Invalid GitHub token or missing "gist" permission'
+        : 'Unable to reach GitHub Gist right now';
+    updateGistModalUI(msg);
+    if (!silent) showToast(msg);
+    return false;
+  } finally {
+    cloudSyncInFlight = false;
+  }
+}
+
+export async function syncCloudGistOnStartup() {
+  const { token } = getGistConfig();
+  if (!token || !navigator.onLine) return;
+  if (isCloudDirty()) {
+    await pushToCloudGist({ silent: true });
+  } else {
+    await pullFromCloudGistIfNewer({ silent: true, force: false });
+  }
+}
+
+function scheduleCloudGistPush(delayMs = 2500) {
+  const { token } = getGistConfig();
+  if (!token) return;
+  setCloudDirty(true);
+  clearTimeout(cloudPushTimer);
+  if (!navigator.onLine) {
+    updateGistModalUI();
+    return;
+  }
+  cloudPushTimer = setTimeout(() => {
+    pushToCloudGist({ silent: true });
+  }, delayMs);
+}
 
 export async function computePdfFingerprint(arrayBuffer) {
   if (!arrayBuffer) return null;
@@ -83,7 +349,7 @@ export async function buildLightweightDbObject() {
       bookmarkLabels: s.bookmarkLabels || {},
       autoCrop: !!s.autoCrop,
       cropActive: s.cropActive !== undefined ? !!s.cropActive : !!s.autoCrop,
-      manualCrops: s.manualCrops && Object.keys(s.manualCrops).length ? s.manualCrops : undefined,
+      manualCrops: s.manualCrops && Object.keys(s.manualCrops).length ? s.manualCrops : undefined
     })),
     annotations: allAnnotations.map((a) => ({
       ...a,
@@ -217,22 +483,80 @@ export async function applyLightweightDbPayload(payload, onProgress) {
 }
 
 export async function autoSyncDirectoryIfConnected() {
-  if (!state.localDirHandle) return;
-  try {
-    const fileHandle = await state.localDirHandle.getFileHandle('leggio-db.json', { create: true });
-    const writable = await fileHandle.createWritable();
-    await writable.write(JSON.stringify(await buildLightweightDbObject(), null, 2));
-    await writable.close();
+  let localSynced = false;
+  if (state.localDirHandle) {
+    try {
+      const fileHandle = await state.localDirHandle.getFileHandle('leggio-db.json', { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(JSON.stringify(await buildLightweightDbObject(), null, 2));
+      await writable.close();
+      localSynced = true;
+    } catch (err) {}
+  }
+
+  const { token } = getGistConfig();
+  if (token) {
+    scheduleCloudGistPush(2500);
+  } else if (localSynced) {
     markBackupDirty(false);
-  } catch (err) {}
+  }
 }
 
 export function initBackup({ refreshLibraryData, ensureFolderByName }) {
   refreshLibraryDataFn = refreshLibraryData;
   ensureFolderByNameFn = ensureFolderByName;
 
+  window.addEventListener('online', () => {
+    updateGistModalUI();
+    if (isCloudDirty()) {
+      pushToCloudGist({ silent: true });
+    }
+  });
+  window.addEventListener('offline', () => updateGistModalUI());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && navigator.onLine && isCloudDirty()) {
+      pushToCloudGist({ silent: true });
+    }
+  });
+
+  document.getElementById('btn-gist-connect')?.addEventListener('click', async () => {
+    const token = (document.getElementById('gist-token-input')?.value || '').trim();
+    const gistId = (document.getElementById('gist-id-input')?.value || '').trim();
+    if (!token) {
+      showToast('Paste your GitHub Personal Access Token first');
+      return;
+    }
+    localStorage.setItem(GIST_TOKEN_KEY, token);
+    if (gistId) localStorage.setItem(GIST_ID_KEY, gistId);
+    else localStorage.removeItem(GIST_ID_KEY);
+
+    if (state.scores.length === 0 && !isCloudDirty()) {
+      await pullFromCloudGistIfNewer({ silent: false, force: true });
+    } else {
+      await pushToCloudGist({ silent: false });
+    }
+  });
+
+  document.getElementById('btn-gist-sync-now')?.addEventListener('click', async () => {
+    if (isCloudDirty()) {
+      await pushToCloudGist({ silent: false });
+    } else {
+      await pullFromCloudGistIfNewer({ silent: false, force: true });
+    }
+  });
+
+  document.getElementById('btn-gist-disconnect')?.addEventListener('click', () => {
+    clearTimeout(cloudPushTimer);
+    localStorage.removeItem(GIST_TOKEN_KEY);
+    localStorage.removeItem(GIST_ID_KEY);
+    setCloudDirty(false);
+    updateGistModalUI('Disconnected from GitHub Gist');
+    showToast('GitHub Gist disconnected');
+  });
+
   document.getElementById('btn-open-backup-modal').addEventListener('click', () => {
     document.getElementById('backup-status-msg').textContent = '';
+    updateGistModalUI();
     const connectBtn = document.getElementById('btn-connect-local-dir');
     const ipadNotice = document.getElementById('ipados-autosync-notice');
     const exportTitle = document.getElementById('export-notes-title');
@@ -392,6 +716,7 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
         }
       }
       markBackupDirty(false);
+      if (getGistConfig().token) scheduleCloudGistPush(500);
     } catch (err) {
       statusEl.textContent = 'Invalid or corrupted backup file.';
     }

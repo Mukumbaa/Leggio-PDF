@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'leggio-pdf-v20';
+const CACHE_VERSION = 'leggio-pdf-v22';
 const LOCAL_CACHE = `${CACHE_VERSION}-local`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;
 
@@ -204,6 +204,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (!url.protocol.startsWith('http')) return;
+  if (url.hostname === 'api.github.com') return;
 
   if (url.origin === self.location.origin) {
     event.respondWith(handleLocalRequest(request));

@@ -535,15 +535,36 @@
     </div>
   </div>
 
-  <div id="modal-backup" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-lg rounded-2xl border p-5 shadow-2xl mono-surface">
+  <div id="modal-backup" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border p-5 shadow-2xl mono-surface">
     <div class="flex items-center justify-between mb-3">
       <h3 class="text-base font-bold">Database, Sync &amp; Backup</h3>
       <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold">Close</button>
     </div>
+
+    <!-- Cloud Auto-Sync (GitHub Gist - Offline First) -->
+    <div class="p-3.5 rounded-xl border mb-3 space-y-2.5" style="border-color: var(--border-line); background-color: var(--bg-subtle);">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-bold">Cloud Auto-Sync (Private GitHub Gist)</div>
+          <div id="gist-status-text" class="text-[11px] mt-0.5" style="color: var(--text-muted)">Not connected • Saves locally offline and syncs automatically when online</div>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+        <input type="password" id="gist-token-input" placeholder="GitHub Token (gist scope)" autocomplete="off" class="sm:col-span-7 px-2.5 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);" />
+        <input type="text" id="gist-id-input" placeholder="Gist ID (auto if empty)" autocomplete="off" class="sm:col-span-5 px-2.5 py-2 rounded-lg text-xs font-mono border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);" />
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" id="btn-gist-connect" class="mono-btn-solid px-3 py-1.5 rounded-lg text-xs font-semibold">Connect &amp; Sync</button>
+        <button type="button" id="btn-gist-sync-now" style="display: none;" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-semibold">Sync Now</button>
+        <button type="button" id="btn-gist-disconnect" style="display: none;" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-semibold">Disconnect</button>
+      </div>
+    </div>
+
     <div id="ipados-autosync-notice" style="display: none; border-color: var(--border-line); color: var(--text-secondary);" class="p-3 rounded-xl border mb-3 text-xs leading-relaxed">
       <div class="font-bold mb-0.5" style="color: var(--text-primary)">iPadOS Safari / Web App:</div>
       Use <strong>Save leggio-db.json to Folder</strong> and choose your iCloud Drive / On My iPad folder where the PDFs are stored. When you import that folder again, notes and setlists will re-link automatically.
     </div>
+
     <div class="space-y-2.5">
       <button type="button" id="btn-connect-local-dir" class="w-full mono-btn p-3 rounded-xl text-left flex items-center justify-between gap-3">
         <div>
