@@ -293,6 +293,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
   const confirmBtn = document.getElementById('btn-jump-pin-confirm');
 
   let selectedPedalPass = 1;
+  let selectedPedalTimes = 1;
 
   function syncPedalPassUI() {
     if (pedalPassWrap) {
@@ -303,12 +304,23 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
       btn.classList.toggle('mono-btn-solid', active);
       btn.classList.toggle('mono-btn', !active);
     });
+    document.querySelectorAll('.jump-times-btn').forEach((btn) => {
+      const active = Number(btn.dataset.jumpTimes) === selectedPedalTimes;
+      btn.classList.toggle('mono-btn-solid', active);
+      btn.classList.toggle('mono-btn', !active);
+    });
   }
 
   pedalCheckbox?.addEventListener('change', syncPedalPassUI);
   document.querySelectorAll('.jump-pass-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       selectedPedalPass = Number(btn.dataset.jumpPass);
+      syncPedalPassUI();
+    });
+  });
+  document.querySelectorAll('.jump-times-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedPedalTimes = Number(btn.dataset.jumpTimes);
       syncPedalPassUI();
     });
   });
@@ -406,7 +418,14 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
       jumpPageInput.value = existing.targetPage || 1;
       jumpLabelInput.value = existing.text || '';
       if (pedalCheckbox) pedalCheckbox.checked = !!existing.pedalEnabled;
-      selectedPedalPass = existing.pedalOnPass === undefined ? 1 : Number(existing.pedalOnPass);
+      const rawPass = existing.pedalOnPass === undefined ? 1 : Number(existing.pedalOnPass);
+      selectedPedalPass = rawPass === 0 ? 1 : Math.max(1, rawPass);
+      selectedPedalTimes =
+        rawPass === 0
+          ? 0
+          : existing.pedalMaxTriggers === undefined
+            ? 1
+            : Math.max(0, Number(existing.pedalMaxTriggers));
       if (confirmBtn) confirmBtn.textContent = 'Save Changes';
     } else {
       const defaultTarget = state.pageNum > 1 ? 1 : Math.min(total, 2);
@@ -414,6 +433,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
       jumpLabelInput.value = 'D.S.';
       if (pedalCheckbox) pedalCheckbox.checked = false;
       selectedPedalPass = 1;
+      selectedPedalTimes = 1;
       if (confirmBtn) confirmBtn.textContent = 'Place Jump Button';
     }
 
@@ -452,6 +472,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
     const label = String(jumpLabelInput.value || '').trim();
     const pedalEnabled = !!(pedalCheckbox && pedalCheckbox.checked);
     const pedalOnPass = pedalEnabled ? selectedPedalPass : 1;
+    const pedalMaxTriggers = pedalEnabled ? selectedPedalTimes : 1;
 
     const strokesArr = getStrokesForPane(pane);
     if (editIndex >= 0 && strokesArr[editIndex]) {
@@ -460,6 +481,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
       item.text = label;
       item.pedalEnabled = pedalEnabled;
       item.pedalOnPass = pedalOnPass;
+      item.pedalMaxTriggers = pedalMaxTriggers;
       if (!item.id) {
         item.id = 'jp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       }
@@ -475,7 +497,8 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
         text: label,
         color: state.strokeColor,
         pedalEnabled,
-        pedalOnPass
+        pedalOnPass,
+        pedalMaxTriggers
       });
       setRedoForPane(pane, []);
       state.activePane = pane;

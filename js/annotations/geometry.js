@@ -76,21 +76,78 @@ export function getJumpPinKey(scoreId, realPage, item) {
 
 export function getJumpPinStatus(item, pinKey) {
   if (!item || !item.pedalEnabled || !state.pedalJumpsEnabled) {
-    return { mode: 'manual', armedNow: false, usedUp: false, targetPass: 1, usedCount: 0 };
+    return {
+      mode: 'manual',
+      armedNow: false,
+      usedUp: false,
+      startPass: 1,
+      maxTriggers: 1,
+      endPass: 1,
+      usedCount: 0,
+      nextStep: 0
+    };
   }
-  const targetPass = item.pedalOnPass === undefined ? 1 : Number(item.pedalOnPass);
+
+  const rawPass = item.pedalOnPass === undefined ? 1 : Number(item.pedalOnPass);
+  const startPass = rawPass === 0 ? 1 : Math.max(1, rawPass);
+  const maxTriggers =
+    rawPass === 0
+      ? 0
+      : item.pedalMaxTriggers === undefined
+        ? 1
+        : Math.max(0, Number(item.pedalMaxTriggers));
+  const endPass = maxTriggers === 0 ? Infinity : startPass + maxTriggers - 1;
   const usedCount = (pinKey && state.jumpPassCounts && state.jumpPassCounts.get(pinKey)) || 0;
 
-  if (targetPass === 0) {
-    return { mode: 'always', armedNow: true, usedUp: false, targetPass: 0, usedCount };
+  if (usedCount >= endPass) {
+    return {
+      mode: 'done',
+      armedNow: false,
+      usedUp: true,
+      startPass,
+      maxTriggers,
+      endPass,
+      usedCount,
+      nextStep: maxTriggers
+    };
   }
-  if (usedCount >= targetPass) {
-    return { mode: 'done', armedNow: false, usedUp: true, targetPass, usedCount };
+
+  if (usedCount + 1 >= startPass) {
+    if (maxTriggers === 0) {
+      return {
+        mode: 'always',
+        armedNow: true,
+        usedUp: false,
+        startPass,
+        maxTriggers: 0,
+        endPass: Infinity,
+        usedCount,
+        nextStep: 0
+      };
+    }
+    const nextStep = usedCount - startPass + 2;
+    return {
+      mode: 'armed',
+      armedNow: true,
+      usedUp: false,
+      startPass,
+      maxTriggers,
+      endPass,
+      usedCount,
+      nextStep
+    };
   }
-  if (usedCount + 1 === targetPass) {
-    return { mode: 'armed', armedNow: true, usedUp: false, targetPass, usedCount };
-  }
-  return { mode: 'waiting', armedNow: false, usedUp: false, targetPass, usedCount };
+
+  return {
+    mode: 'waiting',
+    armedNow: false,
+    usedUp: false,
+    startPass,
+    maxTriggers,
+    endPass,
+    usedCount,
+    nextStep: 0
+  };
 }
 
 export function formatJumpBadgeText(item, pinKey = null) {
@@ -99,9 +156,17 @@ export function formatJumpBadgeText(item, pinKey = null) {
   const base = lbl ? `${lbl} · p.${pg}` : `p.${pg}`;
   const status = getJumpPinStatus(item, pinKey);
 
-  if (status.mode === 'armed') return `↷ ${base} · Pedale`;
+  if (status.mode === 'armed') {
+    return status.maxTriggers > 1
+      ? `↷ ${base} · Pedale ${status.nextStep}/${status.maxTriggers}`
+      : `↷ ${base} · Pedale`;
+  }
   if (status.mode === 'always') return `↷ ${base} · ∞`;
-  if (status.mode === 'waiting') return `↷ ${base} (#${status.targetPass})`;
+  if (status.mode === 'waiting') {
+    return status.maxTriggers > 1
+      ? `↷ ${base} (#${status.startPass} ×${status.maxTriggers})`
+      : `↷ ${base} (#${status.startPass})`;
+  }
   if (status.mode === 'done') return `✓ ${base}`;
   return `↷ ${base}`;
 }

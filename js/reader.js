@@ -93,7 +93,7 @@ function findArmedPedalJumpHint() {
     for (const item of sortedJumps) {
       const key = getJumpPinKey(ctx.score.id, ctx.realPage, item);
       const status = getJumpPinStatus(item, key);
-      if (status.armedNow) return item;
+      if (status.armedNow) return { item, status };
     }
   }
   return null;
@@ -104,13 +104,20 @@ function updateStageNextHint() {
   if (!hintEl) return;
 
   const parts = [];
-  const armedJump = findArmedPedalJumpHint();
-  if (!armedJump && isHalfPageModeEnabled() && !state.halfPageOffset && state.pageNum < state.totalPages) {
+  const armed = findArmedPedalJumpHint();
+  if (!armed && isHalfPageModeEnabled() && !state.halfPageOffset && state.pageNum < state.totalPages) {
     parts.push('½P');
   }
-  if (armedJump) {
-    const lbl = armedJump.text ? `${armedJump.text} · ` : '';
-    parts.push(`↷ ${lbl}p.${armedJump.targetPage}`);
+  if (armed) {
+    const { item, status } = armed;
+    const lbl = item.text ? `${item.text} · ` : '';
+    const suffix =
+      status.maxTriggers === 0
+        ? ' (∞)'
+        : status.maxTriggers > 1
+          ? ` (${status.nextStep}/${status.maxTriggers})`
+          : '';
+    parts.push(`↷ ${lbl}p.${item.targetPage}${suffix}`);
   }
 
   if (parts.length > 0) {
@@ -510,16 +517,14 @@ function tryHandlePedalJumpOnExit(fromPedal) {
 
     for (const item of sortedJumps) {
       const key = getJumpPinKey(ctx.score.id, ctx.realPage, item);
-      const prevCount = state.jumpPassCounts.get(key) || 0;
-      const targetPass = item.pedalOnPass === undefined ? 1 : Number(item.pedalOnPass);
+      const status = getJumpPinStatus(item, key);
+      if (status.usedUp) continue;
 
-      if (targetPass > 0 && prevCount >= targetPass) continue;
-
-      const nextCount = prevCount + 1;
-      increments.push([key, prevCount]);
+      const nextCount = status.usedCount + 1;
+      increments.push([key, status.usedCount]);
       state.jumpPassCounts.set(key, nextCount);
 
-      if (targetPass === 0 || nextCount === targetPass) {
+      if (nextCount >= status.startPass && (status.maxTriggers === 0 || nextCount <= status.endPass)) {
         triggeredPin = item;
         break outer;
       }

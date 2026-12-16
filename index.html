@@ -450,13 +450,23 @@
         <input type="checkbox" id="jump-pedal-enabled" class="w-4 h-4 accent-neutral-900 dark:accent-neutral-100 rounded" />
         <span>Trigger with Pedal (Next) when leaving this page</span>
       </label>
-      <div id="jump-pedal-pass-wrap" style="display: none;" class="flex items-center justify-between gap-2 pl-6">
-        <span class="text-[11px]" style="color: var(--text-muted)">Trigger on pass:</span>
-        <div class="flex items-center gap-1">
-          <button type="button" data-jump-pass="1" class="jump-pass-btn mono-btn-solid px-2.5 py-1 rounded text-[11px] font-bold">1st</button>
-          <button type="button" data-jump-pass="2" class="jump-pass-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">2nd</button>
-          <button type="button" data-jump-pass="3" class="jump-pass-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">3rd</button>
-          <button type="button" data-jump-pass="0" class="jump-pass-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">Always</button>
+      <div id="jump-pedal-pass-wrap" style="display: none;" class="flex-col gap-2 pl-6">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px]" style="color: var(--text-muted)">Start on pass:</span>
+          <div class="flex items-center gap-1">
+            <button type="button" data-jump-pass="1" class="jump-pass-btn mono-btn-solid px-2.5 py-1 rounded text-[11px] font-bold">1st</button>
+            <button type="button" data-jump-pass="2" class="jump-pass-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">2nd</button>
+            <button type="button" data-jump-pass="3" class="jump-pass-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">3rd</button>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px]" style="color: var(--text-muted)">How many times:</span>
+          <div class="flex items-center gap-1">
+            <button type="button" data-jump-times="1" class="jump-times-btn mono-btn-solid px-2.5 py-1 rounded text-[11px] font-bold">1x</button>
+            <button type="button" data-jump-times="2" class="jump-times-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">2x</button>
+            <button type="button" data-jump-times="3" class="jump-times-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">3x</button>
+            <button type="button" data-jump-times="0" class="jump-times-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">Always</button>
+          </div>
         </div>
       </div>
     </div>
