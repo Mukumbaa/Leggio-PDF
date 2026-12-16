@@ -4,7 +4,7 @@ import { markBackupDirty, showToast, refreshIosStatusBarStrip } from './ui.js';
 import { autoSyncDirectoryIfConnected } from './backup.js';
 import { redrawAnnotations, hideSelectionFloatingBar } from './annotations.js';
 import { getJumpPinKey, getJumpPinStatus, getStrokesForPane } from './annotations/geometry.js';
-import { executeJumpPinNavigation, hideJumpReturnBadge, resolveDestinationReaderPage } from './annotations/jump-pins.js';
+import { executeJumpPinNavigation, hideJumpReturnBadge, resolveDestinationReaderPage, resolveDestinationResolution } from './annotations/jump-pins.js';
 import { focusReaderPedalInput, triggerPedalBadge } from './pedal.js';
 import {
   clearPageRenderCache,
@@ -127,7 +127,7 @@ function findArmedPedalJumpHint() {
     for (const item of sortedJumps) {
       const key = getJumpPinKey(ctx.score.id, ctx.realPage, item);
       const status = getJumpPinStatus(item, key);
-      if (status.armedNow) return { item, status };
+      if (status.armedNow) return { item, status, score: ctx.score };
     }
   }
   return null;
@@ -143,15 +143,20 @@ function updateStageNextHint() {
     parts.push('½P');
   }
   if (armed) {
-    const { item, status } = armed;
+    const { item, status, score } = armed;
+    const res = resolveDestinationResolution(item, score);
     const lbl = item.text ? `${item.text} · ` : '';
+    const targetLabel =
+      state.activeSetlist && res.found && res.readerPage !== item.targetPage
+        ? `p.${item.targetPage} (sl p.${res.readerPage})`
+        : `p.${item.targetPage}`;
     const suffix =
       status.maxTriggers === 0
       ? ' (∞)'
       : status.maxTriggers > 1
       ? ` (${status.nextStep}/${status.maxTriggers})`
       : '';
-    parts.push(`↷ ${lbl}p.${item.targetPage}${suffix}`);
+    parts.push(`↷ ${lbl}${targetLabel}${suffix}`);
   }
 
   if (parts.length > 0) {
@@ -544,6 +549,7 @@ function tryHandlePedalJumpOnExit(fromPedal) {
 
   const increments = [];
   let triggeredPin = null;
+  let triggeredScore = null;
 
   outer: for (const { ctx, strokes } of panes) {
     if (!ctx?.score) continue;
@@ -563,6 +569,7 @@ function tryHandlePedalJumpOnExit(fromPedal) {
 
       if (nextCount >= status.startPass && (status.maxTriggers === 0 || nextCount <= status.endPass)) {
         triggeredPin = item;
+        triggeredScore = ctx.score;
         break outer;
       }
     }
@@ -573,9 +580,20 @@ function tryHandlePedalJumpOnExit(fromPedal) {
     return false;
   }
 
+  const resolution = resolveDestinationResolution(triggeredPin, triggeredScore);
+  if (!resolution.found) {
+    for (const [key, prevCount] of increments) {
+      if (prevCount <= 0) state.jumpPassCounts.delete(key);
+      else state.jumpPassCounts.set(key, prevCount);
+    }
+    syncPedalJumpToggleUI();
+    showToast(`Jump target p.${resolution.realTargetPage} is not included in this setlist`);
+    return true;
+  }
+
   const originPage = state.pageNum;
   const originHalf = state.halfPageOffset;
-  const destinationPage = resolveDestinationReaderPage(triggeredPin);
+  const destinationPage = resolution.readerPage;
 
   state.pedalJumpHistory.push({
     fromPage: originPage,
@@ -585,9 +603,13 @@ function tryHandlePedalJumpOnExit(fromPedal) {
     label: triggeredPin.text || ''
   });
 
-  executeJumpPinNavigation(triggeredPin, { silentToast: fromPedal });
+  executeJumpPinNavigation(triggeredPin, { silentToast: fromPedal, sourceScore: triggeredScore });
   if (fromPedal) {
-    const lbl = triggeredPin.text ? `${triggeredPin.text} → p.${destinationPage}` : `Jump → p.${destinationPage}`;
+    const destText =
+      state.activeSetlist && destinationPage !== resolution.realTargetPage
+        ? `p.${resolution.realTargetPage} (setlist p.${destinationPage})`
+        : `p.${destinationPage}`;
+    const lbl = triggeredPin.text ? `${triggeredPin.text} → ${destText}` : `Jump → ${destText}`;
     triggerPedalBadge(`Pedal Jump: ${lbl}`);
   }
   syncPedalJumpToggleUI();

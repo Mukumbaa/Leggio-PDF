@@ -41,32 +41,80 @@ export function showJumpReturnBadge(originPage) {
   }, 6000);
 }
 
-export function resolveDestinationReaderPage(pin) {
-  let destinationPage = parseInt(pin.targetPage, 10) || 1;
-  if (state.activeSetlist && pin.targetScoreId && Array.isArray(state.virtualPages)) {
-    const vIdx = state.virtualPages.findIndex(
-      (vp) => vp.scoreId === pin.targetScoreId && vp.realPage === destinationPage
+export function resolveDestinationResolution(pin, sourceScore = null) {
+  const realTargetPage = parseInt(pin?.targetPage, 10) || 1;
+  const fallbackCtx = getCurrentPageContextFn ? getCurrentPageContextFn('left') : null;
+  const scoreId = (sourceScore && sourceScore.id) || pin?.targetScoreId || fallbackCtx?.score?.id || null;
+
+  if (state.activeSetlist && Array.isArray(state.virtualPages) && state.virtualPages.length > 0 && scoreId) {
+    const currentIdx = Math.min(Math.max(0, (state.pageNum || 1) - 1), state.virtualPages.length - 1);
+
+    // 1. Search within the current contiguous excerpt of this score first
+    let blockStart = currentIdx;
+    while (blockStart > 0 && state.virtualPages[blockStart - 1]?.scoreId === scoreId) {
+      blockStart--;
+    }
+    let blockEnd = currentIdx;
+    while (blockEnd < state.virtualPages.length - 1 && state.virtualPages[blockEnd + 1]?.scoreId === scoreId) {
+      blockEnd++;
+    }
+    for (let i = blockStart; i <= blockEnd; i++) {
+      if (state.virtualPages[i].realPage === realTargetPage) {
+        return { found: true, readerPage: i + 1, realTargetPage };
+      }
+    }
+
+    // 2. Fallback: search anywhere else in the setlist for the same score + realPage
+    const anyIdx = state.virtualPages.findIndex(
+      (vp) => vp.scoreId === scoreId && vp.realPage === realTargetPage
     );
-    if (vIdx >= 0) destinationPage = vIdx + 1;
+    if (anyIdx >= 0) {
+      return { found: true, readerPage: anyIdx + 1, realTargetPage };
+    }
+
+    return { found: false, readerPage: null, realTargetPage };
   }
+
   const total = Math.max(1, state.totalPages || 1);
-  return Math.min(total, Math.max(1, destinationPage));
+  return {
+    found: true,
+    readerPage: Math.min(total, Math.max(1, realTargetPage)),
+    realTargetPage
+  };
 }
 
-export function executeJumpPinNavigation(pin, { silentToast = false } = {}) {
+export function resolveDestinationReaderPage(pin, sourceScore = null) {
+  const res = resolveDestinationResolution(pin, sourceScore);
+  if (res.found) return res.readerPage;
+  const total = Math.max(1, state.totalPages || 1);
+  return Math.min(total, Math.max(1, res.realTargetPage));
+}
+
+export function executeJumpPinNavigation(pin, { silentToast = false, sourceScore = null } = {}) {
   if (!pin || !pin.targetPage) return false;
   const originPage = state.pageNum || 1;
-  const destinationPage = resolveDestinationReaderPage(pin);
+  const resolution = resolveDestinationResolution(pin, sourceScore);
+
+  if (!resolution.found) {
+    showToast(`Page ${resolution.realTargetPage} of this score is not in the current setlist`);
+    return false;
+  }
+
+  const destinationPage = resolution.readerPage;
+  const destLabel =
+    state.activeSetlist && destinationPage !== resolution.realTargetPage
+      ? `Page ${resolution.realTargetPage} (Setlist p.${destinationPage})`
+      : `Page ${destinationPage}`;
 
   if (destinationPage === originPage && !state.halfPageOffset) {
-    if (!silentToast) showToast(`Already on Page ${destinationPage}`);
+    if (!silentToast) showToast(`Already on ${destLabel}`);
     return true;
   }
 
   if (typeof window.__leggioGoToPage === 'function') {
     window.__leggioGoToPage(destinationPage);
     if (!silentToast) {
-      showToast(pin.text ? `Jump (${pin.text}) → Page ${destinationPage}` : `Jump → Page ${destinationPage}`);
+      showToast(pin.text ? `Jump (${pin.text}) → ${destLabel}` : `Jump → ${destLabel}`);
     }
   } else {
     window.dispatchEvent(
@@ -123,7 +171,7 @@ export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
           Math.abs(storedPt.x - item.x) <= (hw + 0.015) * cw &&
           Math.abs(storedPt.y - item.y) <= (hh + 0.012) * ch
         ) {
-          return executeJumpPinNavigation(item);
+          return executeJumpPinNavigation(item, { sourceScore: ctxMain?.score || null });
         }
       }
     }
@@ -159,7 +207,7 @@ export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
             Math.abs(storedPt.x - item.x) <= (hw + 0.015) * cw &&
             Math.abs(storedPt.y - item.y) <= (hh + 0.012) * ch
           ) {
-            return executeJumpPinNavigation(item);
+            return executeJumpPinNavigation(item, { sourceScore: rightCtx?.score || null });
           }
         }
       }
@@ -208,6 +256,7 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
       .filter((it) => it && it.type === 'jump' && it.y < 0.49)
       .map((pin) => ({
         pin,
+        score: nextCtx?.score || null,
         pinKey: nextCtx?.score ? getJumpPinKey(nextCtx.score.id, nextCtx.realPage, pin) : null,
         crop: nextCtx?.score ? getActiveCropForPage(nextCtx.score, nextCtx.realPage) : FULL_PAGE_CROP
       }));
@@ -215,6 +264,7 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
       .filter((it) => it && it.type === 'jump' && it.y >= 0.51)
       .map((pin) => ({
         pin,
+        score: leftCtx?.score || null,
         pinKey: leftCtx?.score ? getJumpPinKey(leftCtx.score.id, leftCtx.realPage, pin) : null,
         crop: leftCtx?.score ? getActiveCropForPage(leftCtx.score, leftCtx.realPage) : FULL_PAGE_CROP
       }));
@@ -225,6 +275,7 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
       .filter((it) => it && it.type === 'jump')
       .map((pin) => ({
         pin,
+        score: ctx?.score || null,
         pinKey: ctx?.score ? getJumpPinKey(ctx.score.id, ctx.realPage, pin) : null,
         crop: ctx?.score ? getActiveCropForPage(ctx.score, ctx.realPage) : FULL_PAGE_CROP
       }));
@@ -238,8 +289,9 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
     return;
   }
 
-  const enriched = entries.map(({ pin, pinKey, crop }) => ({
+  const enriched = entries.map(({ pin, score, pinKey, crop }) => ({
     pin,
+    score,
     pinKey,
     visPos: toVisibleCropPoint({ x: pin.x, y: pin.y }, crop),
     status: getJumpPinStatus(pin, pinKey),
@@ -282,7 +334,9 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
       if (Date.now() - lastTriggerAt < 350) return;
       lastTriggerAt = Date.now();
       const idx = parseInt(btn.dataset.jumpIdx, 10);
-      if (enriched[idx]?.pin) executeJumpPinNavigation(enriched[idx].pin);
+      if (enriched[idx]?.pin) {
+        executeJumpPinNavigation(enriched[idx].pin, { sourceScore: enriched[idx].score });
+      }
     };
 
     btn.addEventListener('pointerdown', (e) => {
@@ -406,11 +460,8 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
       favWrap.style.display = 'block';
       favList.innerHTML = bms
         .map((realPg) => {
-          const targetReaderPage = ctx.isSetlist
-            ? (state.virtualPages.findIndex((vp) => vp.scoreId === ctx.score.id && vp.realPage === realPg) + 1) || realPg
-            : realPg;
           const lbl = labelsMap[realPg] || `Page ${realPg}`;
-          return `<button type="button" data-fav-jump-page="${targetReaderPage}" data-fav-jump-label="${escapeHtmlAttr(lbl)}" class="mono-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold">&#9733; ${escapeHtmlAttr(lbl)} (p.${targetReaderPage})</button>`;
+          return `<button type="button" data-fav-jump-page="${realPg}" data-fav-jump-label="${escapeHtmlAttr(lbl)}" class="mono-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold">&#9733; ${escapeHtmlAttr(lbl)} (p.${realPg})</button>`;
         })
         .join('');
 
@@ -425,16 +476,29 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
     }
   }
 
+  function getMaxPdfPagesForCtx(ctx) {
+    if (ctx?.score && state.pdfCache && state.pdfCache.has(ctx.score.id)) {
+      return Math.max(1, state.pdfCache.get(ctx.score.id).numPages || 1);
+    }
+    return ctx?.isSetlist ? 9999 : Math.max(1, state.totalPages || 1);
+  }
+
   function openJumpPinModal(pane, pt, editIndex = -1) {
     const ctx = getCurrentPageContext ? getCurrentPageContext(pane) : null;
-    const total = Math.max(1, state.totalPages || 1);
+    const maxScorePages = getMaxPdfPagesForCtx(ctx);
     const strokesArr = getStrokesForPane(pane);
     const existing = editIndex >= 0 ? strokesArr[editIndex] : null;
 
-    pendingJumpPlacement = { pane, pt: pt || (existing ? { x: existing.x, y: existing.y } : { x: 0.5, y: 0.5 }), editIndex };
+    pendingJumpPlacement = {
+      pane,
+      scoreId: ctx?.score?.id || null,
+      maxScorePages,
+      pt: pt || (existing ? { x: existing.x, y: existing.y } : { x: 0.5, y: 0.5 }),
+      editIndex
+    };
 
     jumpPageInput.min = 1;
-    jumpPageInput.max = total;
+    jumpPageInput.max = maxScorePages;
 
     if (existing) {
       jumpPageInput.value = existing.targetPage || 1;
@@ -450,7 +514,8 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
             : Math.max(0, Number(existing.pedalMaxTriggers));
       if (confirmBtn) confirmBtn.textContent = 'Save Changes';
     } else {
-      const defaultTarget = state.pageNum > 1 ? 1 : Math.min(total, 2);
+      const currentRealPage = ctx?.realPage || state.pageNum || 1;
+      const defaultTarget = currentRealPage > 1 ? 1 : Math.min(maxScorePages, 2);
       jumpPageInput.value = defaultTarget;
       jumpLabelInput.value = 'D.S.';
       if (pedalCheckbox) pedalCheckbox.checked = false;
@@ -489,9 +554,8 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
 
   confirmBtn?.addEventListener('click', async () => {
     if (!pendingJumpPlacement) return;
-    const { pane, pt, editIndex } = pendingJumpPlacement;
-    const total = Math.max(1, state.totalPages || 1);
-    const targetPage = Math.min(total, Math.max(1, parseInt(jumpPageInput.value, 10) || 1));
+    const { pane, scoreId, maxScorePages, pt, editIndex } = pendingJumpPlacement;
+    const targetPage = Math.min(maxScorePages, Math.max(1, parseInt(jumpPageInput.value, 10) || 1));
     const label = String(jumpLabelInput.value || '').trim();
     const pedalEnabled = !!(pedalCheckbox && pedalCheckbox.checked);
     const pedalOnPass = pedalEnabled ? selectedPedalPass : 1;
@@ -501,6 +565,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
     if (editIndex >= 0 && strokesArr[editIndex]) {
       const item = strokesArr[editIndex];
       item.targetPage = targetPage;
+      if (scoreId) item.targetScoreId = scoreId;
       item.text = label;
       item.pedalEnabled = pedalEnabled;
       item.pedalOnPass = pedalOnPass;
@@ -517,6 +582,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
         x: pt.x,
         y: pt.y,
         targetPage,
+        targetScoreId: scoreId,
         text: label,
         color: state.strokeColor,
         pedalEnabled,
