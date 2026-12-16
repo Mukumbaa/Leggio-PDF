@@ -230,9 +230,11 @@
     </header>
 
     <aside id="annotation-palette" style="display: none;" class="annotation-palette mono-surface fixed left-3 top-20 bottom-20 z-20 w-24 sm:w-28 rounded-xl border px-1.5 py-2 flex-col items-center gap-2 overflow-y-auto shadow-lg">
-      <button type="button" id="btn-pencil-only" class="w-full py-2 px-1 rounded-lg mono-btn-solid flex flex-col items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-center" title="Active: only Apple Pencil writes, fingers scroll and turn pages">
+      <button type="button" id="btn-pencil-only" class="w-full py-2 px-1 rounded-lg mono-btn flex flex-col items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-center" title="Toggle Pencil Only / Pencil + Touch">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
-        <span id="label-pencil-only">Pencil Only</span>
+        <span id="label-pencil-only">Pencil + Touch</span>
+      </button>
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
       </button>
       <div class="w-full h-px" style="background-color: var(--border-line)"></div>
 
@@ -664,6 +666,52 @@
     </div>
   </div>
 
+  <!-- =========================================================
+       MANUAL CROP EDITOR OVERLAY
+       ========================================================= -->
+  <div id="crop-editor-modal" style="display: none;" class="fixed inset-0 z-50 flex-col mono-surface">
+    <header class="border-b px-3 sm:px-5 pb-2.5 flex items-center justify-between gap-2 shrink-0 mono-surface" style="padding-top: calc(0.625rem + var(--safe-top));">
+      <div class="flex items-center gap-1.5 min-w-0">
+        <button type="button" id="btn-crop-ed-prev" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-bold" title="Previous Page">&#9664;</button>
+        <div class="px-1.5 min-w-0 text-center">
+          <div id="crop-ed-page-label" class="text-xs sm:text-sm font-bold truncate">Page 1 / 1</div>
+          <div id="crop-ed-mode-badge" class="text-[10px] font-semibold uppercase tracking-wider" style="color: var(--text-muted)">Full</div>
+        </div>
+        <button type="button" id="btn-crop-ed-next" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-bold" title="Next Page">&#9654;</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" id="btn-crop-ed-cancel" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-semibold">Cancel</button>
+        <button type="button" id="btn-crop-ed-save" class="mono-btn-solid px-3.5 py-1.5 rounded-lg text-xs font-semibold">Save</button>
+      </div>
+    </header>
+
+    <div id="crop-editor-stage" class="flex-1 min-h-0 flex items-center justify-center p-5 sm:p-7 overflow-hidden" style="background-color: var(--stage-bg); touch-action: none;">
+      <div id="crop-editor-box-layer">
+        <canvas id="crop-editor-canvas"></canvas>
+        <div id="crop-editor-mask-wrap">
+          <div id="crop-editor-mask"></div>
+        </div>
+        <div id="crop-editor-rect" data-crop-handle="move">
+          <div class="crop-edge crop-edge-t" data-crop-handle="t"><span class="crop-pill-h"></span></div>
+          <div class="crop-edge crop-edge-b" data-crop-handle="b"><span class="crop-pill-h"></span></div>
+          <div class="crop-edge crop-edge-l" data-crop-handle="l"><span class="crop-pill-v"></span></div>
+          <div class="crop-edge crop-edge-r" data-crop-handle="r"><span class="crop-pill-v"></span></div>
+          <div class="crop-corner crop-corner-tl" data-crop-handle="tl"></div>
+          <div class="crop-corner crop-corner-tr" data-crop-handle="tr"></div>
+          <div class="crop-corner crop-corner-bl" data-crop-handle="bl"></div>
+          <div class="crop-corner crop-corner-br" data-crop-handle="br"></div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="border-t px-3 sm:px-5 pt-2.5 flex flex-wrap items-center justify-center gap-2 shrink-0 mono-surface" style="padding-bottom: calc(0.625rem + var(--safe-bottom));">
+      <button type="button" id="btn-crop-ed-full" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold" title="Reset this page to uncropped full page">Full Page</button>
+      <button type="button" id="btn-crop-ed-auto" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold" title="Detect margins automatically on this page">Auto</button>
+      <button type="button" id="btn-crop-ed-copy-prev" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold" title="Copy crop rectangle from previous page">Copy Prev</button>
+      <button type="button" id="btn-crop-ed-apply-all" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold" title="Apply this crop to every page in the score">Apply to All</button>
+    </footer>
+  </div>
   <div id="toast-notification" class="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-xs font-semibold tracking-wide pointer-events-none opacity-0 transition-opacity duration-200 mono-btn-solid shadow-lg">Message</div>
 
   <script type="module" src="./js/app.js"></script>

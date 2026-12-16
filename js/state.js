@@ -45,7 +45,7 @@ export const state = {
   draftSetlistItems: [],
 
   drawMode: false,
-  pencilOnly: true,
+  pencilOnly: false,
   tool: 'pen',
   strokeColor: '#0A0A0A',
   strokeSize: 2,
@@ -75,8 +75,52 @@ export const state = {
   pedalJumpHistory: []
 };
 
+export function parseCropRect(raw) {
+  if (!raw) return null;
+  if (Array.isArray(raw) && raw.length === 4) {
+    const [l, t, r, b] = raw.map(Number);
+    if (r - l >= 0.15 && b - t >= 0.15) {
+      return {
+        left: Math.max(0, l),
+        top: Math.max(0, t),
+        right: Math.min(1, r),
+        bottom: Math.min(1, b)
+      };
+    }
+    return null;
+  }
+  if (typeof raw === 'object' && typeof raw.left === 'number') {
+    if (raw.right - raw.left >= 0.15 && raw.bottom - raw.top >= 0.15) {
+      return raw;
+    }
+  }
+  return null;
+}
+
+export function serializeCropRect(rect) {
+  const round4 = (n) => Math.round(Number(n) * 10000) / 10000;
+  return [round4(rect.left), round4(rect.top), round4(rect.right), round4(rect.bottom)];
+}
+
+export function isFullCropRect(r) {
+  if (!r) return true;
+  return (
+    Math.abs(r.left) < 0.002 &&
+    Math.abs(r.top) < 0.002 &&
+    Math.abs(r.right - 1) < 0.002 &&
+    Math.abs(r.bottom - 1) < 0.002
+  );
+}
+
 export function getActiveCropForPage(score, realPage) {
-  if (!score || !score.autoCrop) return FULL_PAGE_CROP;
+  if (!score) return FULL_PAGE_CROP;
+  const active = score.cropActive !== undefined ? !!score.cropActive : !!score.autoCrop;
+  if (!active) return FULL_PAGE_CROP;
+
+  const manual = score.manualCrops ? parseCropRect(score.manualCrops[realPage]) : null;
+  if (manual) return manual;
+
+  if (!score.autoCrop) return FULL_PAGE_CROP;
   return state.cropBoxCache.get(`${score.id}_p${realPage}`) || FULL_PAGE_CROP;
 }
 

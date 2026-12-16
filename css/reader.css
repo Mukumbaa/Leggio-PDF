@@ -111,3 +111,85 @@ body.stage-mode #stage-next-hint {
 #sheet-wrapper.warm-paper-3 #pdf-canvas-right {
   filter: brightness(0.76) sepia(0.85) brightness(0.92) contrast(1.08);
 }
+/* Manual Crop Editor */
+#crop-editor-box-layer {
+  position: relative;
+  flex-shrink: 0;
+  touch-action: none;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+}
+#crop-editor-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: #FFFFFF;
+}
+#crop-editor-mask-wrap {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+#crop-editor-mask {
+  position: absolute;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.52);
+}
+#crop-editor-rect {
+  position: absolute;
+  border: 2px solid #FFFFFF;
+  outline: 1px solid rgba(0, 0, 0, 0.65);
+  cursor: move;
+  touch-action: none;
+  z-index: 2;
+}
+.crop-edge {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3;
+  touch-action: none;
+}
+.crop-edge-t { left: 16px; right: 16px; top: -15px; height: 30px; cursor: ns-resize; }
+.crop-edge-b { left: 16px; right: 16px; bottom: -15px; height: 30px; cursor: ns-resize; }
+.crop-edge-l { top: 16px; bottom: 16px; left: -15px; width: 30px; cursor: ew-resize; }
+.crop-edge-r { top: 16px; bottom: 16px; right: -15px; width: 30px; cursor: ew-resize; }
+.crop-pill-h {
+  width: 34px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #FFFFFF;
+  border: 1.5px solid #0A0A0A;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.crop-pill-v {
+  width: 6px;
+  height: 34px;
+  border-radius: 9999px;
+  background: #FFFFFF;
+  border: 1.5px solid #0A0A0A;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.crop-corner {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  z-index: 4;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.crop-corner::after {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #FFFFFF;
+  border: 2px solid #0A0A0A;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.crop-corner-tl { left: -18px; top: -18px; cursor: nwse-resize; }
+.crop-corner-tr { right: -18px; top: -18px; cursor: nesw-resize; }
+.crop-corner-bl { left: -18px; bottom: -18px; cursor: nesw-resize; }
+.crop-corner-br { right: -18px; bottom: -18px; cursor: nwse-resize; }

@@ -1,4 +1,4 @@
-import { FULL_PAGE_CROP, state } from '../state.js';
+import { FULL_PAGE_CROP, parseCropRect, state } from '../state.js';
 
 const MAX_CACHED_RENDERED_PAGES = 12;
 
@@ -117,7 +117,12 @@ export function getCurrentLayoutSignature() {
   const scaleKey = `${state.zoomMode}_${ratio}`;
   const modeKey = isSpreadActive() ? '2p' : '1p';
   const ctx = getPageContextAt(state.pageNum);
-  const cropKey = ctx?.score?.autoCrop ? 'crop' : 'full';
+  const cropActive = ctx?.score
+    ? ctx.score.cropActive !== undefined
+    ? !!ctx.score.cropActive
+    : !!ctx.score.autoCrop
+    : false;
+  const cropKey = cropActive ? 'crop' : 'full';
   return `${innerW}x${innerH}_${scaleKey}_${modeKey}_${cropKey}_dpr${dpr}`;
 }
 
@@ -129,7 +134,7 @@ export async function loadPdfDocumentForScore(score) {
   return pdf;
 }
 
-async function detectPageContentBounds(page, baseViewport) {
+export async function detectPageContentBounds(page, baseViewport) {
   const probeScale = Math.min(0.5, Math.max(0.15, 280 / Math.max(1, baseViewport.width)));
   const probeVp = page.getViewport({ scale: probeScale });
   const pw = Math.max(20, Math.floor(probeVp.width));
@@ -211,14 +216,19 @@ export async function renderPageToCache(ctx, layoutSignature) {
   const baseViewport = page.getViewport({ scale: 1 });
 
   let crop = FULL_PAGE_CROP;
-  if (ctx.score.autoCrop) {
-    crop = state.cropBoxCache.get(cacheKey);
-    if (!crop) {
-      crop = await detectPageContentBounds(page, baseViewport);
-      state.cropBoxCache.set(cacheKey, crop);
+  const cropActive = ctx.score.cropActive !== undefined ? !!ctx.score.cropActive : !!ctx.score.autoCrop;
+  if (cropActive) {
+    const manual = ctx.score.manualCrops ? parseCropRect(ctx.score.manualCrops[ctx.realPage]) : null;
+    if (manual) {
+      crop = manual;
+    } else if (ctx.score.autoCrop) {
+      crop = state.cropBoxCache.get(cacheKey);
+      if (!crop) {
+        crop = await detectPageContentBounds(page, baseViewport);
+        state.cropBoxCache.set(cacheKey, crop);
+      }
     }
   }
-
   const cropW = Math.max(10, (crop.right - crop.left) * baseViewport.width);
   const cropH = Math.max(10, (crop.bottom - crop.top) * baseViewport.height);
 

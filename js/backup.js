@@ -82,6 +82,8 @@ export async function buildLightweightDbObject() {
       halfPageMode: !!s.halfPageMode,
       bookmarkLabels: s.bookmarkLabels || {},
       autoCrop: !!s.autoCrop,
+      cropActive: s.cropActive !== undefined ? !!s.cropActive : !!s.autoCrop,
+      manualCrops: s.manualCrops && Object.keys(s.manualCrops).length ? s.manualCrops : undefined,
     })),
     annotations: allAnnotations.map((a) => ({
       ...a,
@@ -154,6 +156,10 @@ export async function applyLightweightDbPayload(payload, onProgress) {
     }
     if (meta.lastPage) localScore.lastPage = meta.lastPage;
     if (meta.autoCrop) localScore.autoCrop = true;
+    if (meta.cropActive !== undefined) localScore.cropActive = !!meta.cropActive;
+    if (meta.manualCrops && typeof meta.manualCrops === 'object') {
+      localScore.manualCrops = { ...(localScore.manualCrops || {}), ...meta.manualCrops };
+    }
     await dbPut('scores', localScore);
     doneSteps++;
     await report(`Syncing favorites (${matchedScores} scores)...`);

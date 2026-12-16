@@ -1,4 +1,4 @@
-import { state } from './state.js';
+import { isFullCropRect, parseCropRect, state } from './state.js';
 import { dbPut, dbGet } from './db.js';
 import { markBackupDirty, showToast } from './ui.js';
 import { autoSyncDirectoryIfConnected } from './backup.js';
@@ -21,6 +21,7 @@ import {
 } from './reader/pdf-cache.js';
 import { initBookmarks, renderBookmarksPopoverList } from './reader/bookmarks.js';
 import { exitBrowserFullscreenIfActive, initReaderGestures, setStageMode } from './reader/gestures.js';
+import { initCropEditor } from './reader/crop-editor.js';
 
 export {
   evictScoreFromPageRenderCache,
@@ -83,9 +84,16 @@ function syncCropButtonUI() {
   const btn = document.getElementById('btn-crop-toggle');
   if (!btn) return;
   const ctx = getPageContextAt(state.pageNum);
-  const enabled = !!(ctx?.score?.autoCrop);
-  btn.classList.toggle('mono-btn-solid', enabled);
-  btn.classList.toggle('mono-btn', !enabled);
+  const sc = ctx?.score;
+  const active = sc ? (sc.cropActive !== undefined ? !!sc.cropActive : !!sc.autoCrop) : false;
+  const manual = sc?.manualCrops ? parseCropRect(sc.manualCrops[ctx.realPage]) : null;
+  const hasActiveManual = !!(active && manual && !isFullCropRect(manual));
+  const hasActiveAuto = !!(active && sc?.autoCrop && !manual);
+  const isLit = hasActiveManual || hasActiveAuto;
+
+  btn.classList.toggle('mono-btn-solid', isLit);
+  btn.classList.toggle('mono-btn', !isLit);
+  btn.textContent = hasActiveManual ? 'Crop*' : 'Crop';
 }
 
 function syncPedalJumpToggleUI() {
@@ -139,10 +147,10 @@ function updateStageNextHint() {
     const lbl = item.text ? `${item.text} · ` : '';
     const suffix =
       status.maxTriggers === 0
-        ? ' (∞)'
-        : status.maxTriggers > 1
-          ? ` (${status.nextStep}/${status.maxTriggers})`
-          : '';
+      ? ' (∞)'
+      : status.maxTriggers > 1
+      ? ` (${status.nextStep}/${status.maxTriggers})`
+      : '';
     parts.push(`↷ ${lbl}p.${item.targetPage}${suffix}`);
   }
 
@@ -348,8 +356,8 @@ export async function renderCurrentPage() {
   const docId = state.activeSetlist
     ? `sl_${state.activeSetlist.id}`
     : state.currentScore
-      ? `sc_${state.currentScore.id}`
-      : null;
+    ? `sc_${state.currentScore.id}`
+    : null;
   if (docId && docId !== lastOpenedDocumentId) {
     lastOpenedDocumentId = docId;
     state.halfPageOffset = false;
@@ -372,8 +380,8 @@ export async function renderCurrentPage() {
 
   const rightCtx =
     state.twoPageMode && state.pageNum + 1 <= state.totalPages
-      ? getPageContextAt(state.pageNum + 1)
-      : null;
+    ? getPageContextAt(state.pageNum + 1)
+    : null;
 
   const splitActive = isHalfPageSplitActive();
   const nextHalfCtx = splitActive ? getPageContextAt(state.pageNum + 1) : null;
@@ -456,8 +464,8 @@ function updateReaderHeaderAndControls(ctx, rightCtx = null, isHalfSplit = false
     if (rightCtx) {
       folderBadge.textContent =
         rightCtx.score.id === ctx.score.id
-          ? `${ctx.score.title} (pp. ${ctx.realPage}–${rightCtx.realPage})`
-          : `${ctx.score.title} (p.${ctx.realPage}) • ${rightCtx.score.title} (p.${rightCtx.realPage})`;
+        ? `${ctx.score.title} (pp. ${ctx.realPage}–${rightCtx.realPage})`
+        : `${ctx.score.title} (p.${ctx.realPage}) • ${rightCtx.score.title} (p.${rightCtx.realPage})`;
     } else {
       folderBadge.textContent = `${ctx.score.title} (Page ${ctx.realPage})`;
     }
@@ -728,31 +736,95 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     showToast(labels[state.warmPaper]);
   });
 
-  document.getElementById('btn-crop-toggle')?.addEventListener('click', async () => {
-    const ctx = getCurrentPageContext('left');
-    if (!ctx || !ctx.score) return;
-
-    ctx.score.autoCrop = !ctx.score.autoCrop;
-    ctx.score.updatedAt = Date.now();
-
-    state.selectedIndex = -1;
-    hideSelectionFloatingBar();
-    syncCropButtonUI();
-
-    await dbPut('scores', ctx.score);
-    markBackupDirty(true);
-    await autoSyncDirectoryIfConnected();
-
-    clearPageRenderCache();
-    await renderCurrentPage();
-    stageViewport.scrollTop = 0;
-    stageViewport.scrollLeft = 0;
-    showToast(
-      ctx.score.autoCrop
-      ? `Auto-crop ON for "${ctx.score.title}"`
-      : `Auto-crop OFF for "${ctx.score.title}"`
-    );
+  const { openCropEditor } = initCropEditor({
+    onCropSaved: async () => {
+      state.selectedIndex = -1;
+      hideSelectionFloatingBar();
+      syncCropButtonUI();
+      await renderCurrentPage();
+      stageViewport.scrollTop = 0;
+      stageViewport.scrollLeft = 0;
+    }
   });
+
+  const cropBtn = document.getElementById('btn-crop-toggle');
+  if (cropBtn) {
+    let cropLongPressTimer = null;
+    let cropLongPressTriggered = false;
+
+    function launchCropEditorForCurrent() {
+      const ctx = getCurrentPageContext('left');
+      if (!ctx || !ctx.score) return;
+      state.selectedIndex = -1;
+      hideSelectionFloatingBar();
+      openCropEditor(ctx.score, ctx.realPage);
+    }
+
+    cropBtn.addEventListener('pointerdown', () => {
+      cropLongPressTriggered = false;
+      clearTimeout(cropLongPressTimer);
+      cropLongPressTimer = setTimeout(() => {
+        cropLongPressTriggered = true;
+        launchCropEditorForCurrent();
+      }, 550);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
+      cropBtn.addEventListener(ev, () => clearTimeout(cropLongPressTimer));
+    });
+    cropBtn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      clearTimeout(cropLongPressTimer);
+      cropLongPressTriggered = true;
+      launchCropEditorForCurrent();
+    });
+
+    cropBtn.addEventListener('click', async () => {
+      if (cropLongPressTriggered) {
+        cropLongPressTriggered = false;
+        return;
+      }
+      const ctx = getCurrentPageContext('left');
+      if (!ctx || !ctx.score) return;
+
+      const sc = ctx.score;
+      const active = sc.cropActive !== undefined ? !!sc.cropActive : !!sc.autoCrop;
+      const manual = sc.manualCrops ? parseCropRect(sc.manualCrops[ctx.realPage]) : null;
+      const pageIsCurrentlyCropped = !!(
+        active &&
+        ((manual && !isFullCropRect(manual)) || (!manual && sc.autoCrop))
+      );
+
+      if (pageIsCurrentlyCropped) {
+        sc.cropActive = false;
+        showToast(`Crop OFF for "${sc.title}"`);
+      } else {
+        sc.cropActive = true;
+        if (manual && !isFullCropRect(manual)) {
+          showToast(`Crop ON (manual crop on Page ${ctx.realPage})`);
+        } else {
+          sc.autoCrop = true;
+          if (manual && isFullCropRect(manual) && sc.manualCrops) {
+            delete sc.manualCrops[ctx.realPage];
+          }
+          showToast(`Auto-crop ON for "${sc.title}" (hold Crop to edit manually)`);
+        }
+      }
+
+      sc.updatedAt = Date.now();
+      state.selectedIndex = -1;
+      hideSelectionFloatingBar();
+      syncCropButtonUI();
+
+      await dbPut('scores', sc);
+      markBackupDirty(true);
+      await autoSyncDirectoryIfConnected();
+
+      clearPageRenderCache();
+      await renderCurrentPage();
+      stageViewport.scrollTop = 0;
+      stageViewport.scrollLeft = 0;
+    });
+  }
 
   document.getElementById('btn-pedal-jump-toggle')?.addEventListener('click', () => {
     state.pedalJumpsEnabled = !state.pedalJumpsEnabled;
@@ -766,14 +838,14 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     if (ctx) {
       const rightCtx =
         state.twoPageMode && state.pageNum + 1 <= state.totalPages
-          ? getPageContextAt(state.pageNum + 1)
-          : null;
+        ? getPageContextAt(state.pageNum + 1)
+        : null;
       updateReaderHeaderAndControls(ctx, rightCtx, isHalfPageSplitActive());
     }
     showToast(
       state.pedalJumpsEnabled
-        ? 'Pedal Auto-Jump ON (triggers armed jumps)'
-        : 'Pedal Auto-Jump OFF (normal page turns)'
+      ? 'Pedal Auto-Jump ON (triggers armed jumps)'
+      : 'Pedal Auto-Jump OFF (normal page turns)'
     );
   });
 
@@ -785,8 +857,8 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     if (ctx) {
       const rightCtx =
         state.twoPageMode && state.pageNum + 1 <= state.totalPages
-          ? getPageContextAt(state.pageNum + 1)
-          : null;
+        ? getPageContextAt(state.pageNum + 1)
+        : null;
       updateReaderHeaderAndControls(ctx, rightCtx, isHalfPageSplitActive());
     }
     showToast('Jump pass counters reset');
@@ -826,8 +898,8 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
       await renderCurrentPage();
       showToast(
         nextAll
-          ? `Half-page (½P) enabled on ALL pages of "${ctx.score.title}"`
-          : `Whole-score half-page disabled for "${ctx.score.title}"`
+        ? `Half-page (½P) enabled on ALL pages of "${ctx.score.title}"`
+        : `Whole-score half-page disabled for "${ctx.score.title}"`
       );
     }
 
@@ -899,8 +971,8 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
       await renderCurrentPage();
       showToast(
         nextEnabled
-          ? `½P enabled on Page ${ctx.realPage} (hold ½P for whole score)`
-          : `½P disabled on Page ${ctx.realPage}`
+        ? `½P enabled on Page ${ctx.realPage} (hold ½P for whole score)`
+        : `½P disabled on Page ${ctx.realPage}`
       );
     });
   }
@@ -977,8 +1049,8 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     onHeaderRefresh: (ctx) => {
       const rightCtx =
         state.twoPageMode && state.pageNum + 1 <= state.totalPages
-          ? getPageContextAt(state.pageNum + 1)
-          : null;
+        ? getPageContextAt(state.pageNum + 1)
+        : null;
       updateReaderHeaderAndControls(ctx, rightCtx, isHalfPageSplitActive());
     }
   });

@@ -181,6 +181,8 @@ export function initPedal({ nextPage, prevPage, setStageMode }) {
       return;
     }
 
+    const cropModal = document.getElementById('crop-editor-modal');
+    if (cropModal && cropModal.style.display === 'flex') return;
     if (viewReader.style.display === 'none') return;
     if (e.key === 'Escape' || e.key === 'UIKeyInputEscape') {
       if (state.stageMode && setStageModeFn) setStageModeFn(false);
