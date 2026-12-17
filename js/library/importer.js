@@ -164,13 +164,20 @@ export async function handleImportedFileList(fileList, isFolderImport, { onRefre
 
         const cleanTitle = file.name.replace(/\.pdf$/i, '').trim();
         const normFileName = normalizeText(file.name);
-        const existing = state.scores.find(
-          (s) =>
-            (contentHash && s.contentHash === contentHash) ||
-            (relPath && s.relativePath === relPath) ||
-            normalizeText(s.fileName) === normFileName ||
-            (s.originalFileName && normalizeText(s.originalFileName) === normFileName)
-        );
+        const hasDir = (p) => typeof p === 'string' && p.includes('/');
+        const getDir = (p) => p.slice(0, p.lastIndexOf('/'));
+        const existing =
+          state.scores.find((s) => contentHash && s.contentHash === contentHash) ||
+          state.scores.find((s) => relPath && s.relativePath === relPath) ||
+          state.scores.find((s) => {
+            if (hasDir(relPath) && hasDir(s.relativePath) && getDir(relPath) !== getDir(s.relativePath)) {
+              return false;
+            }
+            return (
+              normalizeText(s.fileName) === normFileName ||
+              (s.originalFileName && normalizeText(s.originalFileName) === normFileName)
+            );
+          });
 
         if (existing) {
           const prevDiskName = existing.originalFileName || existing.fileName;

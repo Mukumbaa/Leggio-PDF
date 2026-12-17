@@ -942,6 +942,83 @@ export async function autoSyncDirectoryIfConnected() {
   }
 }
 
+function sanitizePathSegment(segment, fallback = 'item') {
+  let clean = String(segment || '')
+    .replace(/[\x00-\x1f<>:"/\\|?*]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '');
+  if (!clean || clean === '.' || clean === '..') return fallback;
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(clean)) {
+    clean = `_${clean}`;
+  }
+  return clean;
+}
+
+function ensurePdfExtension(fileName) {
+  const trimmed = String(fileName || '').trim() || 'score';
+  return /\.pdf$/i.test(trimmed) ? trimmed : `${trimmed}.pdf`;
+}
+
+function splitSafePathParts(rawPath) {
+  return String(rawPath || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((seg) => seg.trim())
+    .filter((seg) => seg && seg !== '.' && seg !== '..' && !/^[a-zA-Z]:$/.test(seg));
+}
+
+function resolveScoreZipPath(score, folderNameById, usedPathsLower) {
+  const relParts = splitSafePathParts(score.relativePath);
+  let dirParts =
+    relParts.length > 1
+      ? relParts.slice(0, -1).map((seg) => sanitizePathSegment(seg, 'Folder'))
+      : [];
+
+  if (dirParts.length === 0 && score.folderId && folderNameById.has(score.folderId)) {
+    dirParts = [sanitizePathSegment(folderNameById.get(score.folderId), 'Folder')];
+  }
+
+  const relBase = relParts.length > 0 ? relParts[relParts.length - 1] : '';
+  const rawFileName = score.originalFileName || score.fileName || relBase || score.title || score.id || 'score';
+  const fileName = ensurePdfExtension(sanitizePathSegment(rawFileName, 'score'));
+
+  let candidate = ['pdfs', ...dirParts, fileName].join('/');
+  if (usedPathsLower.has(candidate.toLowerCase())) {
+    const extMatch = fileName.match(/(\.pdf)$/i);
+    const ext = extMatch ? extMatch[1] : '.pdf';
+    const stem = fileName.replace(/\.pdf$/i, '') || 'score';
+    let n = 2;
+    do {
+      candidate = ['pdfs', ...dirParts, `${stem} (${n})${ext}`].join('/');
+      n++;
+    } while (usedPathsLower.has(candidate.toLowerCase()));
+  }
+
+  usedPathsLower.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function findZipPdfEntry(zip, meta) {
+  if (meta && typeof meta.zipPath === 'string') {
+    const exact = zip.file(meta.zipPath);
+    if (exact && !exact.dir) return exact;
+  }
+  if (meta && meta.id) {
+    const legacy = zip.file(`pdfs/${meta.id}.pdf`);
+    if (legacy && !legacy.dir) return legacy;
+  }
+  if (meta && meta.relativePath) {
+    const parts = splitSafePathParts(meta.relativePath).map((seg) => sanitizePathSegment(seg, 'item'));
+    if (parts.length > 0) {
+      parts[parts.length - 1] = ensurePdfExtension(parts[parts.length - 1]);
+      const byRel = zip.file(['pdfs', ...parts].join('/'));
+      if (byRel && !byRel.dir) return byRel;
+    }
+  }
+  return null;
+}
+
 export function initBackup({ refreshLibraryData, ensureFolderByName }) {
   refreshLibraryDataFn = refreshLibraryData;
   ensureFolderByNameFn = ensureFolderByName;
@@ -1079,9 +1156,36 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
       const payload = await buildLightweightDbObject();
       if (window.JSZip) {
         const zip = new window.JSZip();
-        zip.file('leggio-db.json', JSON.stringify(payload, null, 2));
-        const pdfFolder = zip.folder('pdfs');
-        for (const sc of state.scores) pdfFolder.file(`${sc.id}.pdf`, sc.data);
+        const folderNameById = new Map(
+          state.folders.filter((f) => f && f.id && f.name).map((f) => [f.id, f.name])
+        );
+        const usedPathsLower = new Set();
+        const scoreExportMeta = new Map();
+
+        for (const sc of state.scores) {
+          if (!sc || !sc.data) continue;
+          const zipPath = resolveScoreZipPath(sc, folderNameById, usedPathsLower);
+          scoreExportMeta.set(sc.id, {
+            zipPath,
+            originalFileName: sc.originalFileName || sc.fileName || undefined
+          });
+          zip.file(zipPath, sc.data);
+        }
+
+        const zipPayload = {
+          ...payload,
+          scoresMeta: (payload.scoresMeta || []).map((meta) => {
+            const extra = scoreExportMeta.get(meta.id);
+            if (!extra) return meta;
+            return {
+              ...meta,
+              zipPath: extra.zipPath,
+              ...(extra.originalFileName ? { originalFileName: extra.originalFileName } : {})
+            };
+          })
+        };
+
+        zip.file('leggio-db.json', JSON.stringify(zipPayload, null, 2));
         triggerBinaryDownload(
           await zip.generateAsync({ type: 'blob' }),
           `leggio-backup-${new Date().toISOString().slice(0, 10)}.zip`
@@ -1089,7 +1193,10 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
         markBackupDirty(false);
         statusEl.textContent = 'Full ZIP backup exported.';
       } else {
-        triggerBinaryDownload(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), 'leggio-db.json');
+        triggerBinaryDownload(
+          new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
+          'leggio-db.json'
+        );
         statusEl.textContent = 'JSZip offline: exported leggio-db.json.';
       }
     } catch (err) {
@@ -1117,13 +1224,13 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
         const payload = JSON.parse(await dbFile.async('string'));
 
         for (const meta of payload.scoresMeta || []) {
-          const exists = state.scores.find(
-            (s) =>
-              (meta.contentHash && s.contentHash === meta.contentHash) ||
-              s.id === meta.id ||
-              s.fileName === meta.fileName
-          );
-          const pdfEntry = zip.file(`pdfs/${meta.id}.pdf`);
+          const exists = state.scores.find((s) => {
+            if (meta.contentHash && s.contentHash) return s.contentHash === meta.contentHash;
+            if (meta.id && s.id === meta.id) return true;
+            if (meta.relativePath && s.relativePath) return s.relativePath === meta.relativePath;
+            return !!meta.fileName && s.fileName === meta.fileName;
+          });
+          const pdfEntry = findZipPdfEntry(zip, meta);
           if (!exists && pdfEntry) {
             const rawBuf = await pdfEntry.async('arraybuffer');
             await dbPut('scores', {
@@ -1132,7 +1239,7 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
               title: meta.title,
               customTitle: !!meta.customTitle,
               fileName: meta.fileName,
-              originalFileName: meta.fileName,
+              originalFileName: meta.originalFileName || meta.fileName,
               relativePath: meta.relativePath,
               folderId: meta.folderName && ensureFolderByNameFn ? await ensureFolderByNameFn(meta.folderName) : null,
               data: rawBuf,
