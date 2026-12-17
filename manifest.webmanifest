@@ -3,7 +3,7 @@
   "short_name": "Leggio PDF",
   "start_url": ".",
   "display": "standalone",
-  "display_overide": ["fullscreen"], 
+  "display_override": ["fullscreen"], 
   "background_color": "#FAFAFA",
   "theme_color": "#FAFAFA",
   "icons": [
