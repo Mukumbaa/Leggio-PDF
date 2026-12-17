@@ -415,7 +415,7 @@
     </div>
   </div>
 
-<div id="modal-jump-pin" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface space-y-3.5">
+<div id="modal-jump-pin" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface space-y-3.5 max-h-[90dvh] overflow-y-auto">
     <div>
       <h3 class="text-base font-bold">Repeat / Coda Jump Button</h3>
       <p class="text-xs mt-0.5" style="color: var(--text-muted)">Tap this badge while playing to jump directly to the target page</p>
@@ -454,22 +454,41 @@
         <input type="checkbox" id="jump-pedal-enabled" class="w-4 h-4 accent-neutral-900 dark:accent-neutral-100 rounded" />
         <span>Trigger with Pedal (Next) when leaving this page</span>
       </label>
-      <div id="jump-pedal-pass-wrap" style="display: none;" class="flex-col gap-2 pl-6">
-        <div class="flex items-center justify-between gap-2">
+      <div id="jump-pedal-pass-wrap" style="display: none;" class="flex-col gap-2.5 pl-6">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="text-[11px]" style="color: var(--text-muted)">Start on pass:</span>
-          <div class="flex items-center gap-1">
-            <button type="button" data-jump-pass="1" class="jump-pass-btn mono-btn-solid px-2.5 py-1 rounded text-[11px] font-bold">1st</button>
-            <button type="button" data-jump-pass="2" class="jump-pass-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">2nd</button>
-            <button type="button" data-jump-pass="3" class="jump-pass-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">3rd</button>
+          <div class="flex flex-wrap items-center justify-end gap-1">
+            <button type="button" data-jump-pass="1" class="jump-pass-btn mono-btn-solid px-2 py-1 rounded text-[11px] font-bold">1st</button>
+            <button type="button" data-jump-pass="2" class="jump-pass-btn mono-btn px-2 py-1 rounded text-[11px] font-bold">2nd</button>
+            <button type="button" data-jump-pass="3" class="jump-pass-btn mono-btn px-2 py-1 rounded text-[11px] font-bold">3rd</button>
+            <div class="flex items-center gap-0.5 ml-1">
+              <button type="button" id="btn-jump-pass-minus" class="mono-btn w-6 h-6 rounded text-xs font-bold leading-none" aria-label="Decrease start pass">&minus;</button>
+              <input type="number" id="jump-pass-input" inputmode="numeric" min="1" max="99" value="1" class="w-10 px-1 py-0.5 rounded text-[11px] border text-center font-mono font-bold focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+              <button type="button" id="btn-jump-pass-plus" class="mono-btn w-6 h-6 rounded text-xs font-bold leading-none" aria-label="Increase start pass">+</button>
+            </div>
           </div>
         </div>
-        <div class="flex items-center justify-between gap-2">
+
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="text-[11px]" style="color: var(--text-muted)">How many times:</span>
-          <div class="flex items-center gap-1">
-            <button type="button" data-jump-times="1" class="jump-times-btn mono-btn-solid px-2.5 py-1 rounded text-[11px] font-bold">1x</button>
-            <button type="button" data-jump-times="2" class="jump-times-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">2x</button>
-            <button type="button" data-jump-times="3" class="jump-times-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">3x</button>
-            <button type="button" data-jump-times="0" class="jump-times-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">Always</button>
+          <div class="flex flex-wrap items-center justify-end gap-1">
+            <button type="button" data-jump-times="1" class="jump-times-btn mono-btn-solid px-2 py-1 rounded text-[11px] font-bold">1x</button>
+            <button type="button" data-jump-times="2" class="jump-times-btn mono-btn px-2 py-1 rounded text-[11px] font-bold">2x</button>
+            <button type="button" data-jump-times="3" class="jump-times-btn mono-btn px-2 py-1 rounded text-[11px] font-bold">3x</button>
+            <button type="button" data-jump-times="0" class="jump-times-btn mono-btn px-2 py-1 rounded text-[11px] font-bold" title="Always trigger">&infin;</button>
+            <div class="flex items-center gap-0.5 ml-1">
+              <button type="button" id="btn-jump-times-minus" class="mono-btn w-6 h-6 rounded text-xs font-bold leading-none" aria-label="Decrease trigger count">&minus;</button>
+              <input type="number" id="jump-times-input" inputmode="numeric" min="0" max="99" value="1" placeholder="&infin;" class="w-10 px-1 py-0.5 rounded text-[11px] border text-center font-mono font-bold focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+              <button type="button" id="btn-jump-times-plus" class="mono-btn w-6 h-6 rounded text-xs font-bold leading-none" aria-label="Increase trigger count">+</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-1.5 pt-2 border-t" style="border-color: var(--border-line)">
+          <span class="text-[11px]" style="color: var(--text-muted)">During half-page turn (½P):</span>
+          <div class="flex flex-wrap items-center gap-1">
+            <button type="button" data-jump-half="visible" class="jump-half-btn mono-btn-solid px-2.5 py-1 rounded text-[11px] font-bold">If visible (top half)</button>
+            <button type="button" data-jump-half="full-page" class="jump-half-btn mono-btn px-2.5 py-1 rounded text-[11px] font-bold">After full page</button>
           </div>
         </div>
       </div>

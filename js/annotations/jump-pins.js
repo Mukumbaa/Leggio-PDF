@@ -16,6 +16,20 @@ let pendingJumpPlacement = null;
 let jumpReturnTimer = null;
 let jumpReturnTargetPage = null;
 
+
+export const HALF_SPLIT_TOP_VISIBLE_MAX_Y = 0.49;
+
+export function getJumpPinVisiblePoint(pin, score, realPage) {
+  const crop = score ? getActiveCropForPage(score, realPage) : FULL_PAGE_CROP;
+  return toVisibleCropPoint({ x: pin.x, y: pin.y }, crop);
+}
+
+export function isJumpPinEligibleInNextHalfSplit(pin, score, realPage) {
+  if (!pin || pin.type !== 'jump' || !pin.pedalEnabled) return false;
+  if (pin.pedalHalfBehavior === 'full-page') return false;
+  return getJumpPinVisiblePoint(pin, score, realPage).y < HALF_SPLIT_TOP_VISIBLE_MAX_Y;
+}
+
 export function hideJumpReturnBadge() {
   if (jumpReturnTimer) {
     clearTimeout(jumpReturnTimer);
@@ -163,8 +177,12 @@ export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
 
       const strokesToCheck = split
         ? ny < 0.5
-        ? (state.strokesNextHalf || []).filter((it) => it && it.type === 'jump' && it.y < 0.5)
-        : (state.strokes || []).filter((it) => it && it.type === 'jump' && it.y >= 0.5)
+          ? (state.strokesNextHalf || []).filter(
+              (it) => it && it.type === 'jump' && toVisibleCropPoint({ x: it.x, y: it.y }, crop).y < 0.5
+            )
+          : (state.strokes || []).filter(
+              (it) => it && it.type === 'jump' && toVisibleCropPoint({ x: it.x, y: it.y }, crop).y >= 0.5
+            )
         : (state.strokes || []).filter((it) => it && it.type === 'jump');
 
       for (let i = strokesToCheck.length - 1; i >= 0; i--) {
@@ -256,21 +274,28 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
   if (pane === 'left' && isHalfSplitActive()) {
     const nextCtx = getCurrentPageContextFn ? getCurrentPageContextFn('next-half') : null;
     const leftCtx = getCurrentPageContextFn ? getCurrentPageContextFn('left') : null;
+    const nextCrop = nextCtx?.score ? getActiveCropForPage(nextCtx.score, nextCtx.realPage) : FULL_PAGE_CROP;
+    const leftCrop = leftCtx?.score ? getActiveCropForPage(leftCtx.score, leftCtx.realPage) : FULL_PAGE_CROP;
     const topPins = (state.strokesNextHalf || [])
-      .filter((it) => it && it.type === 'jump' && it.y < 0.49)
+      .filter(
+        (it) =>
+          it &&
+          it.type === 'jump' &&
+          toVisibleCropPoint({ x: it.x, y: it.y }, nextCrop).y < HALF_SPLIT_TOP_VISIBLE_MAX_Y
+      )
       .map((pin) => ({
         pin,
         score: nextCtx?.score || null,
         pinKey: nextCtx?.score ? getJumpPinKey(nextCtx.score.id, nextCtx.realPage, pin) : null,
-        crop: nextCtx?.score ? getActiveCropForPage(nextCtx.score, nextCtx.realPage) : FULL_PAGE_CROP
+        crop: nextCrop
       }));
     const bottomPins = (state.strokes || [])
-      .filter((it) => it && it.type === 'jump' && it.y >= 0.51)
+      .filter((it) => it && it.type === 'jump' && toVisibleCropPoint({ x: it.x, y: it.y }, leftCrop).y >= 0.51)
       .map((pin) => ({
         pin,
         score: leftCtx?.score || null,
         pinKey: leftCtx?.score ? getJumpPinKey(leftCtx.score.id, leftCtx.realPage, pin) : null,
-        crop: leftCtx?.score ? getActiveCropForPage(leftCtx.score, leftCtx.realPage) : FULL_PAGE_CROP
+        crop: leftCrop
       }));
     entries = [...topPins, ...bottomPins];
   } else {
@@ -371,10 +396,14 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
   const pedalPassWrap = document.getElementById('jump-pedal-pass-wrap');
   const confirmBtn = document.getElementById('btn-jump-pin-confirm');
 
+  const pedalPassInput = document.getElementById('jump-pass-input');
+  const pedalTimesInput = document.getElementById('jump-times-input');
+
   let selectedPedalPass = 1;
   let selectedPedalTimes = 1;
+  let selectedPedalHalf = 'visible';
 
-  function syncPedalPassUI() {
+  function syncPedalPassUI(syncInputs = true) {
     if (pedalPassWrap) {
       pedalPassWrap.style.display = pedalCheckbox && pedalCheckbox.checked ? 'flex' : 'none';
     }
@@ -388,19 +417,86 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
       btn.classList.toggle('mono-btn-solid', active);
       btn.classList.toggle('mono-btn', !active);
     });
+    document.querySelectorAll('.jump-half-btn').forEach((btn) => {
+      const active = btn.dataset.jumpHalf === selectedPedalHalf;
+      btn.classList.toggle('mono-btn-solid', active);
+      btn.classList.toggle('mono-btn', !active);
+    });
+    if (syncInputs) {
+      if (pedalPassInput) pedalPassInput.value = String(selectedPedalPass);
+      if (pedalTimesInput) {
+        pedalTimesInput.value = selectedPedalTimes === 0 ? '' : String(selectedPedalTimes);
+        pedalTimesInput.placeholder = '∞';
+      }
+    }
   }
 
-  pedalCheckbox?.addEventListener('change', syncPedalPassUI);
+  pedalCheckbox?.addEventListener('change', () => syncPedalPassUI(true));
   document.querySelectorAll('.jump-pass-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       selectedPedalPass = Number(btn.dataset.jumpPass);
-      syncPedalPassUI();
+      syncPedalPassUI(true);
     });
   });
+  document.getElementById('btn-jump-pass-minus')?.addEventListener('click', () => {
+    selectedPedalPass = Math.max(1, selectedPedalPass - 1);
+    syncPedalPassUI(true);
+  });
+  document.getElementById('btn-jump-pass-plus')?.addEventListener('click', () => {
+    selectedPedalPass = Math.min(99, selectedPedalPass + 1);
+    syncPedalPassUI(true);
+  });
+  pedalPassInput?.addEventListener('input', () => {
+    const raw = pedalPassInput.value.trim();
+    if (raw === '') return;
+    const n = parseInt(raw, 10);
+    if (!Number.isFinite(n)) return;
+    selectedPedalPass = Math.min(99, Math.max(1, n));
+    syncPedalPassUI(false);
+  });
+  pedalPassInput?.addEventListener('change', () => {
+    const n = parseInt(pedalPassInput.value.trim(), 10);
+    if (Number.isFinite(n)) selectedPedalPass = Math.min(99, Math.max(1, n));
+    syncPedalPassUI(true);
+  });
+
   document.querySelectorAll('.jump-times-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       selectedPedalTimes = Number(btn.dataset.jumpTimes);
-      syncPedalPassUI();
+      syncPedalPassUI(true);
+    });
+  });
+  document.getElementById('btn-jump-times-minus')?.addEventListener('click', () => {
+    selectedPedalTimes = selectedPedalTimes <= 1 ? 1 : selectedPedalTimes - 1;
+    syncPedalPassUI(true);
+  });
+  document.getElementById('btn-jump-times-plus')?.addEventListener('click', () => {
+    selectedPedalTimes = selectedPedalTimes === 0 ? 1 : Math.min(99, selectedPedalTimes + 1);
+    syncPedalPassUI(true);
+  });
+  pedalTimesInput?.addEventListener('input', () => {
+    const raw = pedalTimesInput.value.trim();
+    if (raw === '') return;
+    const n = parseInt(raw, 10);
+    if (!Number.isFinite(n)) return;
+    selectedPedalTimes = n <= 0 ? 0 : Math.min(99, n);
+    syncPedalPassUI(false);
+  });
+  pedalTimesInput?.addEventListener('change', () => {
+    const raw = pedalTimesInput.value.trim();
+    if (raw === '' && selectedPedalTimes === 0) {
+      syncPedalPassUI(true);
+      return;
+    }
+    const n = parseInt(raw, 10);
+    if (Number.isFinite(n)) selectedPedalTimes = n <= 0 ? 0 : Math.min(99, n);
+    syncPedalPassUI(true);
+  });
+
+  document.querySelectorAll('.jump-half-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedPedalHalf = btn.dataset.jumpHalf === 'full-page' ? 'full-page' : 'visible';
+      syncPedalPassUI(true);
     });
   });
 
@@ -448,6 +544,8 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
   function closeJumpPinModal() {
     jumpPageInput?.blur();
     jumpLabelInput?.blur();
+    pedalPassInput?.blur();
+    pedalTimesInput?.blur();
     if (modalJumpPin) modalJumpPin.style.display = 'none';
     if (modalBackdrop) modalBackdrop.style.display = 'none';
     pendingJumpPlacement = null;
@@ -509,13 +607,14 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
       jumpLabelInput.value = existing.text || '';
       if (pedalCheckbox) pedalCheckbox.checked = !!existing.pedalEnabled;
       const rawPass = existing.pedalOnPass === undefined ? 1 : Number(existing.pedalOnPass);
-      selectedPedalPass = rawPass === 0 ? 1 : Math.max(1, rawPass);
+      selectedPedalPass = rawPass === 0 ? 1 : Math.min(99, Math.max(1, rawPass));
       selectedPedalTimes =
         rawPass === 0
-          ? 0
-          : existing.pedalMaxTriggers === undefined
-            ? 1
-            : Math.max(0, Number(existing.pedalMaxTriggers));
+        ? 0
+        : existing.pedalMaxTriggers === undefined
+        ? 1
+        : Math.min(99, Math.max(0, Number(existing.pedalMaxTriggers)));
+      selectedPedalHalf = existing.pedalHalfBehavior === 'full-page' ? 'full-page' : 'visible';
       if (confirmBtn) confirmBtn.textContent = 'Save Changes';
     } else {
       const currentRealPage = ctx?.realPage || state.pageNum || 1;
@@ -525,6 +624,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
       if (pedalCheckbox) pedalCheckbox.checked = false;
       selectedPedalPass = 1;
       selectedPedalTimes = 1;
+      selectedPedalHalf = 'visible';
       if (confirmBtn) confirmBtn.textContent = 'Place Jump Button';
     }
 
@@ -564,6 +664,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
     const pedalEnabled = !!(pedalCheckbox && pedalCheckbox.checked);
     const pedalOnPass = pedalEnabled ? selectedPedalPass : 1;
     const pedalMaxTriggers = pedalEnabled ? selectedPedalTimes : 1;
+    const pedalHalfBehavior = pedalEnabled ? selectedPedalHalf : 'visible';
 
     const strokesArr = getStrokesForPane(pane);
     if (editIndex >= 0 && strokesArr[editIndex]) {
@@ -574,6 +675,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
       item.pedalEnabled = pedalEnabled;
       item.pedalOnPass = pedalOnPass;
       item.pedalMaxTriggers = pedalMaxTriggers;
+      item.pedalHalfBehavior = pedalHalfBehavior;
       if (!item.id) {
         item.id = 'jp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       }
@@ -591,7 +693,8 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
         color: state.strokeColor,
         pedalEnabled,
         pedalOnPass,
-        pedalMaxTriggers
+        pedalMaxTriggers,
+        pedalHalfBehavior
       });
       setRedoForPane(pane, []);
       state.activePane = pane;

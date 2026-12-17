@@ -4,7 +4,13 @@ import { markBackupDirty, showToast, refreshIosStatusBarStrip } from './ui.js';
 import { autoSyncDirectoryIfConnected } from './backup.js';
 import { redrawAnnotations, hideSelectionFloatingBar } from './annotations.js';
 import { getJumpPinKey, getJumpPinStatus, getStrokesForPane } from './annotations/geometry.js';
-import { executeJumpPinNavigation, hideJumpReturnBadge, resolveDestinationReaderPage, resolveDestinationResolution } from './annotations/jump-pins.js';
+import {
+  executeJumpPinNavigation,
+  hideJumpReturnBadge,
+  isJumpPinEligibleInNextHalfSplit,
+  resolveDestinationReaderPage,
+  resolveDestinationResolution
+} from './annotations/jump-pins.js';
 import { focusReaderPedalInput, triggerPedalBadge } from './pedal.js';
 import {
   clearPageRenderCache,
@@ -111,16 +117,31 @@ function syncPedalJumpToggleUI() {
 
 function findArmedPedalJumpHint() {
   if (!state.pedalJumpsEnabled) return null;
+  const splitActive = isHalfPageSplitActive();
   const panes = [
-    { ctx: getPageContextAt(state.pageNum), strokes: state.strokes || [] }
+    { ctx: getPageContextAt(state.pageNum), strokes: state.strokes || [], isNextHalf: false }
   ];
-  if (state.twoPageMode && state.pageNum + 1 <= state.totalPages) {
-    panes.push({ ctx: getPageContextAt(state.pageNum + 1), strokes: getStrokesForPane('right') });
+  if (splitActive && state.pageNum + 1 <= state.totalPages) {
+    panes.push({
+      ctx: getPageContextAt(state.pageNum + 1),
+      strokes: state.strokesNextHalf || [],
+      isNextHalf: true
+    });
+  } else if (state.twoPageMode && state.pageNum + 1 <= state.totalPages) {
+    panes.push({
+      ctx: getPageContextAt(state.pageNum + 1),
+      strokes: getStrokesForPane('right'),
+      isNextHalf: false
+    });
   }
-  for (const { ctx, strokes } of panes) {
+
+  for (const { ctx, strokes, isNextHalf } of panes) {
     if (!ctx?.score) continue;
     const sortedJumps = strokes
-      .filter((it) => it && it.type === 'jump' && it.pedalEnabled)
+      .filter((it) => {
+        if (!it || it.type !== 'jump' || !it.pedalEnabled) return false;
+        return isNextHalf ? isJumpPinEligibleInNextHalfSplit(it, ctx.score, ctx.realPage) : true;
+      })
       .slice()
       .sort((a, b) => (a.y || 0) - (b.y || 0) || (a.x || 0) - (b.x || 0));
 
@@ -542,19 +563,35 @@ export function goToPage(target) {
 function tryHandlePedalJumpOnExit(fromPedal) {
   if (!state.pedalJumpsEnabled) return false;
 
-  const panes = [{ ctx: getPageContextAt(state.pageNum), strokes: state.strokes || [] }];
-  if (state.twoPageMode && state.pageNum + 1 <= state.totalPages) {
-    panes.push({ ctx: getPageContextAt(state.pageNum + 1), strokes: getStrokesForPane('right') });
+  const splitActive = isHalfPageSplitActive();
+  const panes = [
+    { ctx: getPageContextAt(state.pageNum), strokes: state.strokes || [], isNextHalf: false }
+  ];
+  if (splitActive && state.pageNum + 1 <= state.totalPages) {
+    panes.push({
+      ctx: getPageContextAt(state.pageNum + 1),
+      strokes: state.strokesNextHalf || [],
+      isNextHalf: true
+    });
+  } else if (state.twoPageMode && state.pageNum + 1 <= state.totalPages) {
+    panes.push({
+      ctx: getPageContextAt(state.pageNum + 1),
+      strokes: getStrokesForPane('right'),
+      isNextHalf: false
+    });
   }
 
   const increments = [];
   let triggeredPin = null;
   let triggeredScore = null;
 
-  outer: for (const { ctx, strokes } of panes) {
+  outer: for (const { ctx, strokes, isNextHalf } of panes) {
     if (!ctx?.score) continue;
     const sortedJumps = strokes
-      .filter((it) => it && it.type === 'jump' && it.pedalEnabled)
+      .filter((it) => {
+        if (!it || it.type !== 'jump' || !it.pedalEnabled) return false;
+        return isNextHalf ? isJumpPinEligibleInNextHalfSplit(it, ctx.score, ctx.realPage) : true;
+      })
       .slice()
       .sort((a, b) => (a.y || 0) - (b.y || 0) || (a.x || 0) - (b.x || 0));
 
@@ -562,6 +599,10 @@ function tryHandlePedalJumpOnExit(fromPedal) {
       const key = getJumpPinKey(ctx.score.id, ctx.realPage, item);
       const status = getJumpPinStatus(item, key);
       if (status.usedUp) continue;
+
+      // Nello split non stiamo ancora uscendo da pagina N+1:
+      // se un Jump visibile sopra non è armato adesso, NON incrementare il suo contatore.
+      if (isNextHalf && !status.armedNow) continue;
 
       const nextCount = status.usedCount + 1;
       increments.push([key, status.usedCount]);
