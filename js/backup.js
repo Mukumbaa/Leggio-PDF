@@ -8,11 +8,14 @@ const GIST_FILENAME = 'leggio-db.json';
 const GIST_DESC = 'Leggio PDF Sync Database';
 const CLOUD_DIRTY_KEY = 'leggio_cloud_dirty';
 const CLOUD_LAST_SYNC_KEY = 'leggio_last_cloud_sync_at';
+const CLOUD_REMOTE_UPDATED_AT_KEY = 'leggio_last_remote_updated_at';
 
 let refreshLibraryDataFn = null;
 let ensureFolderByNameFn = null;
 let cloudPushTimer = null;
 let cloudSyncInFlight = false;
+let localEditSeq = 0;
+let pendingSyncRequest = null;
 
 function getGistConfig() {
   return {
@@ -66,6 +69,7 @@ function updateGistModalUI(overrideStatus = null) {
 
 async function gistRequest(path, token, options = {}) {
   const res = await fetch(`https://api.github.com${path}`, {
+    cache: 'no-store',
     ...options,
     headers: {
       Accept: 'application/vnd.github+json',
@@ -84,182 +88,576 @@ async function gistRequest(path, token, options = {}) {
 }
 
 async function findExistingLeggioGist(token) {
-  const list = await gistRequest('/gists?per_page=50', token);
-  if (!Array.isArray(list)) return null;
-  const match = list.find(
-    (g) => g && g.files && g.files[GIST_FILENAME] && (g.description === GIST_DESC || !g.public)
-  );
-  return match ? match.id : null;
+  let privateFallback = null;
+  for (let page = 1; page <= 5; page++) {
+    const list = await gistRequest(`/gists?per_page=100&page=${page}`, token);
+    if (!Array.isArray(list) || list.length === 0) break;
+
+    const exact = list.find(
+      (g) => g && g.files && g.files[GIST_FILENAME] && g.description === GIST_DESC
+    );
+    if (exact) return exact.id;
+
+    if (!privateFallback) {
+      privateFallback = list.find(
+        (g) => g && g.files && g.files[GIST_FILENAME] && !g.public
+      ) || null;
+    }
+
+    if (list.length < 100) break;
+  }
+  return privateFallback ? privateFallback.id : null;
 }
 
-export async function pushToCloudGist({ silent = true } = {}) {
+function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map((v) => stableStringify(v)).join(',') + ']';
+  const keys = Object.keys(value)
+    .filter((k) => value[k] !== undefined)
+    .sort();
+  return '{' + keys.map((k) => JSON.stringify(k) + ':' + stableStringify(value[k])).join(',') + '}';
+}
+
+function findMatchingMetaIndex(list, targetMeta, targetFallbackId) {
+  if (targetMeta && targetMeta.contentHash) {
+    const idx = list.findIndex((m) => m && m.contentHash && m.contentHash === targetMeta.contentHash);
+    if (idx >= 0) return idx;
+  }
+  const id = targetFallbackId || (targetMeta && targetMeta.id);
+  if (id) {
+    const idx = list.findIndex((m) => m && m.id === id);
+    if (idx >= 0) return idx;
+  }
+  if (!targetMeta) return -1;
+  if (targetMeta.relativePath) {
+    const idx = list.findIndex((m) => m && m.relativePath === targetMeta.relativePath);
+    if (idx >= 0) return idx;
+  }
+  if (targetMeta.fileName) {
+    const norm = normalizeText(targetMeta.fileName);
+    const idx = list.findIndex((m) => m && normalizeText(m.fileName) === norm);
+    if (idx >= 0) return idx;
+  }
+  if (targetMeta.title) {
+    const norm = normalizeText(targetMeta.title);
+    const idx = list.findIndex((m) => m && normalizeText(m.title) === norm);
+    if (idx >= 0) return idx;
+  }
+  return -1;
+}
+
+function getScoreIdentityKey(meta, fallbackId) {
+  if (meta && meta.contentHash) return `hash:${meta.contentHash}`;
+  const id = fallbackId || (meta && meta.id);
+  if (meta && meta.relativePath) return `rel:${meta.relativePath}`;
+  if (meta && meta.fileName) return `file:${normalizeText(meta.fileName)}`;
+  if (meta && meta.title) return `title:${normalizeText(meta.title)}`;
+  return id ? `id:${id}` : 'unknown';
+}
+
+function normalizeScoreMetaForCompare(meta) {
+  if (!meta) return '';
+  return stableStringify({
+    contentHash: meta.contentHash || null,
+    title: meta.title || '',
+    customTitle: !!meta.customTitle,
+    fileName: meta.fileName || '',
+    relativePath: meta.relativePath || '',
+    folderName: meta.folderName || null,
+    lastPage: meta.lastPage || 1,
+    bookmarks: Array.isArray(meta.bookmarks) ? [...new Set(meta.bookmarks)].sort((a, b) => a - b) : [],
+    halfPages: Array.isArray(meta.halfPages) ? [...new Set(meta.halfPages)].sort((a, b) => a - b) : [],
+    halfPageMode: !!meta.halfPageMode,
+    bookmarkLabels: meta.bookmarkLabels && typeof meta.bookmarkLabels === 'object' ? meta.bookmarkLabels : {},
+    autoCrop: !!meta.autoCrop,
+    cropActive: meta.cropActive !== undefined ? !!meta.cropActive : !!meta.autoCrop,
+    manualCrops: meta.manualCrops && Object.keys(meta.manualCrops).length ? meta.manualCrops : undefined
+  });
+}
+
+function mergeScoreMeta(localMeta, remoteMeta, preferLocal) {
+  const localTs = Number(localMeta.updatedAt) || 0;
+  const remoteTs = Number(remoteMeta.updatedAt) || 0;
+  const localWins = localTs !== remoteTs ? localTs > remoteTs : preferLocal;
+  const winner = localWins ? localMeta : remoteMeta;
+  const loser = localWins ? remoteMeta : localMeta;
+
+  let title = winner.title;
+  let customTitle = !!winner.customTitle;
+  if (localMeta.customTitle && !remoteMeta.customTitle) {
+    title = localMeta.title;
+    customTitle = true;
+  } else if (remoteMeta.customTitle && !localMeta.customTitle) {
+    title = remoteMeta.title;
+    customTitle = true;
+  }
+
+  const mergedLabels = {
+    ...(loser.bookmarkLabels && typeof loser.bookmarkLabels === 'object' ? loser.bookmarkLabels : {}),
+    ...(winner.bookmarkLabels && typeof winner.bookmarkLabels === 'object' ? winner.bookmarkLabels : {})
+  };
+
+  const mergedCrops = {
+    ...(loser.manualCrops && typeof loser.manualCrops === 'object' ? loser.manualCrops : {}),
+    ...(winner.manualCrops && typeof winner.manualCrops === 'object' ? winner.manualCrops : {})
+  };
+
+  const merged = {
+    id: localMeta.id,
+    contentHash: localMeta.contentHash || remoteMeta.contentHash || null,
+    title,
+    customTitle,
+    fileName: localMeta.fileName || remoteMeta.fileName,
+    relativePath: localMeta.relativePath || remoteMeta.relativePath,
+    folderName: winner.folderName || loser.folderName || null,
+    lastPage: winner.lastPage || loser.lastPage || 1,
+    bookmarks: Array.from(new Set([...(remoteMeta.bookmarks || []), ...(localMeta.bookmarks || [])])).sort((a, b) => a - b),
+    halfPages: Array.from(new Set([...(remoteMeta.halfPages || []), ...(localMeta.halfPages || [])])).sort((a, b) => a - b),
+    halfPageMode: winner.halfPageMode !== undefined ? !!winner.halfPageMode : !!loser.halfPageMode,
+    bookmarkLabels: mergedLabels,
+    autoCrop: winner.autoCrop !== undefined ? !!winner.autoCrop : !!loser.autoCrop,
+    cropActive: winner.cropActive !== undefined ? !!winner.cropActive : !!winner.autoCrop,
+    manualCrops: Object.keys(mergedCrops).length ? mergedCrops : undefined
+  };
+
+  const maxTs = Math.max(localTs, remoteTs);
+  if (maxTs > 0) merged.updatedAt = maxTs;
+
+  const differsFromRemote =
+    normalizeScoreMetaForCompare(merged) !== normalizeScoreMetaForCompare(remoteMeta);
+  return { merged, differsFromRemote };
+}
+
+function getSetlistItemKey(item) {
+  const scoreKey = getScoreIdentityKey(item.scoreMeta, item.scoreId);
+  return `${scoreKey}::${item.fromPage || 1}-${item.toPage || item.fromPage || 1}`;
+}
+
+function normalizeSetlistForCompare(sl) {
+  return stableStringify({
+    id: sl.id,
+    name: sl.name || 'Setlist',
+    updatedAt: Number(sl.updatedAt) || 0,
+    items: (sl.items || []).map((it) => ({
+      id: it.id || '',
+      scoreKey: getScoreIdentityKey(it.scoreMeta, it.scoreId),
+      fromPage: it.fromPage || 1,
+      toPage: it.toPage || it.fromPage || 1,
+      pieceTitle: it.pieceTitle || ''
+    }))
+  });
+}
+
+function buildMergedCloudPayload(localPayload, remotePayload, { preferLocal = false } = {}) {
+  if (!remotePayload || remotePayload.app !== 'LeggioPDF') {
+    return { mergedPayload: localPayload, needsPush: true };
+  }
+
+  let needsPush = false;
+
+  // 1. Folders (unione per nome normalizzato)
+  const folderMap = new Map();
+  for (const f of remotePayload.folders || []) {
+    if (f && f.name) folderMap.set(normalizeText(f.name), f);
+  }
+  for (const f of localPayload.folders || []) {
+    if (f && f.name) {
+      const key = normalizeText(f.name);
+      if (!folderMap.has(key)) {
+        folderMap.set(key, f);
+        needsPush = true;
+      }
+    }
+  }
+
+  // 2. ScoresMeta (preserva i PDF presenti solo sul Gist)
+  const remoteScores = Array.isArray(remotePayload.scoresMeta) ? remotePayload.scoresMeta : [];
+  const matchedRemoteIdx = new Set();
+  const mergedScoresMeta = [];
+
+  for (const localMeta of localPayload.scoresMeta || []) {
+    const rIdx = findMatchingMetaIndex(remoteScores, localMeta, localMeta.id);
+    if (rIdx < 0) {
+      mergedScoresMeta.push(localMeta);
+      needsPush = true;
+    } else {
+      matchedRemoteIdx.add(rIdx);
+      const { merged, differsFromRemote } = mergeScoreMeta(localMeta, remoteScores[rIdx], preferLocal);
+      mergedScoresMeta.push(merged);
+      if (differsFromRemote) needsPush = true;
+    }
+  }
+  remoteScores.forEach((rm, idx) => {
+    if (!matchedRemoteIdx.has(idx)) mergedScoresMeta.push(rm);
+  });
+
+  // 3. Annotations (LWW per updatedAt su score+pagina, preserva i PDF remoti)
+  const resolveAnnScope = (ann) => {
+    const localMatch = matchScoreFromMeta(ann.scoreMeta, ann.scoreId);
+    if (localMatch) return `local:${localMatch.id}`;
+    return getScoreIdentityKey(ann.scoreMeta, ann.scoreId);
+  };
+
+  const annMap = new Map();
+  for (const rAnn of remotePayload.annotations || []) {
+    if (!rAnn || rAnn.page === undefined) continue;
+    const key = `${resolveAnnScope(rAnn)}::p${rAnn.page}`;
+    annMap.set(key, { source: 'remote', value: rAnn });
+  }
+  for (const lAnn of localPayload.annotations || []) {
+    if (!lAnn || lAnn.page === undefined) continue;
+    const key = `${resolveAnnScope(lAnn)}::p${lAnn.page}`;
+    const existing = annMap.get(key);
+    if (!existing) {
+      annMap.set(key, { source: 'local', value: lAnn });
+      needsPush = true;
+    } else {
+      const rAnn = existing.value;
+      const localTs = Number(lAnn.updatedAt) || 0;
+      const remoteTs = Number(rAnn.updatedAt) || 0;
+      const localWins = localTs !== remoteTs ? localTs > remoteTs : preferLocal;
+      if (localWins) {
+        annMap.set(key, { source: 'local', value: lAnn });
+        if (stableStringify(lAnn.strokes || []) !== stableStringify(rAnn.strokes || []) || localTs > remoteTs) {
+          needsPush = true;
+        }
+      }
+    }
+  }
+
+  // 4. Setlists (LWW per updatedAt, ma conserva gli item di PDF mancanti su questo dispositivo)
+  const remoteSetlists = new Map();
+  for (const rSl of remotePayload.setlists || []) {
+    if (rSl && rSl.id) remoteSetlists.set(rSl.id, rSl);
+  }
+  const mergedSetlists = [];
+  const handledSetlistIds = new Set();
+
+  for (const lSl of localPayload.setlists || []) {
+    if (!lSl || !lSl.id) continue;
+    handledSetlistIds.add(lSl.id);
+    const rSl = remoteSetlists.get(lSl.id);
+    if (!rSl) {
+      mergedSetlists.push(lSl);
+      needsPush = true;
+      continue;
+    }
+
+    const localTs = Number(lSl.updatedAt) || 0;
+    const remoteTs = Number(rSl.updatedAt) || 0;
+    const localWins = localTs !== remoteTs ? localTs > remoteTs : preferLocal;
+    const winner = localWins ? lSl : rSl;
+    const items = [...(winner.items || [])];
+
+    if (localWins) {
+      const seenItemIds = new Set(items.map((it) => it.id).filter(Boolean));
+      const seenItemKeys = new Set(items.map((it) => getSetlistItemKey(it)));
+      for (const rIt of rSl.items || []) {
+        const existsLocally = !!matchScoreFromMeta(rIt.scoreMeta, rIt.scoreId);
+        if (!existsLocally) {
+          const itemKey = getSetlistItemKey(rIt);
+          if ((!rIt.id || !seenItemIds.has(rIt.id)) && !seenItemKeys.has(itemKey)) {
+            items.push(rIt);
+            if (rIt.id) seenItemIds.add(rIt.id);
+            seenItemKeys.add(itemKey);
+          }
+        }
+      }
+    }
+
+    const mergedSl = {
+      ...winner,
+      id: lSl.id,
+      name: winner.name || 'Setlist',
+      items,
+      updatedAt: Math.max(localTs, remoteTs) || Date.now()
+    };
+    mergedSetlists.push(mergedSl);
+    if (normalizeSetlistForCompare(mergedSl) !== normalizeSetlistForCompare(rSl)) {
+      needsPush = true;
+    }
+  }
+
+  for (const [id, rSl] of remoteSetlists.entries()) {
+    if (!handledSetlistIds.has(id)) mergedSetlists.push(rSl);
+  }
+
+  const mergedPayload = {
+    app: 'LeggioPDF',
+    formatVersion: 3,
+    exportedAt: new Date().toISOString(),
+    folders: Array.from(folderMap.values()),
+    scoresMeta: mergedScoresMeta,
+    annotations: Array.from(annMap.values()).map((entry) => entry.value),
+    setlists: mergedSetlists
+  };
+
+  return { mergedPayload, needsPush };
+}
+
+async function fetchRemoteGistState(token, gistId) {
+  const gist = await gistRequest(`/gists/${gistId}`, token);
+  const fileEntry = gist && gist.files && gist.files[GIST_FILENAME];
+  if (!fileEntry) {
+    return { gist, payload: null, missingFile: true };
+  }
+
+  let rawJson = fileEntry.content;
+  if (fileEntry.truncated && fileEntry.raw_url) {
+    const rawRes = await fetch(fileEntry.raw_url, { cache: 'no-store' });
+    if (!rawRes.ok) {
+      throw new Error(`Unable to fetch full ${GIST_FILENAME} (${rawRes.status})`);
+    }
+    rawJson = await rawRes.text();
+  }
+
+  if (!rawJson) return { gist, payload: null, missingFile: true };
+  const parsed = JSON.parse(rawJson);
+  if (!parsed || parsed.app !== 'LeggioPDF') {
+    return { gist, payload: null, missingFile: true };
+  }
+  return { gist, payload: parsed, missingFile: false };
+}
+
+function queueFollowUpSync(request) {
+  if (!pendingSyncRequest) {
+    pendingSyncRequest = { ...request };
+  } else {
+    pendingSyncRequest.silent = pendingSyncRequest.silent && request.silent;
+    pendingSyncRequest.force = pendingSyncRequest.force || request.force;
+    if (request.mode === 'push' || pendingSyncRequest.mode === 'push') {
+      pendingSyncRequest.mode = 'push';
+    } else if (request.mode === 'pull' && pendingSyncRequest.mode === 'auto') {
+      pendingSyncRequest.mode = 'pull';
+    }
+  }
+}
+
+export async function syncWithCloudGist({ silent = true, force = false, mode = 'auto' } = {}) {
   const { token } = getGistConfig();
   let { gistId } = getGistConfig();
   if (!token) return false;
 
+  const effectiveMode = mode === 'auto' ? (isCloudDirty() ? 'push' : 'pull') : mode;
+  const preferLocal = effectiveMode === 'push';
+
   if (!navigator.onLine) {
-    setCloudDirty(true);
+    if (preferLocal) setCloudDirty(true);
     updateGistModalUI();
     return false;
   }
 
-  if (cloudSyncInFlight) return false;
+  if (cloudSyncInFlight) {
+    queueFollowUpSync({ silent, force, mode: effectiveMode });
+    return false;
+  }
+
   cloudSyncInFlight = true;
-  updateGistModalUI('Uploading leggio-db.json to GitHub Gist...');
+  const seqAtStart = localEditSeq;
+  const dirtyAtStart = isCloudDirty();
+  const hadExplicitGistId = !!gistId;
+
+  updateGistModalUI(preferLocal ? 'Syncing with GitHub Gist...' : 'Checking GitHub Gist for updates...');
 
   try {
-    const payload = await buildLightweightDbObject();
-    const content = JSON.stringify(payload, null, 2);
-
     if (!gistId) {
       gistId = await findExistingLeggioGist(token);
       if (gistId) localStorage.setItem(GIST_ID_KEY, gistId);
     }
 
-    let result;
+    let remoteGist = null;
+    let remotePayload = null;
+    let missingFile = false;
+
     if (gistId) {
       try {
-        result = await gistRequest(`/gists/${gistId}`, token, {
-          method: 'PATCH',
-          body: JSON.stringify({
-            description: GIST_DESC,
-            files: { [GIST_FILENAME]: { content } }
-          })
-        });
-      } catch (patchErr) {
-        if (patchErr.status === 404) {
+        const fetched = await fetchRemoteGistState(token, gistId);
+        remoteGist = fetched.gist;
+        remotePayload = fetched.payload;
+        missingFile = fetched.missingFile;
+      } catch (getErr) {
+        if (getErr && getErr.status === 404) {
+          if (hadExplicitGistId) {
+            const msg = 'Gist ID not found — check the ID or leave blank to auto-find';
+            updateGistModalUI(msg);
+            if (!silent) showToast(msg);
+            return false;
+          }
           localStorage.removeItem(GIST_ID_KEY);
           gistId = null;
         } else {
-          throw patchErr;
+          throw getErr;
         }
       }
     }
 
+    // Nessun Gist esistente: creane uno nuovo privato e carica lo stato locale
     if (!gistId) {
-      result = await gistRequest('/gists', token, {
+      const payload = await buildLightweightDbObject();
+      const created = await gistRequest('/gists', token, {
         method: 'POST',
         body: JSON.stringify({
           description: GIST_DESC,
           public: false,
-          files: { [GIST_FILENAME]: { content } }
+          files: { [GIST_FILENAME]: { content: JSON.stringify(payload, null, 2) } }
         })
       });
-      if (result && result.id) {
-        localStorage.setItem(GIST_ID_KEY, result.id);
+      if (created && created.id) {
+        localStorage.setItem(GIST_ID_KEY, created.id);
       }
-    }
-
-    setCloudDirty(false);
-    localStorage.setItem(CLOUD_LAST_SYNC_KEY, String(Date.parse(payload.exportedAt) || Date.now()));
-    markBackupDirty(false);
-    updateGistModalUI();
-    if (!silent) showToast('Synced to GitHub Gist');
-    return true;
-  } catch (err) {
-    setCloudDirty(true);
-    markBackupDirty(true);
-    const msg =
-      err && (err.status === 401 || err.status === 403)
-        ? 'Invalid GitHub token or missing "gist" permission'
-        : 'Offline or network error — changes kept safely in queue';
-    updateGistModalUI(msg);
-    if (!silent) showToast(msg);
-    return false;
-  } finally {
-    cloudSyncInFlight = false;
-  }
-}
-
-export async function pullFromCloudGistIfNewer({ silent = true, force = false } = {}) {
-  const { token } = getGistConfig();
-  let { gistId } = getGistConfig();
-  if (!token || !navigator.onLine) return false;
-
-  if (isCloudDirty() && !force) {
-    return pushToCloudGist({ silent });
-  }
-
-  if (cloudSyncInFlight) return false;
-  cloudSyncInFlight = true;
-  updateGistModalUI('Checking GitHub Gist for updates...');
-
-  try {
-    if (!gistId) {
-      gistId = await findExistingLeggioGist(token);
-      if (!gistId) {
-        cloudSyncInFlight = false;
-        return pushToCloudGist({ silent });
+      const syncTs = Date.parse(payload.exportedAt) || Date.now();
+      localStorage.setItem(CLOUD_LAST_SYNC_KEY, String(syncTs));
+      if (created && created.updated_at) {
+        localStorage.setItem(CLOUD_REMOTE_UPDATED_AT_KEY, created.updated_at);
       }
-      localStorage.setItem(GIST_ID_KEY, gistId);
-    }
-
-    const gist = await gistRequest(`/gists/${gistId}`, token);
-    const fileEntry = gist && gist.files && gist.files[GIST_FILENAME];
-    if (!fileEntry) {
-      updateGistModalUI();
-      return false;
-    }
-
-    let rawJson = fileEntry.content;
-    if (fileEntry.truncated && fileEntry.raw_url) {
-      const rawRes = await fetch(fileEntry.raw_url);
-      if (rawRes.ok) rawJson = await rawRes.text();
-    }
-
-    const remotePayload = JSON.parse(rawJson);
-    if (!remotePayload || remotePayload.app !== 'LeggioPDF') {
-      updateGistModalUI();
-      return false;
-    }
-
-    const remoteTs = Date.parse(remotePayload.exportedAt) || 0;
-    const localSyncTs = Number(localStorage.getItem(CLOUD_LAST_SYNC_KEY) || 0);
-
-    if (force || remoteTs > localSyncTs + 1000) {
-      const stats = await applyLightweightDbPayload(remotePayload);
-      localStorage.setItem(CLOUD_LAST_SYNC_KEY, String(remoteTs || Date.now()));
-      setCloudDirty(false);
-      markBackupDirty(false);
-      if (refreshLibraryDataFn) await refreshLibraryDataFn();
-      updateGistModalUI();
-      if (!silent) {
-        showToast(`Cloud sync complete (${stats.matchedScores} scores updated)`);
-      } else if (stats.matchedScores > 0) {
-        showToast('Library synced from GitHub Gist');
+      if (localEditSeq === seqAtStart && !pendingSyncRequest) {
+        setCloudDirty(false);
+        markBackupDirty(false);
       }
+      updateGistModalUI();
+      if (!silent) showToast('Created private GitHub Gist and synced');
       return true;
     }
 
+    // Gist esistente ma senza file leggio-db.json valido
+    if (missingFile) {
+      if (effectiveMode === 'pull' && state.scores.length === 0 && !dirtyAtStart) {
+        const msg = `No valid ${GIST_FILENAME} found in this Gist`;
+        updateGistModalUI(msg);
+        if (!silent) showToast(msg);
+        return false;
+      }
+      const payload = await buildLightweightDbObject();
+      const patched = await gistRequest(`/gists/${gistId}`, token, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          description: GIST_DESC,
+          files: { [GIST_FILENAME]: { content: JSON.stringify(payload, null, 2) } }
+        })
+      });
+      localStorage.setItem(CLOUD_LAST_SYNC_KEY, String(Date.parse(payload.exportedAt) || Date.now()));
+      if (patched && patched.updated_at) {
+        localStorage.setItem(CLOUD_REMOTE_UPDATED_AT_KEY, patched.updated_at);
+      }
+      if (localEditSeq === seqAtStart && !pendingSyncRequest) {
+        setCloudDirty(false);
+        markBackupDirty(false);
+      }
+      updateGistModalUI();
+      if (!silent) showToast('Initialized GitHub Gist and synced');
+      return true;
+    }
+
+    const remoteUpdatedAt = (remoteGist && remoteGist.updated_at) || '';
+    const lastRemoteUpdatedAt = localStorage.getItem(CLOUD_REMOTE_UPDATED_AT_KEY) || '';
+    const remoteTs = Date.parse(remotePayload.exportedAt) || 0;
+    const localSyncTs = Number(localStorage.getItem(CLOUD_LAST_SYNC_KEY) || 0);
+    const remoteChanged =
+      !lastRemoteUpdatedAt ||
+      (remoteUpdatedAt && remoteUpdatedAt !== lastRemoteUpdatedAt) ||
+      remoteTs > localSyncTs + 1000;
+
+    if (effectiveMode === 'pull' && !force && !dirtyAtStart && !remoteChanged) {
+      updateGistModalUI();
+      return false;
+    }
+
+    const localPayload = await buildLightweightDbObject();
+    const { mergedPayload, needsPush } = buildMergedCloudPayload(localPayload, remotePayload, {
+      preferLocal
+    });
+
+    let stats = { matchedScores: 0, ignoredScores: 0, syncedSetlists: 0 };
+    const shouldApplyLocally = remoteChanged || force || !preferLocal;
+    if (shouldApplyLocally) {
+      stats = await applyLightweightDbPayload(mergedPayload, null, {
+        preferLocal,
+        forceOverwrite: false
+      });
+      if (refreshLibraryDataFn) await refreshLibraryDataFn();
+    }
+
+    let finalUpdatedAt = remoteUpdatedAt;
+    if (needsPush) {
+      updateGistModalUI('Uploading merged leggio-db.json to GitHub Gist...');
+      const patched = await gistRequest(`/gists/${gistId}`, token, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          description: GIST_DESC,
+          files: { [GIST_FILENAME]: { content: JSON.stringify(mergedPayload, null, 2) } }
+        })
+      });
+      if (patched && patched.updated_at) finalUpdatedAt = patched.updated_at;
+    }
+
+    localStorage.setItem(CLOUD_LAST_SYNC_KEY, String(Date.now()));
+    if (finalUpdatedAt) {
+      localStorage.setItem(CLOUD_REMOTE_UPDATED_AT_KEY, finalUpdatedAt);
+    }
+
+    if (localEditSeq === seqAtStart && !pendingSyncRequest) {
+      setCloudDirty(false);
+      markBackupDirty(false);
+    }
+
     updateGistModalUI();
-    if (!silent) showToast('Already up to date with GitHub Gist');
-    return false;
+    if (!silent) {
+      if (needsPush && shouldApplyLocally && remoteChanged) {
+        showToast(`Cloud sync & merge complete (${stats.matchedScores} scores)`);
+      } else if (needsPush) {
+        showToast('Synced to GitHub Gist');
+      } else if (shouldApplyLocally && remoteChanged) {
+        showToast(`Cloud sync complete (${stats.matchedScores} scores updated)`);
+      } else {
+        showToast('Already up to date with GitHub Gist');
+      }
+    } else if (shouldApplyLocally && remoteChanged && !needsPush && stats.matchedScores > 0) {
+      showToast('Library synced from GitHub Gist');
+    }
+
+    return needsPush || (shouldApplyLocally && remoteChanged);
   } catch (err) {
+    if (preferLocal || dirtyAtStart) {
+      setCloudDirty(true);
+      markBackupDirty(true);
+    }
     const msg =
       err && (err.status === 401 || err.status === 403)
         ? 'Invalid GitHub token or missing "gist" permission'
-        : 'Unable to reach GitHub Gist right now';
+        : 'Offline or network error — changes kept safely locally';
     updateGistModalUI(msg);
     if (!silent) showToast(msg);
     return false;
   } finally {
     cloudSyncInFlight = false;
+    if (pendingSyncRequest && navigator.onLine) {
+      const next = pendingSyncRequest;
+      pendingSyncRequest = null;
+      setTimeout(() => {
+        syncWithCloudGist(next);
+      }, 150);
+    }
   }
+}
+
+export async function pushToCloudGist({ silent = true } = {}) {
+  return syncWithCloudGist({ silent, force: true, mode: 'push' });
+}
+
+export async function pullFromCloudGistIfNewer({ silent = true, force = false } = {}) {
+  return syncWithCloudGist({ silent, force, mode: isCloudDirty() && !force ? 'push' : 'pull' });
 }
 
 export async function syncCloudGistOnStartup() {
   const { token } = getGistConfig();
   if (!token || !navigator.onLine) return;
-  if (isCloudDirty()) {
-    await pushToCloudGist({ silent: true });
-  } else {
-    await pullFromCloudGistIfNewer({ silent: true, force: false });
-  }
+  await syncWithCloudGist({ silent: true, force: false, mode: isCloudDirty() ? 'push' : 'pull' });
 }
 
 function scheduleCloudGistPush(delayMs = 2500) {
   const { token } = getGistConfig();
   if (!token) return;
+  localEditSeq++;
   setCloudDirty(true);
   clearTimeout(cloudPushTimer);
   if (!navigator.onLine) {
@@ -267,7 +665,7 @@ function scheduleCloudGistPush(delayMs = 2500) {
     return;
   }
   cloudPushTimer = setTimeout(() => {
-    pushToCloudGist({ silent: true });
+    syncWithCloudGist({ silent: true, force: true, mode: 'push' });
   }, delayMs);
 }
 
@@ -349,7 +747,8 @@ export async function buildLightweightDbObject() {
       bookmarkLabels: s.bookmarkLabels || {},
       autoCrop: !!s.autoCrop,
       cropActive: s.cropActive !== undefined ? !!s.cropActive : !!s.autoCrop,
-      manualCrops: s.manualCrops && Object.keys(s.manualCrops).length ? s.manualCrops : undefined
+      manualCrops: s.manualCrops && Object.keys(s.manualCrops).length ? s.manualCrops : undefined,
+      updatedAt: Number(s.updatedAt) || undefined
     })),
     annotations: allAnnotations.map((a) => ({
       ...a,
@@ -365,7 +764,8 @@ export async function buildLightweightDbObject() {
   };
 }
 
-export async function applyLightweightDbPayload(payload, onProgress) {
+export async function applyLightweightDbPayload(payload, onProgress, options = {}) {
+  const { preferLocal = false, forceOverwrite = false } = options;
   let matchedScores = 0;
   let ignoredScores = 0;
   const oldIdToLocalScore = new Map();
@@ -400,14 +800,18 @@ export async function applyLightweightDbPayload(payload, onProgress) {
     matchedScores++;
     oldIdToLocalScore.set(meta.id, localScore);
 
+    const localTs = Number(localScore.updatedAt) || 0;
+    const incomingTs = Number(meta.updatedAt) || 0;
+    const applyIncomingFields = forceOverwrite || (incomingTs !== localTs ? incomingTs > localTs : !preferLocal);
+
     if (meta.contentHash && !localScore.contentHash) {
       localScore.contentHash = meta.contentHash;
     }
-    if (meta.customTitle && meta.title) {
+    if (meta.customTitle && meta.title && (applyIncomingFields || !localScore.customTitle)) {
       localScore.title = meta.title;
       localScore.customTitle = true;
     }
-    if (meta.folderName && !localScore.folderId && ensureFolderByNameFn) {
+    if (meta.folderName && ensureFolderByNameFn && (applyIncomingFields || !localScore.folderId)) {
       localScore.folderId = await ensureFolderByNameFn(meta.folderName);
     }
     if (Array.isArray(meta.bookmarks)) {
@@ -416,35 +820,61 @@ export async function applyLightweightDbPayload(payload, onProgress) {
     if (Array.isArray(meta.halfPages)) {
       localScore.halfPages = Array.from(new Set([...(localScore.halfPages || []), ...meta.halfPages])).sort((a, b) => a - b);
     }
-    if (meta.halfPageMode) localScore.halfPageMode = true;
     if (meta.bookmarkLabels && typeof meta.bookmarkLabels === 'object') {
-      localScore.bookmarkLabels = { ...(localScore.bookmarkLabels || {}), ...meta.bookmarkLabels };
+      localScore.bookmarkLabels = applyIncomingFields
+        ? { ...(localScore.bookmarkLabels || {}), ...meta.bookmarkLabels }
+        : { ...meta.bookmarkLabels, ...(localScore.bookmarkLabels || {}) };
     }
-    if (meta.lastPage) localScore.lastPage = meta.lastPage;
-    if (meta.autoCrop) localScore.autoCrop = true;
-    if (meta.cropActive !== undefined) localScore.cropActive = !!meta.cropActive;
     if (meta.manualCrops && typeof meta.manualCrops === 'object') {
-      localScore.manualCrops = { ...(localScore.manualCrops || {}), ...meta.manualCrops };
+      localScore.manualCrops = applyIncomingFields
+        ? { ...(localScore.manualCrops || {}), ...meta.manualCrops }
+        : { ...meta.manualCrops, ...(localScore.manualCrops || {}) };
     }
+    if (applyIncomingFields) {
+      if (meta.halfPageMode !== undefined) localScore.halfPageMode = !!meta.halfPageMode;
+      if (meta.lastPage) localScore.lastPage = meta.lastPage;
+      if (meta.autoCrop !== undefined) localScore.autoCrop = !!meta.autoCrop;
+      if (meta.cropActive !== undefined) localScore.cropActive = !!meta.cropActive;
+    }
+    if (incomingTs > localTs) localScore.updatedAt = incomingTs;
+
     await dbPut('scores', localScore);
     doneSteps++;
     await report(`Syncing favorites (${matchedScores} scores)...`);
   }
 
+  const existingAnnotations = await dbGetAll('annotations');
+  const existingAnnMap = new Map(existingAnnotations.map((a) => [a.key, a]));
+
   for (const ann of annotations) {
     const localScore = oldIdToLocalScore.get(ann.scoreId) || matchScoreFromMeta(ann.scoreMeta, ann.scoreId);
     if (localScore) {
-      await dbPut('annotations', {
-        key: `${localScore.id}_p${ann.page}`,
-        scoreId: localScore.id,
-        page: ann.page,
-        strokes: ann.strokes || [],
-        updatedAt: ann.updatedAt || Date.now()
-      });
+      const key = `${localScore.id}_p${ann.page}`;
+      const existing = existingAnnMap.get(key);
+      const localTs = existing ? Number(existing.updatedAt) || 0 : -1;
+      const incomingTs = Number(ann.updatedAt) || 0;
+      const shouldWrite =
+        forceOverwrite ||
+        !existing ||
+        (incomingTs !== localTs ? incomingTs > localTs : !preferLocal);
+
+      if (shouldWrite) {
+        const record = {
+          key,
+          scoreId: localScore.id,
+          page: ann.page,
+          strokes: ann.strokes || [],
+          updatedAt: incomingTs || Date.now()
+        };
+        await dbPut('annotations', record);
+        existingAnnMap.set(key, record);
+      }
     }
     doneSteps++;
     await report(`Restoring annotations (${doneSteps}/${totalSteps})...`);
   }
+
+  const existingSetlistMap = new Map(state.setlists.map((s) => [s.id, s]));
 
   for (const sl of setlists) {
     const mappedItems = [];
@@ -460,12 +890,22 @@ export async function applyLightweightDbPayload(payload, onProgress) {
       });
     }
     if (mappedItems.length > 0) {
-      await dbPut('setlists', {
-        id: sl.id || 'setlist_' + Date.now(),
-        name: sl.name || 'Setlist',
-        items: mappedItems,
-        updatedAt: sl.updatedAt || Date.now()
-      });
+      const existing = existingSetlistMap.get(sl.id);
+      const localTs = existing ? Number(existing.updatedAt) || 0 : -1;
+      const incomingTs = Number(sl.updatedAt) || 0;
+      const shouldWrite =
+        forceOverwrite ||
+        !existing ||
+        (incomingTs !== localTs ? incomingTs > localTs : !preferLocal);
+
+      if (shouldWrite) {
+        await dbPut('setlists', {
+          id: sl.id || 'setlist_' + Date.now(),
+          name: sl.name || 'Setlist',
+          items: mappedItems,
+          updatedAt: incomingTs || Date.now()
+        });
+      }
     }
     doneSteps++;
     await report(`Restoring setlist: ${sl.name || 'Setlist'}...`, true);
@@ -508,14 +948,12 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
 
   window.addEventListener('online', () => {
     updateGistModalUI();
-    if (isCloudDirty()) {
-      pushToCloudGist({ silent: true });
-    }
+    syncWithCloudGist({ silent: true, force: false, mode: isCloudDirty() ? 'push' : 'pull' });
   });
   window.addEventListener('offline', () => updateGistModalUI());
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && navigator.onLine && isCloudDirty()) {
-      pushToCloudGist({ silent: true });
+    if (document.visibilityState === 'visible' && navigator.onLine && getGistConfig().token) {
+      syncWithCloudGist({ silent: true, force: false, mode: isCloudDirty() ? 'push' : 'pull' });
     }
   });
 
@@ -526,29 +964,33 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
       showToast('Paste your GitHub Personal Access Token first');
       return;
     }
+    const prev = getGistConfig();
+    const switchedSource = !prev.token || gistId !== prev.gistId;
+
     localStorage.setItem(GIST_TOKEN_KEY, token);
     if (gistId) localStorage.setItem(GIST_ID_KEY, gistId);
     else localStorage.removeItem(GIST_ID_KEY);
 
-    if (state.scores.length === 0 && !isCloudDirty()) {
-      await pullFromCloudGistIfNewer({ silent: false, force: true });
-    } else {
-      await pushToCloudGist({ silent: false });
+    if (switchedSource) {
+      localStorage.removeItem(CLOUD_LAST_SYNC_KEY);
+      localStorage.removeItem(CLOUD_REMOTE_UPDATED_AT_KEY);
     }
+
+    const mode = switchedSource || (state.scores.length === 0 && !isCloudDirty()) ? 'pull' : 'auto';
+    await syncWithCloudGist({ silent: false, force: true, mode });
   });
 
   document.getElementById('btn-gist-sync-now')?.addEventListener('click', async () => {
-    if (isCloudDirty()) {
-      await pushToCloudGist({ silent: false });
-    } else {
-      await pullFromCloudGistIfNewer({ silent: false, force: true });
-    }
+    await syncWithCloudGist({ silent: false, force: true, mode: 'auto' });
   });
 
   document.getElementById('btn-gist-disconnect')?.addEventListener('click', () => {
     clearTimeout(cloudPushTimer);
+    pendingSyncRequest = null;
     localStorage.removeItem(GIST_TOKEN_KEY);
     localStorage.removeItem(GIST_ID_KEY);
+    localStorage.removeItem(CLOUD_LAST_SYNC_KEY);
+    localStorage.removeItem(CLOUD_REMOTE_UPDATED_AT_KEY);
     setCloudDirty(false);
     updateGistModalUI('Disconnected from GitHub Gist');
     showToast('GitHub Gist disconnected');
@@ -701,11 +1143,11 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
           }
         }
         if (refreshLibraryDataFn) await refreshLibraryDataFn();
-        const stats = await applyLightweightDbPayload(payload);
+        const stats = await applyLightweightDbPayload(payload, null, { forceOverwrite: true });
         if (refreshLibraryDataFn) await refreshLibraryDataFn();
         statusEl.textContent = `ZIP restore complete: ${stats.matchedScores} scores updated.`;
       } else {
-        const stats = await applyLightweightDbPayload(JSON.parse(await file.text()));
+        const stats = await applyLightweightDbPayload(JSON.parse(await file.text()), null, { forceOverwrite: true });
         if (refreshLibraryDataFn) await refreshLibraryDataFn();
         if (state.scores.length === 0 && stats.ignoredScores > 0) {
           statusEl.textContent = `Notes for ${stats.ignoredScores} scores ready! Now click "Import Folder" (or "Load PDF") to select your PDFs: they will link automatically.`;
