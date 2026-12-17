@@ -65,7 +65,8 @@ export function closeAllModals(restoreFocus = true) {
     'modal-backup',
     'modal-setlist-editor',
     'modal-jump-pin',
-    'modal-text-note'
+    'modal-text-note',
+    'modal-barre'
   ].forEach((id) => {
     const el = document.getElementById(id);
     if (el) {

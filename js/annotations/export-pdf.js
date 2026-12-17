@@ -1,7 +1,7 @@
 import { state, triggerBinaryDownload } from '../state.js';
 import { dbGet } from '../db.js';
 import { showToast } from '../ui.js';
-import { CIRCLED_STRINGS, toWinAnsiSafe } from './geometry.js';
+import { CIRCLED_STRINGS, getBarreMinLength, toWinAnsiSafe } from './geometry.js';
 
 export function initPdfExport({ getCurrentPageContext }) {
   const btnExport = document.getElementById('btn-reader-export-pdf');
@@ -39,6 +39,8 @@ export function initPdfExport({ getCurrentPageContext }) {
         if (!strokes.length) continue;
 
         const { width, height } = copiedPage.getSize();
+        const scale = width / 800;
+
         for (const item of strokes) {
           if (item.type === 'jump') continue;
 
@@ -49,7 +51,7 @@ export function initPdfExport({ getCurrentPageContext }) {
             parseInt(hex.substring(4, 6), 16) / 255 || 0
           );
           if (item.type === 'stamp') {
-            const sz = (item.fontSize || 16) * (width / 800);
+            const sz = (item.fontSize || 16) * scale;
             const cx = item.x * width;
             const cy = height - item.y * height;
             const stringDigit = CIRCLED_STRINGS[item.text];
@@ -81,8 +83,46 @@ export function initPdfExport({ getCurrentPageContext }) {
                 color: col
               });
             }
+          } else if (item.type === 'barre') {
+            const sz = (item.fontSize || 16) * scale;
+            const safeTxt = toWinAnsiSafe(item.text || 'CI');
+            if (!safeTxt) continue;
+            const cx = item.x * width;
+            const cy = height - item.y * height;
+            const textW = stampFont.widthOfTextAtSize(safeTxt, sz);
+
+            copiedPage.drawText(safeTxt, {
+              x: cx - textW / 2,
+              y: cy - sz * 0.32,
+              size: sz,
+              font: stampFont,
+              color: col
+            });
+
+            if (item.hasLine) {
+              const lineStartX = cx + textW / 2 + 4 * scale;
+              const minLen = getBarreMinLength(item);
+              const span = Math.max(minLen, item.length || 0.12);
+              const endX = Math.max(lineStartX + 6 * scale, Math.min(0.99, item.x + span) * width);
+              const lineY = cy + sz * 0.15;
+              const hookH = Math.max(4 * scale, sz * 0.52);
+              const thickness = Math.max(1.0, (item.size || 2) * 0.85 * scale);
+
+              copiedPage.drawLine({
+                start: { x: lineStartX, y: lineY },
+                end: { x: endX, y: lineY },
+                thickness,
+                color: col
+              });
+              copiedPage.drawLine({
+                start: { x: endX, y: lineY },
+                end: { x: endX, y: lineY - hookH },
+                thickness,
+                color: col
+              });
+            }
           } else if (item.type === 'text') {
-            const sz = (item.fontSize || 15) * (width / 800);
+            const sz = (item.fontSize || 15) * scale;
             const safeTxt = toWinAnsiSafe(item.text);
             if (!safeTxt) continue;
             const textW = noteFont.widthOfTextAtSize(safeTxt, sz);
@@ -97,7 +137,7 @@ export function initPdfExport({ getCurrentPageContext }) {
             });
           } else {
             const pts = item.points || [];
-            const thickness = (item.size || 2) * (width / 800);
+            const thickness = (item.size || 2) * scale;
             const opacity = item.type === 'highlighter' ? 0.28 : 1.0;
             for (let i = 1; i < pts.length; i++) {
               copiedPage.drawLine({

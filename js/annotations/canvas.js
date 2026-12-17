@@ -5,6 +5,8 @@ import { autoSyncDirectoryIfConnected } from '../backup.js';
 import {
   CIRCLED_STRINGS,
   formatJumpBadgeText,
+  getBarreMinLength,
+  getCurrentHalfSplitRatio,
   getItemBounds,
   getJumpPinKey,
   getJumpPinStatus,
@@ -46,19 +48,25 @@ export function hideSelectionFloatingBar() {
 
 export function showSelectionFloatingBar(bounds, item, pane = 'left') {
   const selectionFloatingBar = document.getElementById('selection-floating-bar');
-  const isScalableText = !!(item && (item.type === 'stamp' || item.type === 'text'));
+  const isScalableText = !!(
+    item &&
+    (item.type === 'stamp' || item.type === 'text' || item.type === 'barre')
+  );
   const isLine = !!(item && item.type === 'line');
   const isHairpin = !!(item && (item.type === 'cresc' || item.type === 'dim'));
-  const isJump = !!(item && item.type === 'jump');
+  const isBarreLine = !!(item && item.type === 'barre' && item.hasLine);
+  const isEditable = !!(item && (item.type === 'jump' || item.type === 'barre'));
 
   document.getElementById('btn-sel-smaller').style.display = isScalableText ? 'inline-flex' : 'none';
   document.getElementById('btn-sel-larger').style.display = isScalableText ? 'inline-flex' : 'none';
-  document.getElementById('btn-sel-shorter').style.display = isLine || isHairpin ? 'inline-flex' : 'none';
-  document.getElementById('btn-sel-longer').style.display = isLine || isHairpin ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-shorter').style.display =
+    isLine || isHairpin || isBarreLine ? 'inline-flex' : 'none';
+  document.getElementById('btn-sel-longer').style.display =
+    isLine || isHairpin || isBarreLine ? 'inline-flex' : 'none';
   document.getElementById('btn-sel-narrower').style.display = isHairpin ? 'inline-flex' : 'none';
   document.getElementById('btn-sel-wider').style.display = isHairpin ? 'inline-flex' : 'none';
   const editBtn = document.getElementById('btn-sel-edit');
-  if (editBtn) editBtn.style.display = isJump ? 'inline-flex' : 'none';
+  if (editBtn) editBtn.style.display = isEditable ? 'inline-flex' : 'none';
 
   const currentColor = ((item && item.color) || '#0A0A0A').toUpperCase();
   document.querySelectorAll('.sel-ink-btn').forEach((btn) => {
@@ -82,7 +90,7 @@ export function showSelectionFloatingBar(bounds, item, pane = 'left') {
   }
 
   selectionFloatingBar.style.display = 'flex';
-  const maxLeft = isHairpin ? 32 : isScalableText || isLine ? 42 : 56;
+  const maxLeft = isHairpin || isBarreLine ? 32 : isScalableText || isLine ? 42 : 56;
   selectionFloatingBar.style.left = `${Math.min(maxLeft, Math.max(2, normMinX * 100))}%`;
   const topPct = visMinY > 0.12 ? (visMinY - 0.075) * 100 : (visMaxY + 0.025) * 100;
   selectionFloatingBar.style.top = `${Math.min(88, Math.max(2, topPct))}%`;
@@ -146,6 +154,41 @@ function drawStrokesListOnContext(drawCtx, w, h, strokesArr, selectedIdx, jumpIn
         drawCtx.textAlign = 'center';
         drawCtx.textBaseline = 'middle';
         drawCtx.fillText(item.text, cx, cy);
+      }
+    } else if (item.type === 'barre') {
+      const basePx = item.fontSize || 16;
+      const sz = Math.max(10, Math.round(basePx * scaleFactor));
+      const vis = toVisibleCropPoint({ x: item.x, y: item.y }, crop);
+      const cx = vis.x * w;
+      const cy = vis.y * h;
+      const labelText = String(item.text || 'CI');
+      const accent = item.color || '#0A0A0A';
+
+      drawCtx.font = `bold ${sz}px Georgia, serif`;
+      drawCtx.fillStyle = accent;
+      drawCtx.textAlign = 'center';
+      drawCtx.textBaseline = 'middle';
+      drawCtx.fillText(labelText, cx, cy);
+
+      if (item.hasLine) {
+        const textW = drawCtx.measureText(labelText).width;
+        const lineStartX = cx + textW / 2 + 4 * scaleFactor;
+        const minLen = getBarreMinLength(item);
+        const span = Math.max(minLen, item.length || 0.12);
+        const visEnd = toVisibleCropPoint({ x: Math.min(0.99, item.x + span), y: item.y }, crop);
+        const endX = Math.max(lineStartX + 6 * scaleFactor, visEnd.x * w);
+        const lineY = cy - sz * 0.15;
+        const hookH = Math.max(5, sz * 0.52);
+
+        drawCtx.beginPath();
+        drawCtx.lineCap = 'round';
+        drawCtx.lineJoin = 'round';
+        drawCtx.strokeStyle = accent;
+        drawCtx.lineWidth = Math.max(1.3, (item.size || 2) * 0.85 * scaleFactor);
+        drawCtx.moveTo(lineStartX, lineY);
+        drawCtx.lineTo(endX, lineY);
+        drawCtx.lineTo(endX, lineY + hookH);
+        drawCtx.stroke();
       }
     } else if (item.type === 'text') {
       const basePx = item.fontSize || 15;
@@ -257,19 +300,22 @@ function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx, isPrimaryLeft = 
   const drawCtx = canvasEl.getContext('2d');
   const w = canvasEl.width;
   const h = canvasEl.height;
+
+  drawCtx.clearRect(0, 0, w, h);
+  if (state.hideAnnotations) return;
+
   const jumpInteractive = areJumpPinsInteractive();
   const leftCtx = getCurrentPageContextFn ? getCurrentPageContextFn('left') : null;
 
-  drawCtx.clearRect(0, 0, w, h);
-
   if (isPrimaryLeft && isHalfSplitActive()) {
     const activePane = state.activePane || 'left';
-    const halfH = Math.floor(h / 2);
+    const splitRatio = getCurrentHalfSplitRatio();
+    const splitH = Math.max(1, Math.min(h - 1, Math.floor(h * splitRatio)));
     const nextHalfCtx = getCurrentPageContextFn ? getCurrentPageContextFn('next-half') : null;
 
     drawCtx.save();
     drawCtx.beginPath();
-    drawCtx.rect(0, 0, w, halfH);
+    drawCtx.rect(0, 0, w, splitH);
     drawCtx.clip();
     drawStrokesListOnContext(
       drawCtx,
@@ -284,7 +330,7 @@ function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx, isPrimaryLeft = 
 
     drawCtx.save();
     drawCtx.beginPath();
-    drawCtx.rect(0, halfH, w, h - halfH);
+    drawCtx.rect(0, splitH, w, h - splitH);
     drawCtx.clip();
     drawStrokesListOnContext(
       drawCtx,

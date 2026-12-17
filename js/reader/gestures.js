@@ -5,6 +5,7 @@ import { focusReaderPedalInput } from '../pedal.js';
 import { clearPageRenderCache } from './pdf-cache.js';
 
 let onRenderCurrentPageFn = null;
+let onStageModeChangeFn = null;
 
 function isBrowserFullscreen() {
   return !!(document.fullscreenElement || document.webkitFullscreenElement);
@@ -26,6 +27,7 @@ export function setStageMode(enabled) {
 
   const labelEl = document.getElementById('label-reader-fullscreen');
   if (labelEl) labelEl.textContent = enabled || isBrowserFullscreen() ? 'Exit Full Screen' : 'Full Screen';
+  if (onStageModeChangeFn) onStageModeChangeFn(enabled);
 
   if (viewReader.style.display !== 'none') {
     clearPageRenderCache();
@@ -35,8 +37,15 @@ export function setStageMode(enabled) {
   }
 }
 
-export function initReaderGestures({ onRenderCurrentPage, onNextPage, onPrevPage, onApplyZoomRatio }) {
+export function initReaderGestures({
+  onRenderCurrentPage,
+  onNextPage,
+  onPrevPage,
+  onApplyZoomRatio,
+  onStageModeChange
+}) {
   onRenderCurrentPageFn = onRenderCurrentPage;
+  onStageModeChangeFn = onStageModeChange || null;
 
   const viewReader = document.getElementById('view-reader');
   const stageViewport = document.getElementById('stage-viewport');
@@ -158,7 +167,13 @@ export function initReaderGestures({ onRenderCurrentPage, onNextPage, onPrevPage
   stageViewport.addEventListener(
     'touchstart',
     (e) => {
-      if (e.target.closest('.jump-pin-hit-btn, #jump-return-badge, #selection-floating-bar, button, input, select')) return;
+      if (
+        e.target.closest(
+          '.jump-pin-hit-btn, #jump-return-badge, #half-page-divider-label, #selection-floating-bar, button, input, select'
+        )
+      ) {
+        return;
+      }
       if (e.touches.length === 2) {
         touchSwipeMulti = true;
         touchSwipeStart = null;
@@ -280,7 +295,7 @@ export function initReaderGestures({ onRenderCurrentPage, onNextPage, onPrevPage
 
   stageViewport.addEventListener('click', (e) => {
     if (Date.now() - lastTouchEndTime < 600) return;
-    if (e.target.closest('#selection-floating-bar, .jump-pin-hit-btn, button, input, select')) return;
+    if (e.target.closest('#selection-floating-bar, .jump-pin-hit-btn, #half-page-divider-label, button, input, select')) return;
     if (tryTriggerJumpPinAtClientPoint(e.clientX, e.clientY)) return;
     if (state.drawMode) return;
     handleReaderTapZone(e.clientX);

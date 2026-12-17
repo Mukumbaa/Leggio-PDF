@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'leggio-pdf-v26';
+const CACHE_VERSION = 'leggio-pdf-v27';
 const LOCAL_CACHE = `${CACHE_VERSION}-local`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;
 
@@ -20,6 +20,7 @@ const LOCAL_ASSETS = [
   './js/setlists.js',
   './js/annotations.js',
   './js/annotations/geometry.js',
+  './js/annotations/barre-modal.js',
   './js/annotations/jump-pins.js',
   './js/annotations/text-modal.js',
   './js/annotations/canvas.js',

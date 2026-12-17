@@ -80,6 +80,35 @@
 #jump-return-badge:active:not(:disabled) {
   transform: translateX(-50%) scale(0.97) !important;
 }
+
+/* Adjustable Half-Page Divider Handle */
+#half-page-divider-label {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: rgba(15, 15, 15, 0.9);
+  color: #FFFFFF;
+  font-family: Inter, sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  white-space: nowrap;
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#half-page-divider-label.divider-locked {
+  font-size: 10px;
+  padding: 2px 8px;
+  border-color: transparent;
+  box-shadow: none;
+}
+
 /* Full-screen next-action hint (half-page / pedal jump) */
 #stage-next-hint {
   bottom: calc(4.1rem + var(--safe-bottom));

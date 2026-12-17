@@ -1,8 +1,19 @@
-import { isFullCropRect, parseCropRect, state } from './state.js';
+import {
+  clampHalfPageSplit,
+  getHalfPageSplitRatio,
+  isFullCropRect,
+  parseCropRect,
+  setHalfPageSplitRatio,
+  state
+} from './state.js';
 import { dbPut, dbGet } from './db.js';
 import { markBackupDirty, showToast, refreshIosStatusBarStrip } from './ui.js';
 import { autoSyncDirectoryIfConnected } from './backup.js';
-import { redrawAnnotations, hideSelectionFloatingBar } from './annotations.js';
+import {
+  redrawAnnotations,
+  hideSelectionFloatingBar,
+  syncHideAnnotationsButtonUI
+} from './annotations.js';
 import { getJumpPinKey, getJumpPinStatus, getStrokesForPane } from './annotations/geometry.js';
 import {
   executeJumpPinNavigation,
@@ -42,11 +53,38 @@ export {
 let refreshLibraryDataFn = null;
 let openSetlistEditorFn = null;
 let lastOpenedDocumentId = null;
+let currentSplitComposite = null;
 
 function resetPedalJumpSession() {
   state.jumpPassCounts.clear();
   state.pedalJumpHistory = [];
   hideJumpReturnBadge();
+}
+
+export function syncHalfPageDividerUI(previewPct = null) {
+  const dividerEl = document.getElementById('half-page-divider');
+  const dividerLabelEl = document.getElementById('half-page-divider-label');
+  if (!dividerEl || !dividerLabelEl) return;
+
+  if (!isHalfPageSplitActive()) {
+    dividerEl.style.display = 'none';
+    return;
+  }
+
+  const ctx = getPageContextAt(state.pageNum);
+  const splitRatio = getHalfPageSplitRatio(ctx?.score, ctx?.realPage);
+  dividerEl.style.display = 'block';
+  dividerEl.style.top = `${(splitRatio * 100).toFixed(3)}%`;
+
+  const locked = !!state.stageMode;
+  dividerLabelEl.classList.toggle('divider-locked', locked);
+  dividerLabelEl.style.pointerEvents = locked ? 'none' : 'auto';
+  dividerLabelEl.style.cursor = locked ? 'default' : 'ns-resize';
+  dividerLabelEl.style.touchAction = locked ? 'auto' : 'none';
+
+  const pctPrefix = previewPct !== null ? `${previewPct}% · ` : '';
+  const iconPrefix = locked ? '' : '⇅ ';
+  dividerLabelEl.textContent = `${iconPrefix}${pctPrefix}p.${state.pageNum + 1} ↑ · p.${state.pageNum} ↓`;
 }
 
 function syncHalfPageButtonUI() {
@@ -118,8 +156,10 @@ function syncPedalJumpToggleUI() {
 function findArmedPedalJumpHint() {
   if (!state.pedalJumpsEnabled) return null;
   const splitActive = isHalfPageSplitActive();
+  const leftCtx = getPageContextAt(state.pageNum);
+  const splitRatio = splitActive ? getHalfPageSplitRatio(leftCtx?.score, leftCtx?.realPage) : 0.5;
   const panes = [
-    { ctx: getPageContextAt(state.pageNum), strokes: state.strokes || [], isNextHalf: false }
+    { ctx: leftCtx, strokes: state.strokes || [], isNextHalf: false }
   ];
   if (splitActive && state.pageNum + 1 <= state.totalPages) {
     panes.push({
@@ -140,7 +180,7 @@ function findArmedPedalJumpHint() {
     const sortedJumps = strokes
       .filter((it) => {
         if (!it || it.type !== 'jump' || !it.pedalEnabled) return false;
-        return isNextHalf ? isJumpPinEligibleInNextHalfSplit(it, ctx.score, ctx.realPage) : true;
+        return isNextHalf ? isJumpPinEligibleInNextHalfSplit(it, ctx.score, ctx.realPage, splitRatio) : true;
       })
       .slice()
       .sort((a, b) => (a.y || 0) - (b.y || 0) || (a.x || 0) - (b.x || 0));
@@ -173,10 +213,10 @@ function updateStageNextHint() {
         : `p.${item.targetPage}`;
     const suffix =
       status.maxTriggers === 0
-      ? ' (∞)'
-      : status.maxTriggers > 1
-      ? ` (${status.nextStep}/${status.maxTriggers})`
-      : '';
+        ? ' (∞)'
+        : status.maxTriggers > 1
+          ? ` (${status.nextStep}/${status.maxTriggers})`
+          : '';
     parts.push(`↷ ${lbl}${targetLabel}${suffix}`);
   }
 
@@ -230,6 +270,9 @@ export async function openScoreInReader(scoreId, initialPage) {
     state.pageNum = Math.min(Math.max(1, initialPage || score.lastPage || 1), state.totalPages);
     state.halfPageOffset = false;
     state.strokesNextHalf = [];
+    state.hideAnnotations = false;
+    syncHideAnnotationsButtonUI();
+    currentSplitComposite = null;
     resetPedalJumpSession();
 
     if ((score.halfPageMode || (score.halfPages && score.halfPages.length > 0)) && state.twoPageMode) {
@@ -267,8 +310,6 @@ async function applyRenderedPageEntryToStage(
   const pdfCanvas = document.getElementById('pdf-canvas');
   const pdfCtx = pdfCanvas.getContext('2d', { alpha: false });
   const drawCanvas = document.getElementById('draw-canvas');
-  const dividerEl = document.getElementById('half-page-divider');
-  const dividerLabelEl = document.getElementById('half-page-divider-label');
 
   const savedAnn = await dbGet('annotations', `${ctx.score.id}_p${ctx.realPage}`);
   state.customScale = entry.scale;
@@ -293,28 +334,24 @@ async function applyRenderedPageEntryToStage(
   const isHalfSplit = !!(!hasRight && nextHalfCtx && nextHalfEntry && isHalfPageSplitActive());
 
   if (isHalfSplit) {
+    currentSplitComposite = { ctx, nextHalfCtx, entry, nextHalfEntry };
+    const splitRatio = getHalfPageSplitRatio(ctx.score, ctx.realPage);
     const nw = nextHalfEntry.canvas.width;
     const nh = nextHalfEntry.canvas.height;
-    const halfH = Math.floor(h / 2);
-    const halfNh = Math.floor(nh / 2);
+    const splitH = Math.max(1, Math.min(h - 1, Math.floor(h * splitRatio)));
+    const splitNh = Math.max(1, Math.min(nh - 1, Math.floor(nh * splitRatio)));
 
-    pdfCtx.drawImage(nextHalfEntry.canvas, 0, 0, nw, halfNh, 0, 0, w, halfH);
-    pdfCtx.drawImage(entry.canvas, 0, Math.floor(h / 2), w, h - halfH, 0, halfH, w, h - halfH);
+    pdfCtx.drawImage(nextHalfEntry.canvas, 0, 0, nw, splitNh, 0, 0, w, splitH);
+    pdfCtx.drawImage(entry.canvas, 0, splitH, w, h - splitH, 0, splitH, w, h - splitH);
 
     const savedAnnNext = await dbGet('annotations', `${nextHalfCtx.score.id}_p${nextHalfCtx.realPage}`);
     state.strokesNextHalf = savedAnnNext && Array.isArray(savedAnnNext.strokes) ? savedAnnNext.strokes : [];
-
-    if (dividerEl) {
-      dividerEl.style.display = 'block';
-      if (dividerLabelEl) {
-        dividerLabelEl.textContent = `p.${state.pageNum + 1} ↑ · p.${state.pageNum} ↓`;
-      }
-    }
   } else {
+    currentSplitComposite = null;
     pdfCtx.drawImage(entry.canvas, 0, 0);
     state.strokesNextHalf = [];
-    if (dividerEl) dividerEl.style.display = 'none';
   }
+  syncHalfPageDividerUI();
 
   sheetWrapper.classList.toggle('two-page-spread', hasRight);
 
@@ -383,12 +420,15 @@ export async function renderCurrentPage() {
   const docId = state.activeSetlist
     ? `sl_${state.activeSetlist.id}`
     : state.currentScore
-    ? `sc_${state.currentScore.id}`
-    : null;
+      ? `sc_${state.currentScore.id}`
+      : null;
   if (docId && docId !== lastOpenedDocumentId) {
     lastOpenedDocumentId = docId;
     state.halfPageOffset = false;
     state.strokesNextHalf = [];
+    state.hideAnnotations = false;
+    syncHideAnnotationsButtonUI();
+    currentSplitComposite = null;
     resetPedalJumpSession();
     if ((ctx.score?.halfPageMode || (ctx.score?.halfPages?.length > 0)) && state.twoPageMode) {
       state.twoPageMode = false;
@@ -407,8 +447,8 @@ export async function renderCurrentPage() {
 
   const rightCtx =
     state.twoPageMode && state.pageNum + 1 <= state.totalPages
-    ? getPageContextAt(state.pageNum + 1)
-    : null;
+      ? getPageContextAt(state.pageNum + 1)
+      : null;
 
   const splitActive = isHalfPageSplitActive();
   const nextHalfCtx = splitActive ? getPageContextAt(state.pageNum + 1) : null;
@@ -491,8 +531,8 @@ function updateReaderHeaderAndControls(ctx, rightCtx = null, isHalfSplit = false
     if (rightCtx) {
       folderBadge.textContent =
         rightCtx.score.id === ctx.score.id
-        ? `${ctx.score.title} (pp. ${ctx.realPage}–${rightCtx.realPage})`
-        : `${ctx.score.title} (p.${ctx.realPage}) • ${rightCtx.score.title} (p.${rightCtx.realPage})`;
+          ? `${ctx.score.title} (pp. ${ctx.realPage}–${rightCtx.realPage})`
+          : `${ctx.score.title} (p.${ctx.realPage}) • ${rightCtx.score.title} (p.${rightCtx.realPage})`;
     } else {
       folderBadge.textContent = `${ctx.score.title} (Page ${ctx.realPage})`;
     }
@@ -564,8 +604,10 @@ function tryHandlePedalJumpOnExit(fromPedal) {
   if (!state.pedalJumpsEnabled) return false;
 
   const splitActive = isHalfPageSplitActive();
+  const leftCtx = getPageContextAt(state.pageNum);
+  const splitRatio = splitActive ? getHalfPageSplitRatio(leftCtx?.score, leftCtx?.realPage) : 0.5;
   const panes = [
-    { ctx: getPageContextAt(state.pageNum), strokes: state.strokes || [], isNextHalf: false }
+    { ctx: leftCtx, strokes: state.strokes || [], isNextHalf: false }
   ];
   if (splitActive && state.pageNum + 1 <= state.totalPages) {
     panes.push({
@@ -590,7 +632,7 @@ function tryHandlePedalJumpOnExit(fromPedal) {
     const sortedJumps = strokes
       .filter((it) => {
         if (!it || it.type !== 'jump' || !it.pedalEnabled) return false;
-        return isNextHalf ? isJumpPinEligibleInNextHalfSplit(it, ctx.score, ctx.realPage) : true;
+        return isNextHalf ? isJumpPinEligibleInNextHalfSplit(it, ctx.score, ctx.realPage, splitRatio) : true;
       })
       .slice()
       .sort((a, b) => (a.y || 0) - (b.y || 0) || (a.x || 0) - (b.x || 0));
@@ -600,8 +642,6 @@ function tryHandlePedalJumpOnExit(fromPedal) {
       const status = getJumpPinStatus(item, key);
       if (status.usedUp) continue;
 
-      // Nello split non stiamo ancora uscendo da pagina N+1:
-      // se un Jump visibile sopra non è armato adesso, NON incrementare il suo contatore.
       if (isNextHalf && !status.armedNow) continue;
 
       const nextCount = status.usedCount + 1;
@@ -753,6 +793,9 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     hideSelectionFloatingBar();
     state.halfPageOffset = false;
     state.strokesNextHalf = [];
+    state.hideAnnotations = false;
+    syncHideAnnotationsButtonUI();
+    currentSplitComposite = null;
     resetPedalJumpSession();
     lastOpenedDocumentId = null;
     const rpi = document.getElementById('reader-pedal-input');
@@ -787,6 +830,106 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   syncPedalJumpToggleUI();
   syncWarmPaperUI();
   syncCropButtonUI();
+  syncHalfPageDividerUI();
+
+  // Adjustable half-page divider drag (locked in Stage Mode)
+  const dividerLabelEl = document.getElementById('half-page-divider-label');
+  if (dividerLabelEl) {
+    let dividerDrag = null;
+
+    dividerLabelEl.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!state.stageMode && isHalfPageSplitActive()) e.stopPropagation();
+      },
+      { passive: true }
+    );
+    dividerLabelEl.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!state.stageMode && isHalfPageSplitActive() && dividerDrag) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      },
+      { passive: false }
+    );
+    dividerLabelEl.addEventListener(
+      'touchend',
+      (e) => {
+        if (!state.stageMode && isHalfPageSplitActive()) e.stopPropagation();
+      },
+      { passive: true }
+    );
+
+    dividerLabelEl.addEventListener('pointerdown', (e) => {
+      if (state.stageMode || !isHalfPageSplitActive() || !currentSplitComposite) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      state.selectedIndex = -1;
+      hideSelectionFloatingBar();
+
+      dividerLabelEl.setPointerCapture?.(e.pointerId);
+      dividerDrag = {
+        pointerId: e.pointerId,
+        moved: false
+      };
+    });
+
+    const applyDividerRatioFromClientY = (clientY) => {
+      if (!dividerDrag || !currentSplitComposite || state.stageMode) return;
+      const { ctx, entry, nextHalfEntry } = currentSplitComposite;
+      const rect = sheetWrapper.getBoundingClientRect();
+      if (rect.height <= 0) return;
+
+      const raw = (clientY - rect.top) / rect.height;
+      const nextRatio = clampHalfPageSplit(raw, true);
+      setHalfPageSplitRatio(ctx.score, ctx.realPage, nextRatio);
+
+      const pdfCanvas = document.getElementById('pdf-canvas');
+      const pdfCtx = pdfCanvas.getContext('2d', { alpha: false });
+      const w = entry.canvas.width;
+      const h = entry.canvas.height;
+      const nw = nextHalfEntry.canvas.width;
+      const nh = nextHalfEntry.canvas.height;
+      const splitH = Math.max(1, Math.min(h - 1, Math.floor(h * nextRatio)));
+      const splitNh = Math.max(1, Math.min(nh - 1, Math.floor(nh * nextRatio)));
+
+      pdfCtx.drawImage(nextHalfEntry.canvas, 0, 0, nw, splitNh, 0, 0, w, splitH);
+      pdfCtx.drawImage(entry.canvas, 0, splitH, w, h - splitH, 0, splitH, w, h - splitH);
+
+      syncHalfPageDividerUI(Math.round(nextRatio * 100));
+      redrawAnnotations();
+    };
+
+    window.addEventListener('pointermove', (e) => {
+      if (!dividerDrag || e.pointerId !== dividerDrag.pointerId || state.stageMode) return;
+      e.preventDefault();
+      dividerDrag.moved = true;
+      applyDividerRatioFromClientY(e.clientY);
+    });
+
+    const finishDividerDrag = async (e) => {
+      if (!dividerDrag || e.pointerId !== dividerDrag.pointerId) return;
+      const wasMoved = dividerDrag.moved;
+      const comp = currentSplitComposite;
+      dividerDrag = null;
+      syncHalfPageDividerUI(null);
+      if (wasMoved && comp?.ctx?.score) {
+        const sc = comp.ctx.score;
+        sc.updatedAt = Date.now();
+        await dbPut('scores', sc);
+        markBackupDirty(true);
+        await autoSyncDirectoryIfConnected();
+        updateStageNextHint();
+        updateReaderHeaderAndControls(comp.ctx, null, true);
+      }
+    };
+
+    window.addEventListener('pointerup', finishDividerDrag);
+    window.addEventListener('pointercancel', finishDividerDrag);
+  }
 
   document.getElementById('btn-warm-paper-toggle')?.addEventListener('click', () => {
     state.warmPaper = ((Number(state.warmPaper) || 0) + 1) % 4;
@@ -903,14 +1046,14 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     if (ctx) {
       const rightCtx =
         state.twoPageMode && state.pageNum + 1 <= state.totalPages
-        ? getPageContextAt(state.pageNum + 1)
-        : null;
+          ? getPageContextAt(state.pageNum + 1)
+          : null;
       updateReaderHeaderAndControls(ctx, rightCtx, isHalfPageSplitActive());
     }
     showToast(
       state.pedalJumpsEnabled
-      ? 'Pedal Auto-Jump ON (triggers armed jumps)'
-      : 'Pedal Auto-Jump OFF (normal page turns)'
+        ? 'Pedal Auto-Jump ON (triggers armed jumps)'
+        : 'Pedal Auto-Jump OFF (normal page turns)'
     );
   });
 
@@ -922,8 +1065,8 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     if (ctx) {
       const rightCtx =
         state.twoPageMode && state.pageNum + 1 <= state.totalPages
-        ? getPageContextAt(state.pageNum + 1)
-        : null;
+          ? getPageContextAt(state.pageNum + 1)
+          : null;
       updateReaderHeaderAndControls(ctx, rightCtx, isHalfPageSplitActive());
     }
     showToast('Jump pass counters reset');
@@ -963,8 +1106,8 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
       await renderCurrentPage();
       showToast(
         nextAll
-        ? `Half-page (½P) enabled on ALL pages of "${ctx.score.title}"`
-        : `Whole-score half-page disabled for "${ctx.score.title}"`
+          ? `Half-page (½P) enabled on ALL pages of "${ctx.score.title}"`
+          : `Whole-score half-page disabled for "${ctx.score.title}"`
       );
     }
 
@@ -1036,8 +1179,8 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
       await renderCurrentPage();
       showToast(
         nextEnabled
-        ? `½P enabled on Page ${ctx.realPage} (hold ½P for whole score)`
-        : `½P disabled on Page ${ctx.realPage}`
+          ? `½P enabled on Page ${ctx.realPage} (hold ½P for whole score)`
+          : `½P disabled on Page ${ctx.realPage}`
       );
     });
   }
@@ -1114,8 +1257,8 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     onHeaderRefresh: (ctx) => {
       const rightCtx =
         state.twoPageMode && state.pageNum + 1 <= state.totalPages
-        ? getPageContextAt(state.pageNum + 1)
-        : null;
+          ? getPageContextAt(state.pageNum + 1)
+          : null;
       updateReaderHeaderAndControls(ctx, rightCtx, isHalfPageSplitActive());
     }
   });
@@ -1124,7 +1267,8 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     onRenderCurrentPage: renderCurrentPage,
     onNextPage: nextPage,
     onPrevPage: prevPage,
-    onApplyZoomRatio: applyZoomRatioWithCenterPreserved
+    onApplyZoomRatio: applyZoomRatioWithCenterPreserved,
+    onStageModeChange: () => syncHalfPageDividerUI()
   });
 
   window.addEventListener('leggio:jump-page', (e) => {

@@ -46,6 +46,7 @@ export const state = {
 
   drawMode: false,
   pencilOnly: false,
+  hideAnnotations: false,
   tool: 'pen',
   strokeColor: '#0A0A0A',
   strokeSize: 2,
@@ -74,6 +75,38 @@ export const state = {
   jumpPassCounts: new Map(),
   pedalJumpHistory: []
 };
+
+export function clampHalfPageSplit(val, snapCenter = false) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0.5;
+  let clamped = Math.min(0.85, Math.max(0.15, n));
+  if (snapCenter && Math.abs(clamped - 0.5) < 0.015) clamped = 0.5;
+  return Math.round(clamped * 1000) / 1000;
+}
+
+export function getHalfPageSplitRatio(score, realPage) {
+  if (!score || !score.halfPageSplits || typeof score.halfPageSplits !== 'object') return 0.5;
+  const raw = score.halfPageSplits[realPage];
+  if (raw === undefined || raw === null) return 0.5;
+  return clampHalfPageSplit(raw, false);
+}
+
+export function setHalfPageSplitRatio(score, realPage, ratio) {
+  if (!score || !realPage) return 0.5;
+  const clean = clampHalfPageSplit(ratio, false);
+  if (!score.halfPageSplits || typeof score.halfPageSplits !== 'object') {
+    score.halfPageSplits = {};
+  }
+  if (Math.abs(clean - 0.5) < 0.002) {
+    delete score.halfPageSplits[realPage];
+    if (Object.keys(score.halfPageSplits).length === 0) {
+      delete score.halfPageSplits;
+    }
+    return 0.5;
+  }
+  score.halfPageSplits[realPage] = clean;
+  return clean;
+}
 
 export function parseCropRect(raw) {
   if (!raw) return null;

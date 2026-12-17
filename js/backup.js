@@ -168,6 +168,8 @@ function normalizeScoreMetaForCompare(meta) {
     bookmarks: Array.isArray(meta.bookmarks) ? [...new Set(meta.bookmarks)].sort((a, b) => a - b) : [],
     halfPages: Array.isArray(meta.halfPages) ? [...new Set(meta.halfPages)].sort((a, b) => a - b) : [],
     halfPageMode: !!meta.halfPageMode,
+    halfPageSplits:
+      meta.halfPageSplits && Object.keys(meta.halfPageSplits).length ? meta.halfPageSplits : undefined,
     bookmarkLabels: meta.bookmarkLabels && typeof meta.bookmarkLabels === 'object' ? meta.bookmarkLabels : {},
     autoCrop: !!meta.autoCrop,
     cropActive: meta.cropActive !== undefined ? !!meta.cropActive : !!meta.autoCrop,
@@ -202,6 +204,11 @@ function mergeScoreMeta(localMeta, remoteMeta, preferLocal) {
     ...(winner.manualCrops && typeof winner.manualCrops === 'object' ? winner.manualCrops : {})
   };
 
+  const mergedSplits = {
+    ...(loser.halfPageSplits && typeof loser.halfPageSplits === 'object' ? loser.halfPageSplits : {}),
+    ...(winner.halfPageSplits && typeof winner.halfPageSplits === 'object' ? winner.halfPageSplits : {})
+  };
+
   const merged = {
     id: localMeta.id,
     contentHash: localMeta.contentHash || remoteMeta.contentHash || null,
@@ -214,6 +221,7 @@ function mergeScoreMeta(localMeta, remoteMeta, preferLocal) {
     bookmarks: Array.from(new Set([...(remoteMeta.bookmarks || []), ...(localMeta.bookmarks || [])])).sort((a, b) => a - b),
     halfPages: Array.from(new Set([...(remoteMeta.halfPages || []), ...(localMeta.halfPages || [])])).sort((a, b) => a - b),
     halfPageMode: winner.halfPageMode !== undefined ? !!winner.halfPageMode : !!loser.halfPageMode,
+    halfPageSplits: Object.keys(mergedSplits).length ? mergedSplits : undefined,
     bookmarkLabels: mergedLabels,
     autoCrop: winner.autoCrop !== undefined ? !!winner.autoCrop : !!loser.autoCrop,
     cropActive: winner.cropActive !== undefined ? !!winner.cropActive : !!winner.autoCrop,
@@ -255,7 +263,7 @@ function buildMergedCloudPayload(localPayload, remotePayload, { preferLocal = fa
 
   let needsPush = false;
 
-  // 1. Folders (unione per nome normalizzato)
+  // 1. Folders
   const folderMap = new Map();
   for (const f of remotePayload.folders || []) {
     if (f && f.name) folderMap.set(normalizeText(f.name), f);
@@ -270,7 +278,7 @@ function buildMergedCloudPayload(localPayload, remotePayload, { preferLocal = fa
     }
   }
 
-  // 2. ScoresMeta (preserva i PDF presenti solo sul Gist)
+  // 2. ScoresMeta
   const remoteScores = Array.isArray(remotePayload.scoresMeta) ? remotePayload.scoresMeta : [];
   const matchedRemoteIdx = new Set();
   const mergedScoresMeta = [];
@@ -291,7 +299,7 @@ function buildMergedCloudPayload(localPayload, remotePayload, { preferLocal = fa
     if (!matchedRemoteIdx.has(idx)) mergedScoresMeta.push(rm);
   });
 
-  // 3. Annotations (LWW per updatedAt su score+pagina, preserva i PDF remoti)
+  // 3. Annotations
   const resolveAnnScope = (ann) => {
     const localMatch = matchScoreFromMeta(ann.scoreMeta, ann.scoreId);
     if (localMatch) return `local:${localMatch.id}`;
@@ -325,7 +333,7 @@ function buildMergedCloudPayload(localPayload, remotePayload, { preferLocal = fa
     }
   }
 
-  // 4. Setlists (LWW per updatedAt, ma conserva gli item di PDF mancanti su questo dispositivo)
+  // 4. Setlists
   const remoteSetlists = new Map();
   for (const rSl of remotePayload.setlists || []) {
     if (rSl && rSl.id) remoteSetlists.set(rSl.id, rSl);
@@ -491,7 +499,6 @@ export async function syncWithCloudGist({ silent = true, force = false, mode = '
       }
     }
 
-    // Nessun Gist esistente: creane uno nuovo privato e carica lo stato locale
     if (!gistId) {
       const payload = await buildLightweightDbObject();
       const created = await gistRequest('/gists', token, {
@@ -519,7 +526,6 @@ export async function syncWithCloudGist({ silent = true, force = false, mode = '
       return true;
     }
 
-    // Gist esistente ma senza file leggio-db.json valido
     if (missingFile) {
       if (effectiveMode === 'pull' && state.scores.length === 0 && !dirtyAtStart) {
         const msg = `No valid ${GIST_FILENAME} found in this Gist`;
@@ -744,6 +750,8 @@ export async function buildLightweightDbObject() {
       bookmarks: s.bookmarks || [],
       halfPages: Array.isArray(s.halfPages) ? s.halfPages : [],
       halfPageMode: !!s.halfPageMode,
+      halfPageSplits:
+        s.halfPageSplits && Object.keys(s.halfPageSplits).length ? s.halfPageSplits : undefined,
       bookmarkLabels: s.bookmarkLabels || {},
       autoCrop: !!s.autoCrop,
       cropActive: s.cropActive !== undefined ? !!s.cropActive : !!s.autoCrop,
@@ -819,6 +827,11 @@ export async function applyLightweightDbPayload(payload, onProgress, options = {
     }
     if (Array.isArray(meta.halfPages)) {
       localScore.halfPages = Array.from(new Set([...(localScore.halfPages || []), ...meta.halfPages])).sort((a, b) => a - b);
+    }
+    if (meta.halfPageSplits && typeof meta.halfPageSplits === 'object') {
+      localScore.halfPageSplits = applyIncomingFields
+        ? { ...(localScore.halfPageSplits || {}), ...meta.halfPageSplits }
+        : { ...meta.halfPageSplits, ...(localScore.halfPageSplits || {}) };
     }
     if (meta.bookmarkLabels && typeof meta.bookmarkLabels === 'object') {
       localScore.bookmarkLabels = applyIncomingFields

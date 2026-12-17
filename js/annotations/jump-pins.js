@@ -3,6 +3,7 @@ import { refreshIosStatusBarStrip, showToast } from '../ui.js';
 import {
   escapeHtmlAttr,
   formatJumpBadgeText,
+  getCurrentHalfSplitRatio,
   getJumpPinHalfDimensions,
   getJumpPinKey,
   getJumpPinStatus,
@@ -16,18 +17,17 @@ let pendingJumpPlacement = null;
 let jumpReturnTimer = null;
 let jumpReturnTargetPage = null;
 
-
-export const HALF_SPLIT_TOP_VISIBLE_MAX_Y = 0.49;
+export const HALF_SPLIT_TOP_VISIBLE_MAX_Y = 0.5;
 
 export function getJumpPinVisiblePoint(pin, score, realPage) {
   const crop = score ? getActiveCropForPage(score, realPage) : FULL_PAGE_CROP;
   return toVisibleCropPoint({ x: pin.x, y: pin.y }, crop);
 }
 
-export function isJumpPinEligibleInNextHalfSplit(pin, score, realPage) {
+export function isJumpPinEligibleInNextHalfSplit(pin, score, realPage, splitRatio = 0.5) {
   if (!pin || pin.type !== 'jump' || !pin.pedalEnabled) return false;
   if (pin.pedalHalfBehavior === 'full-page') return false;
-  return getJumpPinVisiblePoint(pin, score, realPage).y < HALF_SPLIT_TOP_VISIBLE_MAX_Y;
+  return getJumpPinVisiblePoint(pin, score, realPage).y < splitRatio;
 }
 
 export function hideJumpReturnBadge() {
@@ -146,13 +146,14 @@ export function executeJumpPinNavigation(pin, { silentToast = false, sourceScore
 }
 
 export function areJumpPinsInteractive() {
+  if (state.hideAnnotations) return false;
   if (!state.drawMode) return true;
   if (state.activeStamp) return false;
-  return !['select', 'eraser', 'jump', 'text'].includes(state.tool);
+  return !['select', 'eraser', 'jump', 'text', 'barre'].includes(state.tool);
 }
 
 export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
-  if (!areJumpPinsInteractive()) return false;
+  if (state.hideAnnotations || !areJumpPinsInteractive()) return false;
 
   const leftCanvas = document.getElementById('draw-canvas');
   if (leftCanvas) {
@@ -169,19 +170,21 @@ export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
       const ny = (clientY - rect.top) / rect.height;
 
       const split = isHalfSplitActive();
-      const ctxMain = getCurrentPageContextFn ? getCurrentPageContextFn(split && ny < 0.5 ? 'next-half' : 'left') : null;
+      const splitRatio = split ? getCurrentHalfSplitRatio() : 0.5;
+      const inTopHalf = split && ny < splitRatio;
+      const ctxMain = getCurrentPageContextFn ? getCurrentPageContextFn(inTopHalf ? 'next-half' : 'left') : null;
       const crop = ctxMain?.score ? getActiveCropForPage(ctxMain.score, ctxMain.realPage) : FULL_PAGE_CROP;
       const cw = Math.max(0.05, crop.right - crop.left);
       const ch = Math.max(0.05, crop.bottom - crop.top);
       const storedPt = toStoredCropPoint({ x: nx, y: ny }, crop);
 
       const strokesToCheck = split
-        ? ny < 0.5
+        ? inTopHalf
           ? (state.strokesNextHalf || []).filter(
-              (it) => it && it.type === 'jump' && toVisibleCropPoint({ x: it.x, y: it.y }, crop).y < 0.5
+              (it) => it && it.type === 'jump' && toVisibleCropPoint({ x: it.x, y: it.y }, crop).y < splitRatio
             )
           : (state.strokes || []).filter(
-              (it) => it && it.type === 'jump' && toVisibleCropPoint({ x: it.x, y: it.y }, crop).y >= 0.5
+              (it) => it && it.type === 'jump' && toVisibleCropPoint({ x: it.x, y: it.y }, crop).y >= splitRatio
             )
         : (state.strokes || []).filter((it) => it && it.type === 'jump');
 
@@ -262,7 +265,7 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
   const container = ensureJumpPinContainer(pane);
   if (!container) return;
 
-  if (!areJumpPinsInteractive()) {
+  if (state.hideAnnotations || !areJumpPinsInteractive()) {
     if (container.dataset.pinsSig !== '') {
       container.dataset.pinsSig = '';
       if (container.childElementCount > 0) container.innerHTML = '';
@@ -272,6 +275,7 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
 
   let entries = [];
   if (pane === 'left' && isHalfSplitActive()) {
+    const splitRatio = getCurrentHalfSplitRatio();
     const nextCtx = getCurrentPageContextFn ? getCurrentPageContextFn('next-half') : null;
     const leftCtx = getCurrentPageContextFn ? getCurrentPageContextFn('left') : null;
     const nextCrop = nextCtx?.score ? getActiveCropForPage(nextCtx.score, nextCtx.realPage) : FULL_PAGE_CROP;
@@ -281,7 +285,7 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
         (it) =>
           it &&
           it.type === 'jump' &&
-          toVisibleCropPoint({ x: it.x, y: it.y }, nextCrop).y < HALF_SPLIT_TOP_VISIBLE_MAX_Y
+          toVisibleCropPoint({ x: it.x, y: it.y }, nextCrop).y < splitRatio
       )
       .map((pin) => ({
         pin,
@@ -290,7 +294,12 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
         crop: nextCrop
       }));
     const bottomPins = (state.strokes || [])
-      .filter((it) => it && it.type === 'jump' && toVisibleCropPoint({ x: it.x, y: it.y }, leftCrop).y >= 0.51)
+      .filter(
+        (it) =>
+          it &&
+          it.type === 'jump' &&
+          toVisibleCropPoint({ x: it.x, y: it.y }, leftCrop).y >= splitRatio
+      )
       .map((pin) => ({
         pin,
         score: leftCtx?.score || null,
@@ -330,7 +339,7 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
   const sig = enriched
     .map(
       ({ pin, visPos, status, labelText }) =>
-      `${visPos.x.toFixed(4)}_${visPos.y.toFixed(4)}_${pin.color || ''}_${status.mode}_${labelText}`
+        `${visPos.x.toFixed(4)}_${visPos.y.toFixed(4)}_${pin.color || ''}_${status.mode}_${labelText}`
     )
     .join('|');
   if (container.dataset.pinsSig === sig) return;
@@ -610,10 +619,10 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
       selectedPedalPass = rawPass === 0 ? 1 : Math.min(99, Math.max(1, rawPass));
       selectedPedalTimes =
         rawPass === 0
-        ? 0
-        : existing.pedalMaxTriggers === undefined
-        ? 1
-        : Math.min(99, Math.max(0, Number(existing.pedalMaxTriggers)));
+          ? 0
+          : existing.pedalMaxTriggers === undefined
+            ? 1
+            : Math.min(99, Math.max(0, Number(existing.pedalMaxTriggers)));
       selectedPedalHalf = existing.pedalHalfBehavior === 'full-page' ? 'full-page' : 'visible';
       if (confirmBtn) confirmBtn.textContent = 'Save Changes';
     } else {

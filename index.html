@@ -54,7 +54,6 @@
           <span id="header-setlists-count">0</span>
         </button>
 
-
         <button type="button" id="btn-open-backup-modal" class="mono-btn px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 relative" title="Sync and Backup">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125" /></svg>
           <span class="hidden sm:inline">Backup</span>
@@ -234,6 +233,13 @@
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
         <span id="label-pencil-only">Pencil + Touch</span>
       </button>
+
+      <button type="button" id="btn-toggle-hide-annotations" class="w-full py-2 px-1 rounded-lg mono-btn flex flex-col items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-center" title="Temporarily hide/show all annotations (resets when reopening score)">
+        <svg class="icon-notes-visible w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" /><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+        <svg class="icon-notes-hidden w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88" /></svg>
+        <span id="label-hide-annotations">Hide Notes</span>
+      </button>
+
       <div class="w-full h-px" style="background-color: var(--border-line)"></div>
 
       <div class="grid grid-cols-2 gap-1 w-full">
@@ -243,7 +249,7 @@
         <button type="button" data-tool="pen" class="tool-btn mono-btn-solid h-9 rounded-lg flex items-center justify-center" title="Freehand Pen">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" /></svg>
         </button>
-        <button type="button" data-tool="line" class="tool-btn mono-btn h-9 rounded-lg flex items-center justify-center" title="Straight Line (Barré / Glissando)">
+        <button type="button" data-tool="line" class="tool-btn mono-btn h-9 rounded-lg flex items-center justify-center" title="Straight Line (Glissando / Guide)">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M4 18L20 6" /></svg>
         </button>
         <button type="button" data-tool="highlighter" class="tool-btn mono-btn h-9 rounded-lg flex items-center justify-center" title="Highlighter">
@@ -256,9 +262,8 @@
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7l16 5-16 5" /></svg>
         </button>
         <button type="button" data-tool="text" class="tool-btn mono-btn h-9 rounded-lg flex items-center justify-center font-serif font-bold text-base" title="Free Text Note">T</button>
-        <button type="button" data-tool="jump" class="tool-btn mono-btn h-9 rounded-lg flex items-center justify-center" title="Place Repeat / Coda Jump Button">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" /></svg>
-        </button>
+        <button type="button" data-tool="jump" class="tool-btn mono-btn h-9 rounded-lg flex items-center justify-center font-bold text-[10px]" title="Place Repeat / Coda Jump Button">Jump</button>
+        <button type="button" data-tool="barre" class="tool-btn mono-btn h-9 rounded-lg flex items-center justify-center font-serif font-bold text-[10px]" title="Barré (C / ½C with optional line)">Barré</button>
         <button type="button" data-tool="eraser" class="tool-btn mono-btn h-9 rounded-lg flex items-center justify-center" title="Eraser">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 20H8.5l-4.21-4.3a1 1 0 010-1.41l10-10a1 1 0 011.41 0l5 5a1 1 0 010 1.41L11.5 20" /></svg>
         </button>
@@ -286,14 +291,6 @@
         <button type="button" data-stamp="3" class="stamp-btn mono-btn h-7 rounded text-xs font-bold">3</button>
         <button type="button" data-stamp="4" class="stamp-btn mono-btn h-7 rounded text-xs font-bold">4</button>
         <button type="button" data-stamp="0" class="stamp-btn mono-btn h-7 rounded text-xs font-bold" title="Open string">0</button>
-        <button type="button" data-stamp="½C" class="stamp-btn mono-btn h-7 rounded text-[11px] font-bold" title="Half Barré">½C</button>
-        <button type="button" data-stamp="CI" class="stamp-btn mono-btn h-7 rounded text-[11px] font-bold" title="Barré I">CI</button>
-        <button type="button" data-stamp="CII" class="stamp-btn mono-btn h-7 rounded text-[11px] font-bold" title="Barré II">CII</button>
-        <button type="button" data-stamp="CIII" class="stamp-btn mono-btn h-7 rounded text-[11px] font-bold" title="Barré III">CIII</button>
-        <button type="button" data-stamp="CIV" class="stamp-btn mono-btn h-7 rounded text-[11px] font-bold" title="Barré IV">CIV</button>
-        <button type="button" data-stamp="CV" class="stamp-btn mono-btn h-7 rounded text-[11px] font-bold" title="Barré V">CV</button>
-        <button type="button" data-stamp="CVII" class="stamp-btn mono-btn h-7 rounded text-[11px] font-bold" title="Barré VII">CVII</button>
-        <button type="button" data-stamp="CIX" class="stamp-btn mono-btn h-7 rounded text-[11px] font-bold" title="Barré IX">CIX</button>
         <button type="button" data-stamp="harm." class="stamp-btn mono-btn h-7 rounded text-[10px] font-serif italic font-bold" title="Harmonics">harm.</button>
         <button type="button" data-stamp="①" class="stamp-btn mono-btn h-7 rounded text-xs font-bold" title="1st string">①</button>
         <button type="button" data-stamp="②" class="stamp-btn mono-btn h-7 rounded text-xs font-bold" title="2nd string">②</button>
@@ -320,18 +317,18 @@
         <div id="sheet-pane-left" class="sheet-page-pane">
           <canvas id="pdf-canvas"></canvas>
           <canvas id="draw-canvas" style="pointer-events: none;"></canvas>
-          <div id="jump-pins-left" style="position: absolute; inset: 0; pointer-events: none; z-index: 15;"></div>
+          <div id="jump-pins-left" style="position: absolute; inset: 0; pointer-events: none; z-index: 25;"></div>
         </div>
 
-        <div id="half-page-divider" style="display: none; position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); pointer-events: none; z-index: 22;">
-            <div style="width: 100%; height: 2px; background: rgba(220, 38, 38, 0.78); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);"></div>
-            <span id="half-page-divider-label" style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); background: rgba(15, 15, 15, 0.88); color: #FFFFFF; font-family: Inter, sans-serif; font-size: 10px; font-weight: 700; letter-spacing: 0.02em; padding: 2px 8px; border-radius: 9999px; white-space: nowrap;">p.2 ↑ · p.1 ↓</span>
-          </div>
+        <div id="half-page-divider" style="display: none; position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); pointer-events: none; z-index: 26;">
+          <div style="width: 100%; height: 2px; background: rgba(220, 38, 38, 0.78); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); pointer-events: none;"></div>
+          <button type="button" id="half-page-divider-label" title="Drag up/down to adjust half-page cut">p.2 ↑ · p.1 ↓</button>
+        </div>
 
         <div id="sheet-pane-right" class="sheet-page-pane" style="display: none;">
           <canvas id="pdf-canvas-right"></canvas>
           <canvas id="draw-canvas-right" style="pointer-events: none;"></canvas>
-          <div id="jump-pins-right" style="position: absolute; inset: 0; pointer-events: none; z-index: 15;"></div>
+          <div id="jump-pins-right" style="position: absolute; inset: 0; pointer-events: none; z-index: 25;"></div>
         </div>
 
         <div id="selection-floating-bar" style="display: none; filter: none;" class="absolute z-30 items-center gap-1 p-1 rounded-lg border shadow-xl mono-surface">
@@ -346,7 +343,7 @@
           <button type="button" id="btn-sel-longer" class="mono-btn px-2 py-1 rounded text-[11px] font-bold items-center justify-center" title="Extend length">L+</button>
           <button type="button" id="btn-sel-narrower" class="mono-btn px-2 py-1 rounded text-[11px] font-bold items-center justify-center" title="Narrow hairpin height">H&minus;</button>
           <button type="button" id="btn-sel-wider" class="mono-btn px-2 py-1 rounded text-[11px] font-bold items-center justify-center" title="Widen hairpin height">H+</button>
-          <button type="button" id="btn-sel-edit" style="display: none;" class="mono-btn px-2 py-1 rounded text-[11px] font-semibold items-center gap-1" title="Edit jump target or pedal setting">
+          <button type="button" id="btn-sel-edit" style="display: none;" class="mono-btn px-2 py-1 rounded text-[11px] font-semibold items-center gap-1" title="Edit item">
             <span>Edit</span>
           </button>
           <button type="button" id="btn-sel-duplicate" class="mono-btn px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1" title="Duplicate selected item">
@@ -415,7 +412,7 @@
     </div>
   </div>
 
-<div id="modal-jump-pin" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface space-y-3.5 max-h-[90dvh] overflow-y-auto">
+  <div id="modal-jump-pin" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface space-y-3.5 max-h-[90dvh] overflow-y-auto">
     <div>
       <h3 class="text-base font-bold">Repeat / Coda Jump Button</h3>
       <p class="text-xs mt-0.5" style="color: var(--text-muted)">Tap this badge while playing to jump directly to the target page</p>
@@ -499,7 +496,7 @@
     </div>
   </div>
 
-<div id="modal-text-note" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface space-y-3.5">
+  <div id="modal-text-note" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface space-y-3.5">
     <div>
       <h3 class="text-base font-bold">Free Text Note</h3>
       <p class="text-xs mt-0.5" style="color: var(--text-muted)">Add a custom note, tuning reminder, or performance cue on the score</p>
@@ -526,6 +523,64 @@
     <div class="flex justify-end gap-2 pt-1">
       <button type="button" id="btn-text-note-cancel" class="mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Cancel</button>
       <button type="button" id="btn-text-note-confirm" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Add Text</button>
+    </div>
+  </div>
+
+  <div id="modal-barre" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface space-y-3.5 max-h-[90dvh] overflow-y-auto">
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <h3 id="barre-modal-title" class="text-base font-bold">Barré</h3>
+        <p class="text-xs mt-0.5" style="color: var(--text-muted)">Select type, fret position and optional bracket line</p>
+      </div>
+      <div id="barre-preview-box" class="px-3 py-1.5 rounded-lg border bg-white text-neutral-950 font-serif font-bold text-sm flex items-center shrink-0 min-h-[34px]" style="border-color: var(--border-line);">
+        <span id="barre-preview-text">CI</span>
+        <span id="barre-preview-line" class="ml-1 inline-block w-10 h-2.5 border-t-2 border-r-2 border-current translate-y-0.5"></span>
+      </div>
+    </div>
+
+    <div class="space-y-1.5">
+      <div class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Type</div>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" data-barre-kind="C" class="barre-kind-btn mono-btn-solid py-2 rounded-lg text-xs font-bold">C &middot; Full Barré</button>
+        <button type="button" data-barre-kind="½C" class="barre-kind-btn mono-btn py-2 rounded-lg text-xs font-bold">&frac12;C &middot; Half Barré</button>
+      </div>
+    </div>
+
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between">
+        <span class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Fret</span>
+        <div class="flex items-center gap-1">
+          <button type="button" id="btn-barre-fret-minus" class="mono-btn w-7 h-7 rounded-lg text-xs font-bold leading-none" aria-label="Decrease fret">&minus;</button>
+          <span id="barre-fret-readout" class="min-w-[68px] text-center text-xs font-bold font-mono">I (1)</span>
+          <button type="button" id="btn-barre-fret-plus" class="mono-btn w-7 h-7 rounded-lg text-xs font-bold leading-none" aria-label="Increase fret">+</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-6 gap-1.5">
+        <button type="button" data-barre-fret="1" class="barre-fret-btn mono-btn-solid py-1.5 rounded-lg text-xs font-serif font-bold">I</button>
+        <button type="button" data-barre-fret="2" class="barre-fret-btn mono-btn py-1.5 rounded-lg text-xs font-serif font-bold">II</button>
+        <button type="button" data-barre-fret="3" class="barre-fret-btn mono-btn py-1.5 rounded-lg text-xs font-serif font-bold">III</button>
+        <button type="button" data-barre-fret="4" class="barre-fret-btn mono-btn py-1.5 rounded-lg text-xs font-serif font-bold">IV</button>
+        <button type="button" data-barre-fret="5" class="barre-fret-btn mono-btn py-1.5 rounded-lg text-xs font-serif font-bold">V</button>
+        <button type="button" data-barre-fret="6" class="barre-fret-btn mono-btn py-1.5 rounded-lg text-xs font-serif font-bold">VI</button>
+        <button type="button" data-barre-fret="7" class="barre-fret-btn mono-btn py-1.5 rounded-lg text-xs font-serif font-bold">VII</button>
+        <button type="button" data-barre-fret="8" class="barre-fret-btn mono-btn py-1.5 rounded-lg text-xs font-serif font-bold">VIII</button>
+        <button type="button" data-barre-fret="9" class="barre-fret-btn mono-btn py-1.5 rounded-lg text-xs font-serif font-bold">IX</button>
+        <button type="button" data-barre-fret="10" class="barre-fret-btn mono-btn py-1.5 rounded-lg text-xs font-serif font-bold">X</button>
+        <button type="button" data-barre-fret="11" class="barre-fret-btn mono-btn py-1.5 rounded-lg text-xs font-serif font-bold">XI</button>
+        <button type="button" data-barre-fret="12" class="barre-fret-btn mono-btn py-1.5 rounded-lg text-xs font-serif font-bold">XII</button>
+      </div>
+    </div>
+
+    <div class="pt-2 border-t" style="border-color: var(--border-line)">
+      <label class="flex items-center gap-2 cursor-pointer text-xs font-semibold">
+        <input type="checkbox" id="barre-line-enabled" checked class="w-4 h-4 accent-neutral-900 dark:accent-neutral-100 rounded" />
+        <span>Include continuous line with end hook (&mdash;&mdash;&mdash;&#x2510;)</span>
+      </label>
+    </div>
+
+    <div class="flex justify-end gap-2 pt-1">
+      <button type="button" id="btn-barre-cancel" class="mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Cancel</button>
+      <button type="button" id="btn-barre-confirm" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Place Barré</button>
     </div>
   </div>
 
@@ -627,7 +682,6 @@
     </div>
 
     <div class="space-y-3 w-full">
-      <!-- Shown when opening +Setlist from a score: choose New vs Existing setlist -->
       <div id="sl-destination-wrap" style="display: none;">
         <label class="block text-xs font-semibold mb-1">Destination Setlist</label>
         <select id="sl-target-setlist-select" class="w-full px-3 py-2 rounded-lg text-xs font-semibold border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);"></select>
@@ -638,7 +692,6 @@
         <input type="text" id="setlist-name-input" placeholder="e.g. Spring Recital, Sunday Concert..." class="w-full px-3 py-2 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
       </div>
 
-      <!-- Add score / page range block -->
       <div class="p-3 rounded-xl border space-y-2.5" style="border-color: var(--border-line); background-color: var(--bg-subtle);">
         <div class="text-xs font-bold">Add Score or Page Range</div>
         <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -655,7 +708,6 @@
           </div>
         </div>
 
-        <!-- Visual PDF Page Thumbnail Picker -->
         <div id="sl-visual-picker-wrap" style="display: none; border-color: var(--border-line); background-color: var(--bg-surface);" class="p-2.5 rounded-xl border space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span id="sl-picker-hint" class="text-[11px] font-medium" style="color: var(--text-secondary)">Tap a page to set From, then tap the end page for To</span>
@@ -673,7 +725,6 @@
         </div>
       </div>
 
-      <!-- Current items in setlist -->
       <div>
         <div class="flex items-center justify-between mb-1.5">
           <span class="text-xs font-bold">Pieces in Setlist</span>
@@ -691,7 +742,6 @@
       </div>
     </div>
 
-    <!-- Full-page Zoom Preview Overlay -->
     <div id="sl-page-zoom-overlay" style="display: none; background-color: var(--bg-surface);" class="fixed inset-3 sm:inset-6 z-[60] rounded-2xl border shadow-2xl flex-col overflow-hidden">
       <div class="px-4 py-2.5 border-b flex items-center justify-between gap-2 shrink-0" style="border-color: var(--border-line); background-color: var(--bg-subtle);">
         <div class="flex items-center gap-2">

@@ -3,7 +3,10 @@ import { openConfirmModal, showToast } from './ui.js';
 import {
   DEFAULT_HAIRPIN_SPREAD,
   ensureHairpinMetrics,
+  getBarreMinLength,
+  getCurrentHalfSplitRatio,
   getItemBounds,
+  getJumpPinKey,
   getNormalizedPoint,
   getRedoForPane,
   getStrokesForPane,
@@ -12,8 +15,7 @@ import {
   isHalfSplitActive,
   setRedoForPane,
   setStrokesForPane,
-  updateHairpinPoints,
-  getJumpPinKey
+  updateHairpinPoints
 } from './annotations/geometry.js';
 import {
   hideSelectionFloatingBar,
@@ -29,6 +31,7 @@ import {
   tryTriggerJumpPinAtClientPoint
 } from './annotations/jump-pins.js';
 import { initTextNoteModal } from './annotations/text-modal.js';
+import { initBarreModal } from './annotations/barre-modal.js';
 import { initPdfExport } from './annotations/export-pdf.js';
 
 export {
@@ -43,6 +46,27 @@ export {
 
 let isStylusActive = false;
 let activeResizeHandle = null;
+let lastHiddenToastAt = 0;
+
+function notifyAnnotationsHidden() {
+  const now = Date.now();
+  if (now - lastHiddenToastAt > 1200) {
+    lastHiddenToastAt = now;
+    showToast('Annotations are hidden — turn off "Hide Notes" to edit');
+  }
+}
+
+export function syncHideAnnotationsButtonUI() {
+  const btn = document.getElementById('btn-toggle-hide-annotations');
+  const lbl = document.getElementById('label-hide-annotations');
+  if (!btn) return;
+  const hidden = !!state.hideAnnotations;
+  btn.classList.toggle('mono-btn-solid', hidden);
+  btn.classList.toggle('mono-btn', !hidden);
+  btn.querySelector('.icon-notes-visible')?.classList.toggle('hidden', hidden);
+  btn.querySelector('.icon-notes-hidden')?.classList.toggle('hidden', !hidden);
+  if (lbl) lbl.textContent = hidden ? 'Notes Hidden' : 'Hide Notes';
+}
 
 export function initAnnotations({ getCurrentPageContext }) {
   setPageContextProvider(getCurrentPageContext);
@@ -93,6 +117,16 @@ export function initAnnotations({ getCurrentPageContext }) {
     }
   });
 
+  const { openBarreModal, openEditBarreModal } = initBarreModal({
+    onBarreSaved: async (pane, targetIndex, targetItem) => {
+      updateToolButtonsUI();
+      state.selectedIndex = targetIndex;
+      showSelectionFloatingBar(getItemBounds(targetItem), targetItem, pane);
+      redrawAnnotations();
+      await saveCurrentPageAnnotations(pane);
+    }
+  });
+
   initPdfExport({ getCurrentPageContext });
 
   function hasStylusTouch(e) {
@@ -127,7 +161,7 @@ export function initAnnotations({ getCurrentPageContext }) {
   window.addEventListener('pointercancel', resetStylusState, true);
 
   function resolveEffectivePane(basePane, pt) {
-    if (basePane === 'left' && isHalfSplitActive() && pt.y < 0.5) {
+    if (basePane === 'left' && isHalfSplitActive() && pt.y < getCurrentHalfSplitRatio()) {
       return 'next-half';
     }
     return basePane;
@@ -158,6 +192,11 @@ export function initAnnotations({ getCurrentPageContext }) {
     canvasEl.addEventListener('pointerdown', (e) => {
       if (!state.drawMode) return;
       if (state.pencilOnly && e.pointerType === 'touch') return;
+      if (state.hideAnnotations) {
+        e.preventDefault();
+        notifyAnnotationsHidden();
+        return;
+      }
       e.preventDefault();
 
       const rawPt = getNormalizedPoint(e, canvasEl);
@@ -180,6 +219,11 @@ export function initAnnotations({ getCurrentPageContext }) {
 
       if (state.tool === 'text' && !state.activeStamp) {
         openTextNoteModal(pane, pt);
+        return;
+      }
+
+      if (state.tool === 'barre' && !state.activeStamp) {
+        openBarreModal(pane, pt);
         return;
       }
 
@@ -287,7 +331,7 @@ export function initAnnotations({ getCurrentPageContext }) {
     });
 
     canvasEl.addEventListener('pointermove', (e) => {
-      if (!state.drawMode) return;
+      if (!state.drawMode || state.hideAnnotations) return;
       const pane = state.activePane || basePane;
       if (basePane === 'right' && pane !== 'right') return;
       if (basePane === 'left' && pane === 'right') return;
@@ -325,6 +369,9 @@ export function initAnnotations({ getCurrentPageContext }) {
             ensureHairpinMetrics(item);
             item.spread = Math.min(0.045, Math.max(0.003, Math.abs(pt.y - item.y)));
             updateHairpinPoints(item);
+          } else if (activeResizeHandle === 'barre-end' && item.type === 'barre') {
+            const minLen = getBarreMinLength(item);
+            item.length = Math.max(0.03, Math.min(0.99 - item.x, Math.max(minLen, pt.x - item.x)));
           }
           showSelectionFloatingBar(getItemBounds(item), item, pane);
           redrawAnnotations();
@@ -336,9 +383,12 @@ export function initAnnotations({ getCurrentPageContext }) {
         state.dragLastNorm = pt;
         state.dragMoved = true;
 
-        if (item.type === 'stamp' || item.type === 'jump' || item.type === 'text') {
+        if (item.type === 'stamp' || item.type === 'jump' || item.type === 'text' || item.type === 'barre') {
           item.x = Math.min(0.98, Math.max(0.02, item.x + dx));
           item.y = Math.min(0.98, Math.max(0.02, item.y + dy));
+          if (item.type === 'barre' && item.hasLine) {
+            item.length = Math.max(0.03, Math.min(0.99 - item.x, item.length || 0.12));
+          }
         } else if (item.type === 'cresc' || item.type === 'dim') {
           ensureHairpinMetrics(item);
           item.x1 = Math.min(0.99, Math.max(0.01, item.x1 + dx));
@@ -443,6 +493,26 @@ export function initAnnotations({ getCurrentPageContext }) {
     showToast(state.pencilOnly ? 'Apple Pencil only writes • Fingers scroll and zoom' : 'Drawing enabled with finger as well');
   });
 
+  document.getElementById('btn-toggle-hide-annotations')?.addEventListener('click', () => {
+    state.hideAnnotations = !state.hideAnnotations;
+    if (state.hideAnnotations) {
+      state.selectedIndex = -1;
+      activeResizeHandle = null;
+      state.isDrawing = false;
+      state.isDraggingSelection = false;
+      state.currentStroke = null;
+      hideSelectionFloatingBar();
+    }
+    syncHideAnnotationsButtonUI();
+    redrawAnnotations();
+    showToast(
+      state.hideAnnotations
+        ? 'Annotations hidden (not saved • pedal jumps active)'
+        : 'Annotations visible'
+    );
+  });
+  syncHideAnnotationsButtonUI();
+
   document.querySelectorAll('.tool-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.activeStamp = null;
@@ -507,10 +577,13 @@ export function initAnnotations({ getCurrentPageContext }) {
     const strokesArr = getStrokesForPane(pane);
     if (state.selectedIndex < 0) return;
     const item = strokesArr[state.selectedIndex];
-    if (!item || (item.type !== 'stamp' && item.type !== 'text')) return;
+    if (!item || (item.type !== 'stamp' && item.type !== 'text' && item.type !== 'barre')) return;
     const next = Math.max(8, Math.min(44, (item.fontSize || 16) + delta));
     item.fontSize = next;
     state.stampSize = next;
+    if (item.type === 'barre' && item.hasLine) {
+      item.length = Math.min(0.99 - item.x, Math.max(getBarreMinLength(item), item.length || 0.12));
+    }
     showSelectionFloatingBar(getItemBounds(item), item, pane);
     redrawAnnotations();
     await saveCurrentPageAnnotations(pane);
@@ -544,6 +617,10 @@ export function initAnnotations({ getCurrentPageContext }) {
       const nextLen = Math.max(0.025, currLen + delta);
       item.x2 = Math.min(0.99, Math.max(0.01, item.x1 + dir * nextLen));
       updateHairpinPoints(item);
+    } else if (item.type === 'barre' && item.hasLine) {
+      const minLen = getBarreMinLength(item);
+      const currLen = Math.max(minLen, item.length || 0.12);
+      item.length = Math.max(0.03, Math.min(0.99 - item.x, Math.max(minLen, currLen + delta)));
     } else {
       return;
     }
@@ -578,11 +655,13 @@ export function initAnnotations({ getCurrentPageContext }) {
     const strokesArr = getStrokesForPane(pane);
     if (state.selectedIndex < 0 || !strokesArr[state.selectedIndex]) return;
     const copy = JSON.parse(JSON.stringify(strokesArr[state.selectedIndex]));
-    if (copy.type === 'stamp' || copy.type === 'jump' || copy.type === 'text') {
+    if (copy.type === 'stamp' || copy.type === 'jump' || copy.type === 'text' || copy.type === 'barre') {
       copy.x = Math.min(0.95, copy.x + 0.03);
       copy.y = Math.min(0.95, copy.y + 0.03);
       if (copy.type === 'jump') {
         copy.id = 'jp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      } else if (copy.type === 'barre' && copy.hasLine) {
+        copy.length = Math.max(0.03, Math.min(0.99 - copy.x, copy.length || 0.12));
       }
     } else if (copy.type === 'cresc' || copy.type === 'dim') {
       ensureHairpinMetrics(copy);
@@ -614,17 +693,25 @@ export function initAnnotations({ getCurrentPageContext }) {
     redrawAnnotations();
     await saveCurrentPageAnnotations(pane);
   });
+
   document.getElementById('btn-sel-edit')?.addEventListener('click', () => {
     const pane = state.activePane || 'left';
     const strokesArr = getStrokesForPane(pane);
     if (state.selectedIndex < 0) return;
     const item = strokesArr[state.selectedIndex];
-    if (item && item.type === 'jump') {
+    if (!item) return;
+    if (item.type === 'jump') {
       openEditJumpPinModal(pane, state.selectedIndex);
+    } else if (item.type === 'barre') {
+      openEditBarreModal(pane, state.selectedIndex);
     }
   });
 
   document.getElementById('btn-undo').addEventListener('click', async () => {
+    if (state.hideAnnotations) {
+      notifyAnnotationsHidden();
+      return;
+    }
     const pane = state.activePane || 'left';
     const strokesArr = getStrokesForPane(pane);
     if (!strokesArr.length) return;
@@ -637,6 +724,10 @@ export function initAnnotations({ getCurrentPageContext }) {
   });
 
   document.getElementById('btn-clear-page').addEventListener('click', () => {
+    if (state.hideAnnotations) {
+      notifyAnnotationsHidden();
+      return;
+    }
     const pane = state.activePane || 'left';
     const strokesArr = getStrokesForPane(pane);
     if (!strokesArr.length) return;

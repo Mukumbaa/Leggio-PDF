@@ -1,4 +1,4 @@
-import { FULL_PAGE_CROP, state, toStoredCropPoint } from '../state.js';
+import { FULL_PAGE_CROP, getHalfPageSplitRatio, state, toStoredCropPoint } from '../state.js';
 
 export const DEFAULT_HAIRPIN_SPREAD = 0.0085;
 
@@ -10,6 +10,28 @@ export const CIRCLED_STRINGS = {
   '⑤': '5',
   '⑥': '6'
 };
+
+const ROMAN_FRETS = [
+  '', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
+  'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX',
+  'XXI', 'XXII', 'XXIII', 'XXIV'
+];
+
+export function toRomanFret(fret) {
+  const n = Math.min(24, Math.max(1, parseInt(fret, 10) || 1));
+  return ROMAN_FRETS[n] || String(n);
+}
+
+export function formatBarreText(barreKind, fret) {
+  const kind = barreKind === '½C' ? '½C' : 'C';
+  return `${kind}${toRomanFret(fret)}`;
+}
+
+export function getBarreMinLength(item) {
+  const txt = String((item && item.text) || 'CI');
+  const fontSize = (item && item.fontSize) || 16;
+  return Math.max(0.045, ((txt.length * fontSize * 0.62) / 2 + 16) / 800);
+}
 
 export function escapeHtmlAttr(str) {
   return String(str || '')
@@ -33,6 +55,15 @@ export function toWinAnsiSafe(str) {
 
 export function isHalfSplitActive() {
   return !!(!state.twoPageMode && state.halfPageOffset && state.pageNum < state.totalPages);
+}
+
+export function getCurrentHalfSplitRatio() {
+  if (!isHalfSplitActive()) return 0.5;
+  if (state.activeSetlist) {
+    const vp = state.virtualPages[state.pageNum - 1];
+    return vp ? getHalfPageSplitRatio(vp.score, vp.realPage) : 0.5;
+  }
+  return state.currentScore ? getHalfPageSplitRatio(state.currentScore, state.pageNum) : 0.5;
 }
 
 export function getStrokesForPane(pane) {
@@ -252,6 +283,11 @@ export function getSelectionHandles(item) {
       { id: 'hp-spread', x: openX, y: Math.max(0.005, item.y - item.spread) }
     ];
   }
+  if (item.type === 'barre' && item.hasLine) {
+    const minLen = getBarreMinLength(item);
+    const len = Math.max(minLen, item.length || 0.12);
+    return [{ id: 'barre-end', x: Math.min(0.99, item.x + len), y: item.y }];
+  }
   return [];
 }
 
@@ -277,6 +313,22 @@ export function getItemBounds(item, pinKey = null) {
     return {
       minX: Math.max(0, item.x - hw),
       maxX: Math.min(1, item.x + hw),
+      minY: Math.max(0, item.y - hh),
+      maxY: Math.min(1, item.y + hh)
+    };
+  }
+  if (item.type === 'barre') {
+    const sz = (item.fontSize || 16) / 16;
+    const txt = String(item.text || 'CI');
+    const textHalfW = Math.min(0.09, Math.max(0.018, (txt.length * (item.fontSize || 16) * 0.62) / 1600));
+    const hh = Math.min(0.06, 0.019 * sz);
+    const minLen = item.hasLine ? getBarreMinLength(item) : 0;
+    const spanRight = item.hasLine
+      ? Math.max(textHalfW + 0.008, Math.max(minLen, item.length || 0.12) + 0.008)
+      : textHalfW + 0.008;
+    return {
+      minX: Math.max(0, item.x - textHalfW - 0.008),
+      maxX: Math.min(1, item.x + spanRight),
       minY: Math.max(0, item.y - hh),
       maxY: Math.min(1, item.y + hh)
     };
