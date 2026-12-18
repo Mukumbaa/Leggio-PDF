@@ -196,25 +196,20 @@ function mergeScoreMeta(localMeta, remoteMeta, preferLocal) {
     customTitle = true;
   }
 
-  const mergedLabels = {
-    ...(loser.bookmarkLabels && typeof loser.bookmarkLabels === 'object' ? loser.bookmarkLabels : {}),
-    ...(winner.bookmarkLabels && typeof winner.bookmarkLabels === 'object' ? winner.bookmarkLabels : {})
-  };
-
-  const mergedCrops = {
-    ...(loser.manualCrops && typeof loser.manualCrops === 'object' ? loser.manualCrops : {}),
-    ...(winner.manualCrops && typeof winner.manualCrops === 'object' ? winner.manualCrops : {})
-  };
-
-  const mergedSplits = {
-    ...(loser.halfPageSplits && typeof loser.halfPageSplits === 'object' ? loser.halfPageSplits : {}),
-    ...(winner.halfPageSplits && typeof winner.halfPageSplits === 'object' ? winner.halfPageSplits : {})
-  };
-
-  const mergedRotations = {
-    ...(loser.pageRotations && typeof loser.pageRotations === 'object' ? loser.pageRotations : {}),
-    ...(winner.pageRotations && typeof winner.pageRotations === 'object' ? winner.pageRotations : {})
-  };
+  const winnerLabels =
+    winner.bookmarkLabels && typeof winner.bookmarkLabels === 'object' ? { ...winner.bookmarkLabels } : {};
+  const winnerCrops =
+    winner.manualCrops && typeof winner.manualCrops === 'object' ? { ...winner.manualCrops } : {};
+  const winnerSplits =
+    winner.halfPageSplits && typeof winner.halfPageSplits === 'object' ? { ...winner.halfPageSplits } : {};
+  const winnerRotations =
+    winner.pageRotations && typeof winner.pageRotations === 'object' ? { ...winner.pageRotations } : {};
+  const winnerBookmarks = Array.isArray(winner.bookmarks)
+    ? [...new Set(winner.bookmarks)].sort((a, b) => a - b)
+    : [];
+  const winnerHalfPages = Array.isArray(winner.halfPages)
+    ? [...new Set(winner.halfPages)].sort((a, b) => a - b)
+    : [];
 
   const merged = {
     id: localMeta.id,
@@ -223,21 +218,21 @@ function mergeScoreMeta(localMeta, remoteMeta, preferLocal) {
     customTitle,
     fileName: localMeta.fileName || remoteMeta.fileName,
     relativePath: localMeta.relativePath || remoteMeta.relativePath,
-    folderName: winner.folderName || loser.folderName || null,
+    folderName: winner.folderName !== undefined ? (winner.folderName || null) : (loser.folderName || null),
     lastPage: winner.lastPage || loser.lastPage || 1,
-    bookmarks: Array.from(new Set([...(remoteMeta.bookmarks || []), ...(localMeta.bookmarks || [])])).sort((a, b) => a - b),
-    halfPages: Array.from(new Set([...(remoteMeta.halfPages || []), ...(localMeta.halfPages || [])])).sort((a, b) => a - b),
+    bookmarks: winnerBookmarks,
+    halfPages: winnerHalfPages,
     halfPageMode: winner.halfPageMode !== undefined ? !!winner.halfPageMode : !!loser.halfPageMode,
     twoPageCoverOffset:
       winner.twoPageCoverOffset !== undefined
         ? !!winner.twoPageCoverOffset
         : !!loser.twoPageCoverOffset,
-    pageRotations: Object.keys(mergedRotations).length ? mergedRotations : undefined,
-    halfPageSplits: Object.keys(mergedSplits).length ? mergedSplits : undefined,
-    bookmarkLabels: mergedLabels,
+    pageRotations: Object.keys(winnerRotations).length ? winnerRotations : undefined,
+    halfPageSplits: Object.keys(winnerSplits).length ? winnerSplits : undefined,
+    bookmarkLabels: winnerLabels,
     autoCrop: winner.autoCrop !== undefined ? !!winner.autoCrop : !!loser.autoCrop,
     cropActive: winner.cropActive !== undefined ? !!winner.cropActive : !!winner.autoCrop,
-    manualCrops: Object.keys(mergedCrops).length ? mergedCrops : undefined
+    manualCrops: Object.keys(winnerCrops).length ? winnerCrops : undefined
   };
 
   const maxTs = Math.max(localTs, remoteTs);
@@ -593,6 +588,16 @@ export async function syncWithCloudGist({ silent = true, force = false, mode = '
         forceOverwrite: false
       });
       if (refreshLibraryDataFn) await refreshLibraryDataFn();
+      if (state.currentScore) {
+        const freshScore = state.scores.find((s) => s.id === state.currentScore.id);
+        if (freshScore) state.currentScore = freshScore;
+      }
+      if (Array.isArray(state.virtualPages) && state.virtualPages.length > 0) {
+        state.virtualPages.forEach((vp) => {
+          const freshScore = state.scores.find((s) => s.id === vp.scoreId);
+          if (freshScore) vp.score = freshScore;
+        });
+      }
     }
 
     let finalUpdatedAt = remoteUpdatedAt;
@@ -764,7 +769,7 @@ export async function buildLightweightDbObject() {
       halfPageMode: !!s.halfPageMode,
       twoPageCoverOffset: !!s.twoPageCoverOffset,
       pageRotations:
-      s.pageRotations && Object.keys(s.pageRotations).length ? s.pageRotations : undefined,
+        s.pageRotations && Object.keys(s.pageRotations).length ? s.pageRotations : undefined,
       halfPageSplits:
         s.halfPageSplits && Object.keys(s.halfPageSplits).length ? s.halfPageSplits : undefined,
       bookmarkLabels: s.bookmarkLabels || {},
@@ -834,42 +839,48 @@ export async function applyLightweightDbPayload(payload, onProgress, options = {
       localScore.title = meta.title;
       localScore.customTitle = true;
     }
-    if (meta.folderName && ensureFolderByNameFn && (applyIncomingFields || !localScore.folderId)) {
-      localScore.folderId = await ensureFolderByNameFn(meta.folderName);
-    }
-    if (Array.isArray(meta.bookmarks)) {
-      localScore.bookmarks = Array.from(new Set([...(localScore.bookmarks || []), ...meta.bookmarks])).sort((a, b) => a - b);
-    }
-    if (Array.isArray(meta.halfPages)) {
-      localScore.halfPages = Array.from(new Set([...(localScore.halfPages || []), ...meta.halfPages])).sort((a, b) => a - b);
-    }
-    if (meta.halfPageSplits && typeof meta.halfPageSplits === 'object') {
-      localScore.halfPageSplits = applyIncomingFields
-        ? { ...(localScore.halfPageSplits || {}), ...meta.halfPageSplits }
-        : { ...meta.halfPageSplits, ...(localScore.halfPageSplits || {}) };
-    }
-    if (meta.pageRotations && typeof meta.pageRotations === 'object') {
-      localScore.pageRotations = applyIncomingFields
-        ? { ...(localScore.pageRotations || {}), ...meta.pageRotations }
-        : { ...meta.pageRotations, ...(localScore.pageRotations || {}) };
-    }
-    if (meta.bookmarkLabels && typeof meta.bookmarkLabels === 'object') {
-      localScore.bookmarkLabels = applyIncomingFields
-        ? { ...(localScore.bookmarkLabels || {}), ...meta.bookmarkLabels }
-        : { ...meta.bookmarkLabels, ...(localScore.bookmarkLabels || {}) };
-    }
-    if (meta.manualCrops && typeof meta.manualCrops === 'object') {
-      localScore.manualCrops = applyIncomingFields
-        ? { ...(localScore.manualCrops || {}), ...meta.manualCrops }
-        : { ...meta.manualCrops, ...(localScore.manualCrops || {}) };
-    }
+
     if (applyIncomingFields) {
+      if (meta.folderName && ensureFolderByNameFn) {
+        localScore.folderId = await ensureFolderByNameFn(meta.folderName);
+      } else if (meta.folderName === null) {
+        localScore.folderId = null;
+      }
+      if (Array.isArray(meta.bookmarks)) {
+        localScore.bookmarks = [...new Set(meta.bookmarks)].sort((a, b) => a - b);
+      }
+      if (Array.isArray(meta.halfPages)) {
+        localScore.halfPages = [...new Set(meta.halfPages)].sort((a, b) => a - b);
+      }
+      if (meta.bookmarkLabels && typeof meta.bookmarkLabels === 'object') {
+        localScore.bookmarkLabels = { ...meta.bookmarkLabels };
+      } else {
+        delete localScore.bookmarkLabels;
+      }
+      if (meta.halfPageSplits && typeof meta.halfPageSplits === 'object' && Object.keys(meta.halfPageSplits).length) {
+        localScore.halfPageSplits = { ...meta.halfPageSplits };
+      } else {
+        delete localScore.halfPageSplits;
+      }
+      if (meta.pageRotations && typeof meta.pageRotations === 'object' && Object.keys(meta.pageRotations).length) {
+        localScore.pageRotations = { ...meta.pageRotations };
+      } else {
+        delete localScore.pageRotations;
+      }
+      if (meta.manualCrops && typeof meta.manualCrops === 'object' && Object.keys(meta.manualCrops).length) {
+        localScore.manualCrops = { ...meta.manualCrops };
+      } else {
+        delete localScore.manualCrops;
+      }
       if (meta.halfPageMode !== undefined) localScore.halfPageMode = !!meta.halfPageMode;
       if (meta.twoPageCoverOffset !== undefined) localScore.twoPageCoverOffset = !!meta.twoPageCoverOffset;
       if (meta.lastPage) localScore.lastPage = meta.lastPage;
       if (meta.autoCrop !== undefined) localScore.autoCrop = !!meta.autoCrop;
       if (meta.cropActive !== undefined) localScore.cropActive = !!meta.cropActive;
+    } else if (meta.folderName && ensureFolderByNameFn && !localScore.folderId) {
+      localScore.folderId = await ensureFolderByNameFn(meta.folderName);
     }
+
     if (incomingTs > localTs) localScore.updatedAt = incomingTs;
 
     await dbPut('scores', localScore);

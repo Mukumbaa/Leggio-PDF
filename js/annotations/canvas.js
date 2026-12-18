@@ -1,5 +1,5 @@
 import { FULL_PAGE_CROP, getActiveCropForPage, state, toVisibleCropPoint } from '../state.js';
-import { dbPut, dbDelete } from '../db.js';
+import { dbPut } from '../db.js';
 import { markBackupDirty } from '../ui.js';
 import { autoSyncDirectoryIfConnected } from '../backup.js';
 import {
@@ -389,17 +389,13 @@ export async function saveCurrentPageAnnotations(pane = state.activePane || 'lef
   const strokesArr = getStrokesForPane(pane);
 
   const annKey = `${targetScore.id}_p${targetPage}`;
-  if (!strokesArr.length) {
-    await dbDelete('annotations', annKey);
-  } else {
-    await dbPut('annotations', {
-      key: annKey,
-      scoreId: targetScore.id,
-      page: targetPage,
-      strokes: strokesArr,
-      updatedAt: Date.now()
-    });
-  }
+  await dbPut('annotations', {
+    key: annKey,
+    scoreId: targetScore.id,
+    page: targetPage,
+    strokes: strokesArr.length ? strokesArr : [],
+    updatedAt: Date.now()
+  });
   markBackupDirty(true);
   await autoSyncDirectoryIfConnected();
 }
