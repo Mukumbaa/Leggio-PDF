@@ -1,4 +1,10 @@
-import { FULL_PAGE_CROP, parseCropRect, serializeCropRect, state } from '../state.js';
+import {
+  FULL_PAGE_CROP,
+  getPageRotation,
+  parseCropRect,
+  serializeCropRect,
+  state
+} from '../state.js';
 import { dbPut } from '../db.js';
 import { markBackupDirty, refreshIosStatusBarStrip, showToast } from '../ui.js';
 import { autoSyncDirectoryIfConnected } from '../backup.js';
@@ -31,7 +37,9 @@ export function initCropEditor({ onCropSaved }) {
   let currentPdfPage = null;
   let currentBaseVp = null;
   let currentRect = { ...FULL_PAGE_CROP };
+  let currentRot = 0;
   let draftMap = new Map();
+  let draftRotMap = new Map();
   let autoRequested = false;
   let activeDrag = null;
   let resizeTimer = null;
@@ -68,14 +76,14 @@ export function initCropEditor({ onCropSaved }) {
     btnNext.disabled = currentEditPage >= totalPdfPages;
     btnCopyPrev.disabled = currentEditPage <= 1;
 
+    let baseMode = 'Original Full';
     if (draftMap.has(currentEditPage)) {
       const r = draftMap.get(currentEditPage);
-      modeBadge.textContent = isFullRect(r) ? 'No Crop (Full)' : 'Manual Custom';
+      baseMode = isFullRect(r) ? 'No Crop (Full)' : 'Manual Custom';
     } else if (workingScore?.autoCrop || autoRequested) {
-      modeBadge.textContent = 'Auto-Crop';
-    } else {
-      modeBadge.textContent = 'Original Full';
+      baseMode = 'Auto-Crop';
     }
+    modeBadge.textContent = currentRot ? `${baseMode} · ${currentRot}°` : baseMode;
   }
 
   async function renderEditorPage(pageNum) {
@@ -84,7 +92,10 @@ export function initCropEditor({ onCropSaved }) {
 
     const pdf = await loadPdfDocumentForScore(workingScore);
     const page = await pdf.getPage(currentEditPage);
-    const baseVp = page.getViewport({ scale: 1 });
+    const extraRot = draftRotMap.get(currentEditPage) || 0;
+    currentRot = extraRot;
+    const totalRot = ((page.rotate || 0) + extraRot) % 360;
+    const baseVp = page.getViewport({ scale: 1, rotation: totalRot });
     currentPdfPage = page;
     currentBaseVp = baseVp;
 
@@ -102,7 +113,7 @@ export function initCropEditor({ onCropSaved }) {
     boxLayer.style.width = `${cssW}px`;
     boxLayer.style.height = `${cssH}px`;
 
-    const renderVp = page.getViewport({ scale: scale * dpr });
+    const renderVp = page.getViewport({ scale: scale * dpr, rotation: totalRot });
     canvas.width = Math.max(1, Math.floor(renderVp.width));
     canvas.height = Math.max(1, Math.floor(renderVp.height));
 
@@ -115,10 +126,11 @@ export function initCropEditor({ onCropSaved }) {
       currentRect = { ...draftMap.get(currentEditPage) };
     } else if (workingScore.autoCrop || autoRequested) {
       const cKey = `${workingScore.id}_p${currentEditPage}`;
-      let autoBox = state.cropBoxCache.get(cKey);
+      const savedRot = getPageRotation(workingScore, currentEditPage);
+      let autoBox = extraRot === savedRot ? state.cropBoxCache.get(cKey) : null;
       if (!autoBox) {
         autoBox = await detectPageContentBounds(page, baseVp);
-        state.cropBoxCache.set(cKey, autoBox);
+        if (extraRot === savedRot) state.cropBoxCache.set(cKey, autoBox);
       }
       currentRect = { ...autoBox };
     } else {
@@ -147,6 +159,17 @@ export function initCropEditor({ onCropSaved }) {
       }
     }
 
+    draftRotMap = new Map();
+    if (score.pageRotations && typeof score.pageRotations === 'object') {
+      for (const [k, raw] of Object.entries(score.pageRotations)) {
+        const pg = parseInt(k, 10);
+        const deg = (((parseInt(raw, 10) || 0) % 360) + 360) % 360;
+        if (pg >= 1 && pg <= totalPdfPages && (deg === 90 || deg === 180 || deg === 270)) {
+          draftRotMap.set(pg, deg);
+        }
+      }
+    }
+
     document.body.classList.add('crop-editor-open');
     modal.style.display = 'flex';
     refreshIosStatusBarStrip();
@@ -162,6 +185,7 @@ export function initCropEditor({ onCropSaved }) {
     workingScore = null;
     currentPdfPage = null;
     currentBaseVp = null;
+    currentRot = 0;
     refreshIosStatusBarStrip();
   }
 
@@ -252,10 +276,11 @@ export function initCropEditor({ onCropSaved }) {
     autoRequested = true;
     draftMap.delete(currentEditPage);
     const cKey = `${workingScore.id}_p${currentEditPage}`;
-    let autoBox = state.cropBoxCache.get(cKey);
+    const savedRot = getPageRotation(workingScore, currentEditPage);
+    let autoBox = currentRot === savedRot ? state.cropBoxCache.get(cKey) : null;
     if (!autoBox) {
       autoBox = await detectPageContentBounds(currentPdfPage, currentBaseVp);
-      state.cropBoxCache.set(cKey, autoBox);
+      if (currentRot === savedRot) state.cropBoxCache.set(cKey, autoBox);
     }
     currentRect = { ...autoBox };
     applyVisualRect(currentRect);
@@ -263,33 +288,71 @@ export function initCropEditor({ onCropSaved }) {
     showToast(`Page ${currentEditPage} set to Auto-Crop`);
   });
 
+  document.getElementById('btn-crop-ed-rotate')?.addEventListener('click', async () => {
+    if (!workingScore) return;
+    const prevRot = draftRotMap.get(currentEditPage) || 0;
+    const nextRot = (prevRot + 90) % 360;
+    if (nextRot === 0) draftRotMap.delete(currentEditPage);
+    else draftRotMap.set(currentEditPage, nextRot);
+
+    if (draftMap.has(currentEditPage)) {
+      const r = draftMap.get(currentEditPage);
+      if (!isFullRect(r)) {
+        draftMap.set(currentEditPage, {
+          left: Math.max(0, 1 - r.bottom),
+          top: Math.max(0, r.left),
+          right: Math.min(1, 1 - r.top),
+          bottom: Math.min(1, r.right)
+        });
+      }
+    }
+
+    await renderEditorPage(currentEditPage);
+    showToast(
+      nextRot === 0
+        ? `Page ${currentEditPage} rotation reset (0°)`
+        : `Page ${currentEditPage} rotated ${nextRot}°`
+    );
+  });
+
   btnCopyPrev.addEventListener('click', async () => {
     if (currentEditPage <= 1 || !workingScore) return;
     const prevPg = currentEditPage - 1;
+    const prevRot = draftRotMap.get(prevPg) || 0;
+    if (prevRot === 0) draftRotMap.delete(currentEditPage);
+    else draftRotMap.set(currentEditPage, prevRot);
+
     let prevBox = draftMap.get(prevPg);
     if (!prevBox && (workingScore.autoCrop || autoRequested)) {
-      prevBox = state.cropBoxCache.get(`${workingScore.id}_p${prevPg}`);
+      const savedRot = getPageRotation(workingScore, prevPg);
+      prevBox = prevRot === savedRot ? state.cropBoxCache.get(`${workingScore.id}_p${prevPg}`) : null;
       if (!prevBox) {
         const pdf = await loadPdfDocumentForScore(workingScore);
         const pgObj = await pdf.getPage(prevPg);
-        const vp = pgObj.getViewport({ scale: 1 });
+        const totalRot = ((pgObj.rotate || 0) + prevRot) % 360;
+        const vp = pgObj.getViewport({ scale: 1, rotation: totalRot });
         prevBox = await detectPageContentBounds(pgObj, vp);
-        state.cropBoxCache.set(`${workingScore.id}_p${prevPg}`, prevBox);
+        if (prevRot === savedRot) state.cropBoxCache.set(`${workingScore.id}_p${prevPg}`, prevBox);
       }
     }
     currentRect = { ...(prevBox || FULL_PAGE_CROP) };
     draftMap.set(currentEditPage, { ...currentRect });
-    applyVisualRect(currentRect);
-    updateHeaderAndModeBadge();
-    showToast(`Copied crop from Page ${prevPg}`);
+    await renderEditorPage(currentEditPage);
+    showToast(`Copied crop${prevRot ? ` & ${prevRot}°` : ''} from Page ${prevPg}`);
   });
 
   document.getElementById('btn-crop-ed-apply-all').addEventListener('click', () => {
     for (let p = 1; p <= totalPdfPages; p++) {
       draftMap.set(p, { ...currentRect });
+      if (currentRot === 0) draftRotMap.delete(p);
+      else draftRotMap.set(p, currentRot);
     }
     updateHeaderAndModeBadge();
-    showToast(`Applied to all ${totalPdfPages} pages (tap Save)`);
+    showToast(
+      currentRot
+        ? `Crop & ${currentRot}° rotation applied to all ${totalPdfPages} pages (tap Save)`
+        : `Applied to all ${totalPdfPages} pages (tap Save)`
+    );
   });
 
   document.getElementById('btn-crop-ed-cancel').addEventListener('click', closeCropEditor);
@@ -308,6 +371,23 @@ export function initCropEditor({ onCropSaved }) {
     } else {
       delete workingScore.manualCrops;
     }
+
+    const nextRotations = {};
+    for (const [pg, deg] of draftRotMap.entries()) {
+      const norm = (((parseInt(deg, 10) || 0) % 360) + 360) % 360;
+      if (norm === 90 || norm === 180 || norm === 270) {
+        nextRotations[pg] = norm;
+      }
+    }
+    if (Object.keys(nextRotations).length > 0) {
+      workingScore.pageRotations = nextRotations;
+    } else {
+      delete workingScore.pageRotations;
+    }
+
+    const hasAnyCrops = Object.keys(nextManual).length > 0 || !!autoRequested;
+    const hasAnyRots = Object.keys(nextRotations).length > 0;
+    workingScore.cropActive = hasAnyCrops || hasAnyRots;
     workingScore.autoCrop = !!autoRequested;
     workingScore.updatedAt = Date.now();
 
@@ -320,7 +400,9 @@ export function initCropEditor({ onCropSaved }) {
     clearPageRenderCache();
     closeCropEditor();
     if (onCropSaved) await onCropSaved();
-    showToast('Manual crop saved');
+    const hasCrops = Object.keys(nextManual).length > 0 || !!autoRequested;
+    const hasRots = Object.keys(nextRotations).length > 0;
+    showToast(hasRots && !hasCrops ? 'Page rotation saved' : hasRots ? 'Crop & rotation saved' : 'Manual crop saved');
   });
 
   window.addEventListener('resize', () => {

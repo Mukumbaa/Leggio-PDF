@@ -1,4 +1,4 @@
-import { state, escapeHtml } from './state.js';
+import { state, escapeHtml, getActivePageRotation } from './state.js';
 import { dbPut, dbDelete } from './db.js';
 import { markBackupDirty, openModal, closeAllModals, openConfirmModal, showToast } from './ui.js';
 import { autoSyncDirectoryIfConnected } from './backup.js';
@@ -7,6 +7,7 @@ import { focusReaderPedalInput } from './pedal.js';
 
 let editingSetlistId = null;
 let editingSetlistItems = [];
+let editingItemIndex = -1;
 let refreshLibraryDataFn = null;
 let renderLibraryUIFn = null;
 let setMobileSidebarOpenFn = null;
@@ -54,6 +55,61 @@ export async function buildSetlistVirtualPages(setlist) {
     }
   }
   return virtualPages;
+}
+
+function makeDuplicateSetlistName(baseName) {
+  const cleanBase = String(baseName || 'Setlist').trim() || 'Setlist';
+  const existing = new Set(state.setlists.map((s) => String(s.name || '').toLowerCase()));
+  const firstTry = `${cleanBase} (Copy)`;
+  if (!existing.has(firstTry.toLowerCase())) return firstTry;
+  let n = 2;
+  while (existing.has(`${cleanBase} (Copy ${n})`.toLowerCase())) n++;
+  return `${cleanBase} (Copy ${n})`;
+}
+
+async function duplicateSetlist(sl, openDetail = false) {
+  if (!sl) return;
+  const now = Date.now();
+  const clonedItems = (sl.items || []).map((it, idx) => ({
+    id: `item_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+    scoreId: it.scoreId,
+    fromPage: it.fromPage || 1,
+    toPage: it.toPage || it.fromPage || 1,
+    pieceTitle: it.pieceTitle || ''
+  }));
+  const copyObj = {
+    id: `setlist_${now}_${Math.random().toString(36).slice(2, 6)}`,
+    name: makeDuplicateSetlistName(sl.name),
+    items: clonedItems,
+    updatedAt: now
+  };
+  await dbPut('setlists', copyObj);
+  markBackupDirty(true);
+  await autoSyncDirectoryIfConnected();
+  if (openDetail) state.activeFilter = `setlist:${copyObj.id}`;
+  if (refreshLibraryDataFn) await refreshLibraryDataFn();
+  showToast(`Duplicated "${copyObj.name}"`);
+}
+
+function syncItemFormHeaderUI() {
+  const heading = document.getElementById('sl-form-heading');
+  const addBtn = document.getElementById('btn-sl-add-item');
+  const cancelBtn = document.getElementById('btn-sl-cancel-edit-item');
+  if (editingItemIndex >= 0 && editingSetlistItems[editingItemIndex]) {
+    if (heading) heading.textContent = `Edit Piece #${editingItemIndex + 1}`;
+    if (addBtn) addBtn.textContent = 'Save Piece';
+    if (cancelBtn) cancelBtn.style.display = 'inline-flex';
+  } else {
+    editingItemIndex = -1;
+    if (heading) heading.textContent = 'Add Score or Page Range';
+    if (addBtn) addBtn.textContent = '+ Add Pages';
+    if (cancelBtn) cancelBtn.style.display = 'none';
+  }
+}
+
+function resetItemEditorMode() {
+  editingItemIndex = -1;
+  syncItemFormHeaderUI();
 }
 
 function cleanupVisualPicker() {
@@ -177,12 +233,12 @@ function handleThumbnailTap(pageNum) {
     fromEl.value = pageNum;
     toEl.value = pageNum;
     pickerSelectionStep = 'end';
-    applyBookmarkTitleIfPresent(pageNum);
+    if (editingItemIndex < 0) applyBookmarkTitleIfPresent(pageNum);
   } else if (pageNum < currentFrom) {
     fromEl.value = pageNum;
     toEl.value = pageNum;
     pickerSelectionStep = 'end';
-    applyBookmarkTitleIfPresent(pageNum);
+    if (editingItemIndex < 0) applyBookmarkTitleIfPresent(pageNum);
   } else {
     fromEl.value = currentFrom;
     toEl.value = pageNum;
@@ -206,11 +262,12 @@ async function processThumbnailRenderQueue(token) {
         const page = await pickerPdf.getPage(pageNum);
         if (token !== pickerRenderToken) return;
 
-        const baseVp = page.getViewport({ scale: 1 });
+        const totalRot = ((page.rotate || 0) + getActivePageRotation(pickerScore, pageNum)) % 360;
+        const baseVp = page.getViewport({ scale: 1, rotation: totalRot });
         const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
         const targetWidth = 140 * dpr;
         const scale = Math.max(0.15, Math.min(1.2, targetWidth / Math.max(1, baseVp.width)));
-        const vp = page.getViewport({ scale });
+        const vp = page.getViewport({ scale, rotation: totalRot });
 
         canvas.width = Math.max(1, Math.floor(vp.width));
         canvas.height = Math.max(1, Math.floor(vp.height));
@@ -248,11 +305,12 @@ async function openZoomPreview(pageNum) {
 
   try {
     const page = await pickerPdf.getPage(zoomPreviewPage);
-    const baseVp = page.getViewport({ scale: 1 });
+    const totalRot = ((page.rotate || 0) + getActivePageRotation(pickerScore, zoomPreviewPage)) % 360;
+    const baseVp = page.getViewport({ scale: 1, rotation: totalRot });
     const availW = Math.max(240, (wrap.clientWidth || 560) - 24);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const scale = Math.max(0.4, Math.min(2.5, (availW / Math.max(1, baseVp.width)) * dpr));
-    const vp = page.getViewport({ scale });
+    const vp = page.getViewport({ scale, rotation: totalRot });
 
     canvas.width = Math.max(1, Math.floor(vp.width));
     canvas.height = Math.max(1, Math.floor(vp.height));
@@ -325,7 +383,7 @@ async function loadVisualPickerForScore(
           fromEl.value = targetP;
           toEl.value = targetP;
           pickerSelectionStep = 'end';
-          applyBookmarkTitleIfPresent(targetP);
+          if (editingItemIndex < 0) applyBookmarkTitleIfPresent(targetP);
           syncVisualPickerHighlights({ scrollToPage: targetP });
         });
       });
@@ -393,10 +451,35 @@ async function loadVisualPickerForScore(
   }
 }
 
+async function startEditingSetlistItem(idx) {
+  const item = editingSetlistItems[idx];
+  if (!item) return;
+  editingItemIndex = idx;
+  syncItemFormHeaderUI();
+  renderSetlistEditorItems();
+
+  const sel = document.getElementById('sl-add-score-select');
+  const sc = state.scores.find((s) => s.id === item.scoreId);
+  if (sel) sel.value = sc ? sc.id : '';
+  document.getElementById('sl-add-piece-title').value = item.pieceTitle || (sc ? sc.title : '');
+
+  if (sc) {
+    await loadVisualPickerForScore(sc, {
+      initialFrom: item.fromPage || 1,
+      initialTo: item.toPage || item.fromPage || 1,
+      nextStep: 'start',
+      scrollToPage: item.fromPage || 1
+    });
+  } else {
+    hideVisualPicker();
+  }
+}
+
 function applyEditorTargetSetlist(targetId) {
   const existing = targetId && targetId !== '__new__' ? state.setlists.find((s) => s.id === targetId) : null;
   editingSetlistId = existing ? existing.id : null;
   editingSetlistItems = existing ? JSON.parse(JSON.stringify(existing.items || [])) : [];
+  resetItemEditorMode();
 
   document.getElementById('setlist-editor-heading').textContent = existing ? 'Edit Concert Setlist' : 'New Concert Setlist';
   document.getElementById('setlist-name-input').value = existing ? existing.name : '';
@@ -413,6 +496,7 @@ function confirmAndDeleteSetlist(sl) {
     await dbDelete('setlists', sl.id);
     if (state.activeSetlist && state.activeSetlist.id === sl.id) state.activeSetlist = null;
     if (state.activeFilter === `setlist:${sl.id}`) state.activeFilter = 'setlists';
+    resetItemEditorMode();
     cleanupVisualPicker();
     closeAllModals();
     markBackupDirty(true);
@@ -482,12 +566,18 @@ function renderSetlistEditorItems() {
       const sc = state.scores.find((s) => s.id === it.scoreId);
       const bookName = sc ? sc.title : 'Missing PDF';
       const pageRange = it.fromPage === it.toPage ? `Page ${it.fromPage}` : `Pages ${it.fromPage}–${it.toPage}`;
-      return `<div class="p-2.5 rounded-xl border flex items-center justify-between gap-2 mono-subtle">
+      const isEditingThis = idx === editingItemIndex;
+      return `<div class="p-2.5 rounded-xl border flex items-center justify-between gap-2 mono-subtle" style="${
+        isEditingThis ? 'border-color: var(--text-primary); border-width: 2px;' : ''
+      }">
       <div class="min-w-0 flex-1">
-        <div class="text-xs font-bold truncate">${idx + 1}. ${escapeHtml(it.pieceTitle || bookName)}</div>
+        <div class="text-xs font-bold truncate">${idx + 1}. ${escapeHtml(it.pieceTitle || bookName)}${
+        isEditingThis ? ' <span class="text-[10px] font-semibold opacity-75">(Editing)</span>' : ''
+      }</div>
         <div class="text-[11px] truncate" style="color: var(--text-muted)">${escapeHtml(bookName)} &bull; ${pageRange}</div>
       </div>
       <div class="flex items-center gap-1 shrink-0">
+        <button type="button" data-sl-edit="${idx}" class="mono-btn px-2 py-1 rounded text-xs font-bold" title="Edit piece">&#9998;</button>
         <button type="button" data-sl-up="${idx}" ${idx === 0 ? 'disabled' : ''} class="mono-btn px-2 py-1 rounded text-xs font-bold">&uarr;</button>
         <button type="button" data-sl-down="${idx}" ${idx === editingSetlistItems.length - 1 ? 'disabled' : ''} class="mono-btn px-2 py-1 rounded text-xs font-bold">&darr;</button>
         <button type="button" data-sl-del="${idx}" class="mono-btn px-2 py-1 rounded text-xs font-bold">&times;</button>
@@ -496,11 +586,19 @@ function renderSetlistEditorItems() {
     })
     .join('');
 
+  listEl.querySelectorAll('[data-sl-edit]').forEach((b) =>
+    b.addEventListener('click', () => {
+      startEditingSetlistItem(parseInt(b.dataset.slEdit, 10));
+    })
+  );
   listEl.querySelectorAll('[data-sl-up]').forEach((b) =>
     b.addEventListener('click', () => {
       const i = parseInt(b.dataset.slUp, 10);
       if (i > 0) {
         [editingSetlistItems[i - 1], editingSetlistItems[i]] = [editingSetlistItems[i], editingSetlistItems[i - 1]];
+        if (editingItemIndex === i) editingItemIndex = i - 1;
+        else if (editingItemIndex === i - 1) editingItemIndex = i;
+        syncItemFormHeaderUI();
         renderSetlistEditorItems();
       }
     })
@@ -510,19 +608,48 @@ function renderSetlistEditorItems() {
       const i = parseInt(b.dataset.slDown, 10);
       if (i < editingSetlistItems.length - 1) {
         [editingSetlistItems[i], editingSetlistItems[i + 1]] = [editingSetlistItems[i + 1], editingSetlistItems[i]];
+        if (editingItemIndex === i) editingItemIndex = i + 1;
+        else if (editingItemIndex === i + 1) editingItemIndex = i;
+        syncItemFormHeaderUI();
         renderSetlistEditorItems();
       }
     })
   );
   listEl.querySelectorAll('[data-sl-del]').forEach((b) =>
     b.addEventListener('click', () => {
-      editingSetlistItems.splice(parseInt(b.dataset.slDel, 10), 1);
+      const delIdx = parseInt(b.dataset.slDel, 10);
+      editingSetlistItems.splice(delIdx, 1);
+      if (editingItemIndex === delIdx) resetItemEditorMode();
+      else if (editingItemIndex > delIdx) {
+        editingItemIndex--;
+        syncItemFormHeaderUI();
+      }
       renderSetlistEditorItems();
     })
   );
 }
 
 async function saveEditedSetlist(andPlay) {
+  // Commit pending item edit automatically if user tapped Save Setlist directly
+  if (editingItemIndex >= 0 && editingSetlistItems[editingItemIndex]) {
+    const scoreId = document.getElementById('sl-add-score-select').value;
+    if (scoreId) {
+      const maxP = Math.max(1, pickerTotalPages || 9999);
+      const fromP = Math.min(Math.max(1, parseInt(document.getElementById('sl-add-from-page').value, 10) || 1), maxP);
+      const toP = Math.min(Math.max(fromP, parseInt(document.getElementById('sl-add-to-page').value, 10) || fromP), maxP);
+      const sc = state.scores.find((s) => s.id === scoreId);
+      const pieceTitle = document.getElementById('sl-add-piece-title').value.trim() || (sc ? sc.title : 'Piece');
+      editingSetlistItems[editingItemIndex] = {
+        ...editingSetlistItems[editingItemIndex],
+        scoreId,
+        fromPage: fromP,
+        toPage: toP,
+        pieceTitle
+      };
+    }
+    resetItemEditorMode();
+  }
+
   const name = document.getElementById('setlist-name-input').value.trim();
   if (!name) {
     showToast('Enter a setlist name');
@@ -579,10 +706,11 @@ export function renderSetlistsOverview(container) {
           ${(sl.items || []).length > 4 ? `<div class="text-[11px]" style="color: var(--text-muted)">+ ${(sl.items || []).length - 4} more...</div>` : ''}
         </div>
       </div>
-      <div class="pt-3 border-t flex items-center justify-between gap-2" style="border-color: var(--border-line)">
-        <div class="flex items-center gap-1.5">
+      <div class="pt-3 border-t flex flex-wrap items-center justify-between gap-2" style="border-color: var(--border-line)">
+        <div class="flex flex-wrap items-center gap-1.5">
           <button type="button" data-open-sl-detail="${sl.id}" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-medium">Details</button>
           <button type="button" data-edit-sl="${sl.id}" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-medium">Edit</button>
+          <button type="button" data-dup-sl="${sl.id}" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-medium">Duplicate</button>
           <button type="button" data-del-sl="${sl.id}" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-medium">Delete</button>
         </div>
         <button type="button" data-play-sl="${sl.id}" class="mono-btn-solid px-3.5 py-1.5 rounded-lg text-xs font-semibold">Start Concert</button>
@@ -599,6 +727,12 @@ export function renderSetlistsOverview(container) {
   );
   container.querySelectorAll('[data-edit-sl]').forEach((b) =>
     b.addEventListener('click', () => openSetlistEditor(b.dataset.editSl))
+  );
+  container.querySelectorAll('[data-dup-sl]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const sl = state.setlists.find((x) => x.id === b.dataset.dupSl);
+      duplicateSetlist(sl, false);
+    })
   );
   container.querySelectorAll('[data-play-sl]').forEach((b) =>
     b.addEventListener('click', () => openSetlistInReader(b.dataset.playSl, 1))
@@ -634,12 +768,14 @@ export function renderSetlistDetailView(container, sl) {
   container.innerHTML = `<div class="flex flex-wrap items-center gap-2 mb-4">
     <button type="button" id="btn-sl-detail-play" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Start Concert (Page 1)</button>
     <button type="button" id="btn-sl-detail-edit" class="mono-btn px-3.5 py-2 rounded-lg text-xs font-semibold">Edit Setlist</button>
+    <button type="button" id="btn-sl-detail-dup" class="mono-btn px-3.5 py-2 rounded-lg text-xs font-semibold">Duplicate</button>
     <button type="button" id="btn-sl-detail-delete" class="mono-btn px-3.5 py-2 rounded-lg text-xs font-semibold">Delete Setlist</button>
   </div>
   <div class="space-y-2.5">${rowsHtml || '<div class="text-xs" style="color: var(--text-muted)">This setlist does not contain any pieces yet.</div>'}</div>`;
 
   document.getElementById('btn-sl-detail-play').addEventListener('click', () => openSetlistInReader(sl.id, 1));
   document.getElementById('btn-sl-detail-edit').addEventListener('click', () => openSetlistEditor(sl.id));
+  document.getElementById('btn-sl-detail-dup').addEventListener('click', () => duplicateSetlist(sl, true));
   document.getElementById('btn-sl-detail-delete').addEventListener('click', () => confirmAndDeleteSetlist(sl));
   container.querySelectorAll('[data-play-sl-at]').forEach((b) =>
     b.addEventListener('click', () => openSetlistInReader(sl.id, parseInt(b.dataset.playSlAt, 10)))
@@ -692,13 +828,20 @@ export function initSetlists({ refreshLibraryData, renderLibraryUI, setMobileSid
     confirmAndDeleteSetlist(sl);
   });
 
+  document.getElementById('btn-sl-cancel-edit-item')?.addEventListener('click', () => {
+    resetItemEditorMode();
+    renderSetlistEditorItems();
+  });
+
   document.getElementById('sl-add-score-select').addEventListener('change', async (e) => {
     const sc = state.scores.find((s) => s.id === e.target.value);
     if (!sc) {
       hideVisualPicker();
       return;
     }
-    document.getElementById('sl-add-piece-title').value = sc.title;
+    if (editingItemIndex < 0) {
+      document.getElementById('sl-add-piece-title').value = sc.title;
+    }
     await loadVisualPickerForScore(sc, {
       initialFrom: 1,
       initialTo: null,
@@ -735,7 +878,7 @@ export function initSetlists({ refreshLibraryData, renderLibraryUI, setMobileSid
       toEl.value = zoomPreviewPage;
     }
     pickerSelectionStep = 'end';
-    applyBookmarkTitleIfPresent(zoomPreviewPage);
+    if (editingItemIndex < 0) applyBookmarkTitleIfPresent(zoomPreviewPage);
     document.getElementById('sl-page-zoom-overlay').style.display = 'none';
     syncVisualPickerHighlights({ scrollToPage: zoomPreviewPage });
   });
@@ -765,6 +908,22 @@ export function initSetlists({ refreshLibraryData, renderLibraryUI, setMobileSid
     const toP = Math.min(Math.max(fromP, parseInt(document.getElementById('sl-add-to-page').value, 10) || fromP), maxP);
     const sc = state.scores.find((s) => s.id === scoreId);
     const pieceTitle = document.getElementById('sl-add-piece-title').value.trim() || (sc ? sc.title : 'Piece');
+
+    if (editingItemIndex >= 0 && editingSetlistItems[editingItemIndex]) {
+      editingSetlistItems[editingItemIndex] = {
+        ...editingSetlistItems[editingItemIndex],
+        scoreId,
+        fromPage: fromP,
+        toPage: toP,
+        pieceTitle
+      };
+      resetItemEditorMode();
+      renderSetlistEditorItems();
+      pickerSelectionStep = 'start';
+      syncVisualPickerHighlights();
+      showToast(`Updated "${pieceTitle}" (p. ${fromP}${toP > fromP ? `–${toP}` : ''})`);
+      return;
+    }
 
     editingSetlistItems.push({
       id: 'item_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),

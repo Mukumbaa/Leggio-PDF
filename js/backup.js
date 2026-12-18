@@ -169,6 +169,7 @@ function normalizeScoreMetaForCompare(meta) {
     halfPages: Array.isArray(meta.halfPages) ? [...new Set(meta.halfPages)].sort((a, b) => a - b) : [],
     halfPageMode: !!meta.halfPageMode,
     twoPageCoverOffset: !!meta.twoPageCoverOffset,
+    pageRotations: meta.pageRotations && Object.keys(meta.pageRotations).length ? meta.pageRotations : undefined,
     halfPageSplits:
       meta.halfPageSplits && Object.keys(meta.halfPageSplits).length ? meta.halfPageSplits : undefined,
     bookmarkLabels: meta.bookmarkLabels && typeof meta.bookmarkLabels === 'object' ? meta.bookmarkLabels : {},
@@ -210,6 +211,11 @@ function mergeScoreMeta(localMeta, remoteMeta, preferLocal) {
     ...(winner.halfPageSplits && typeof winner.halfPageSplits === 'object' ? winner.halfPageSplits : {})
   };
 
+  const mergedRotations = {
+    ...(loser.pageRotations && typeof loser.pageRotations === 'object' ? loser.pageRotations : {}),
+    ...(winner.pageRotations && typeof winner.pageRotations === 'object' ? winner.pageRotations : {})
+  };
+
   const merged = {
     id: localMeta.id,
     contentHash: localMeta.contentHash || remoteMeta.contentHash || null,
@@ -226,6 +232,7 @@ function mergeScoreMeta(localMeta, remoteMeta, preferLocal) {
       winner.twoPageCoverOffset !== undefined
         ? !!winner.twoPageCoverOffset
         : !!loser.twoPageCoverOffset,
+    pageRotations: Object.keys(mergedRotations).length ? mergedRotations : undefined,
     halfPageSplits: Object.keys(mergedSplits).length ? mergedSplits : undefined,
     bookmarkLabels: mergedLabels,
     autoCrop: winner.autoCrop !== undefined ? !!winner.autoCrop : !!loser.autoCrop,
@@ -756,6 +763,8 @@ export async function buildLightweightDbObject() {
       halfPages: Array.isArray(s.halfPages) ? s.halfPages : [],
       halfPageMode: !!s.halfPageMode,
       twoPageCoverOffset: !!s.twoPageCoverOffset,
+      pageRotations:
+      s.pageRotations && Object.keys(s.pageRotations).length ? s.pageRotations : undefined,
       halfPageSplits:
         s.halfPageSplits && Object.keys(s.halfPageSplits).length ? s.halfPageSplits : undefined,
       bookmarkLabels: s.bookmarkLabels || {},
@@ -838,6 +847,11 @@ export async function applyLightweightDbPayload(payload, onProgress, options = {
       localScore.halfPageSplits = applyIncomingFields
         ? { ...(localScore.halfPageSplits || {}), ...meta.halfPageSplits }
         : { ...meta.halfPageSplits, ...(localScore.halfPageSplits || {}) };
+    }
+    if (meta.pageRotations && typeof meta.pageRotations === 'object') {
+      localScore.pageRotations = applyIncomingFields
+        ? { ...(localScore.pageRotations || {}), ...meta.pageRotations }
+        : { ...meta.pageRotations, ...(localScore.pageRotations || {}) };
     }
     if (meta.bookmarkLabels && typeof meta.bookmarkLabels === 'object') {
       localScore.bookmarkLabels = applyIncomingFields

@@ -107,7 +107,7 @@ export function initAnnotations({ getCurrentPageContext }) {
     }
   });
 
-  const { openTextNoteModal } = initTextNoteModal({
+  const { openTextNoteModal, openEditTextNoteModal } = initTextNoteModal({
     onTextAdded: async (pane, newIndex, newItem) => {
       updateToolButtonsUI();
       state.selectedIndex = newIndex;
@@ -704,6 +704,8 @@ export function initAnnotations({ getCurrentPageContext }) {
       openEditJumpPinModal(pane, state.selectedIndex);
     } else if (item.type === 'barre') {
       openEditBarreModal(pane, state.selectedIndex);
+    } else if (item.type === 'text') {
+      openEditTextNoteModal(pane, state.selectedIndex);
     }
   });
 

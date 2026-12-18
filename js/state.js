@@ -77,6 +77,37 @@ export const state = {
   pedalJumpHistory: []
 };
 
+export function getPageRotation(score, realPage) {
+  if (!score || !score.pageRotations || typeof score.pageRotations !== 'object') return 0;
+  const raw = parseInt(score.pageRotations[realPage], 10);
+  if (raw === 90 || raw === 180 || raw === 270) return raw;
+  return 0;
+}
+
+export function setPageRotation(score, realPage, deg) {
+  if (!score || !realPage) return 0;
+  const norm = (((parseInt(deg, 10) || 0) % 360) + 360) % 360;
+  if (!score.pageRotations || typeof score.pageRotations !== 'object') {
+    score.pageRotations = {};
+  }
+  if (norm === 0) {
+    delete score.pageRotations[realPage];
+    if (Object.keys(score.pageRotations).length === 0) {
+      delete score.pageRotations;
+    }
+    return 0;
+  }
+  score.pageRotations[realPage] = norm;
+  return norm;
+}
+
+export function getActivePageRotation(score, realPage) {
+  if (!score) return 0;
+  const active = score.cropActive !== undefined ? !!score.cropActive : !!score.autoCrop;
+  if (!active) return 0;
+  return getPageRotation(score, realPage);
+}
+
 export function clampHalfPageSplit(val, snapCenter = false) {
   const n = Number(val);
   if (!Number.isFinite(n)) return 0.5;

@@ -55,7 +55,10 @@ export function showSelectionFloatingBar(bounds, item, pane = 'left') {
   const isLine = !!(item && item.type === 'line');
   const isHairpin = !!(item && (item.type === 'cresc' || item.type === 'dim'));
   const isBarreLine = !!(item && item.type === 'barre' && item.hasLine);
-  const isEditable = !!(item && (item.type === 'jump' || item.type === 'barre'));
+  const isEditable = !!(
+    item &&
+    (item.type === 'jump' || item.type === 'barre' || item.type === 'text')
+  );
 
   document.getElementById('btn-sel-smaller').style.display = isScalableText ? 'inline-flex' : 'none';
   document.getElementById('btn-sel-larger').style.display = isScalableText ? 'inline-flex' : 'none';

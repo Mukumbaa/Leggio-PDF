@@ -526,7 +526,7 @@
 
   <div id="modal-text-note" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface space-y-3.5">
     <div>
-      <h3 class="text-base font-bold">Free Text Note</h3>
+      <h3 id="text-note-modal-title" class="text-base font-bold">Free Text Note</h3>
       <p class="text-xs mt-0.5" style="color: var(--text-muted)">Add a custom note, tuning reminder, or performance cue on the score</p>
     </div>
 
@@ -813,7 +813,7 @@
       </div>
 
       <div class="p-3 rounded-xl border space-y-2.5" style="border-color: var(--border-line); background-color: var(--bg-subtle);">
-        <div class="text-xs font-bold">Add Score or Page Range</div>
+        <div id="sl-form-heading" class="text-xs font-bold">Add Score or Page Range</div>
         <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <select id="sl-add-score-select" class="flex-1 min-w-0 px-2.5 py-2 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);"></select>
           <div class="flex items-center gap-2 shrink-0">
@@ -841,7 +841,10 @@
 
         <div class="flex flex-wrap items-center gap-2">
           <input type="text" id="sl-add-piece-title" placeholder="Piece title in setlist (optional)" class="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg text-xs border focus:outline-none" style="background-color: var(--bg-surface); border-color: var(--border-line); color: var(--text-primary);" />
-          <button type="button" id="btn-sl-add-item" class="mono-btn-solid px-3.5 py-1.5 rounded-lg text-xs font-semibold shrink-0">+ Add Pages</button>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" id="btn-sl-cancel-edit-item" style="display: none;" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-semibold">Cancel</button>
+            <button type="button" id="btn-sl-add-item" class="mono-btn-solid px-3.5 py-1.5 rounded-lg text-xs font-semibold">+ Add Pages</button>
+          </div>
         </div>
       </div>
 
@@ -955,6 +958,8 @@
     <footer class="border-t px-3 sm:px-5 pt-2.5 flex flex-wrap items-center justify-center gap-2 shrink-0 mono-surface" style="padding-bottom: calc(0.625rem + var(--safe-bottom));">
       <button type="button" id="btn-crop-ed-full" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold" title="Reset this page to uncropped full page">Full Page</button>
       <button type="button" id="btn-crop-ed-auto" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold" title="Detect margins automatically on this page">Auto</button>
+      <button type="button" id="btn-crop-ed-auto" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold" title="Detect margins automatically on this page">Auto</button>
+      <button type="button" id="btn-crop-ed-rotate" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold" title="Rotate this page 90° clockwise">Rotate 90&deg;</button>
       <button type="button" id="btn-crop-ed-copy-prev" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold" title="Copy crop rectangle from previous page">Copy Prev</button>
       <button type="button" id="btn-crop-ed-apply-all" class="mono-btn px-3 py-2 rounded-lg text-xs font-semibold" title="Apply this crop to every page in the score">Apply to All</button>
     </footer>

@@ -1,4 +1,4 @@
-import { FULL_PAGE_CROP, parseCropRect, state } from '../state.js';
+import { FULL_PAGE_CROP, getActivePageRotation, parseCropRect, state } from '../state.js';
 
 const MAX_CACHED_RENDERED_PAGES = 12;
 
@@ -160,7 +160,7 @@ export async function loadPdfDocumentForScore(score) {
 
 export async function detectPageContentBounds(page, baseViewport) {
   const probeScale = Math.min(0.5, Math.max(0.15, 280 / Math.max(1, baseViewport.width)));
-  const probeVp = page.getViewport({ scale: probeScale });
+  const probeVp = page.getViewport({ scale: probeScale, rotation: baseViewport.rotation });
   const pw = Math.max(20, Math.floor(probeVp.width));
   const ph = Math.max(20, Math.floor(probeVp.height));
 
@@ -228,8 +228,9 @@ export async function detectPageContentBounds(page, baseViewport) {
 
 export async function renderPageToCache(ctx, layoutSignature) {
   const cacheKey = `${ctx.score.id}_p${ctx.realPage}`;
+  const extraRot = getActivePageRotation(ctx.score, ctx.realPage);
   const existing = state.pageRenderCache.get(cacheKey);
-  if (existing && existing.layoutSignature === layoutSignature) {
+  if (existing && existing.layoutSignature === layoutSignature && existing.rotation === extraRot) {
     state.pageRenderCache.delete(cacheKey);
     state.pageRenderCache.set(cacheKey, existing);
     return existing;
@@ -237,7 +238,8 @@ export async function renderPageToCache(ctx, layoutSignature) {
 
   const pdf = await loadPdfDocumentForScore(ctx.score);
   const page = await pdf.getPage(ctx.realPage);
-  const baseViewport = page.getViewport({ scale: 1 });
+  const totalRot = ((page.rotate || 0) + extraRot) % 360;
+  const baseViewport = page.getViewport({ scale: 1, rotation: totalRot });
 
   let crop = FULL_PAGE_CROP;
   const cropActive = ctx.score.cropActive !== undefined ? !!ctx.score.cropActive : !!ctx.score.autoCrop;
@@ -286,6 +288,7 @@ export async function renderPageToCache(ctx, layoutSignature) {
 
   const renderViewport = page.getViewport({
     scale: totalScale,
+    rotation: totalRot,
     offsetX: -crop.left * baseViewport.width * totalScale,
     offsetY: -crop.top * baseViewport.height * totalScale
   });
@@ -315,6 +318,7 @@ export async function renderPageToCache(ctx, layoutSignature) {
     scale,
     zoomRatio,
     cropBox: crop,
+    rotation: extraRot,
     layoutSignature
   };
   state.pageRenderCache.set(cacheKey, entry);
@@ -336,7 +340,8 @@ export function schedulePreloadNeighbors(centerPageNum, sessionId) {
       const targetCtx = getPageContextAt(targetPage);
       if (!targetCtx) continue;
       const cached = state.pageRenderCache.get(`${targetCtx.score.id}_p${targetCtx.realPage}`);
-      if (cached && cached.layoutSignature === layoutSignature) continue;
+      const extraRot = getActivePageRotation(targetCtx.score, targetCtx.realPage);
+      if (cached && cached.layoutSignature === layoutSignature && cached.rotation === extraRot) continue;
       try {
         await renderPageToCache(targetCtx, layoutSignature);
       } catch (err) {}

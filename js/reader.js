@@ -1,7 +1,9 @@
 import {
   clampHalfPageSplit,
   escapeHtml,
+  getActivePageRotation,
   getHalfPageSplitRatio,
+  getPageRotation,
   isFullCropRect,
   isIPadOS,
   parseCropRect,
@@ -150,13 +152,15 @@ function syncCropButtonUI() {
   const sc = ctx?.score;
   const active = sc ? (sc.cropActive !== undefined ? !!sc.cropActive : !!sc.autoCrop) : false;
   const manual = sc?.manualCrops ? parseCropRect(sc.manualCrops[ctx.realPage]) : null;
+  const rot = sc ? getPageRotation(sc, ctx.realPage) : 0;
   const hasActiveManual = !!(active && manual && !isFullCropRect(manual));
+  const hasActiveRot = !!(active && rot !== 0);
   const hasActiveAuto = !!(active && sc?.autoCrop && !manual);
-  const isLit = hasActiveManual || hasActiveAuto;
+  const isLit = hasActiveManual || hasActiveRot || hasActiveAuto;
 
   btn.classList.toggle('mono-btn-solid', isLit);
   btn.classList.toggle('mono-btn', !isLit);
-  btn.textContent = hasActiveManual ? 'Crop*' : 'Crop';
+  btn.textContent = hasActiveManual || hasActiveRot ? 'Crop*' : 'Crop';
 }
 
 function syncPedalJumpToggleUI() {
@@ -489,9 +493,20 @@ export async function renderCurrentPage() {
   const nextHalfCacheKey = nextHalfCtx ? `${nextHalfCtx.score.id}_p${nextHalfCtx.realPage}` : null;
   const cachedNextHalfEntry = nextHalfCacheKey ? state.pageRenderCache.get(nextHalfCacheKey) : null;
 
-  const leftReady = cachedEntry && cachedEntry.layoutSignature === layoutSignature;
-  const rightReady = !rightCtx || (cachedRightEntry && cachedRightEntry.layoutSignature === layoutSignature);
-  const nextHalfReady = !nextHalfCtx || (cachedNextHalfEntry && cachedNextHalfEntry.layoutSignature === layoutSignature);
+  const leftReady =
+    cachedEntry &&
+    cachedEntry.layoutSignature === layoutSignature &&
+    cachedEntry.rotation === getActivePageRotation(ctx.score, ctx.realPage);
+  const rightReady =
+    !rightCtx ||
+    (cachedRightEntry &&
+      cachedRightEntry.layoutSignature === layoutSignature &&
+      cachedRightEntry.rotation === getActivePageRotation(rightCtx.score, rightCtx.realPage));
+  const nextHalfReady =
+    !nextHalfCtx ||
+    (cachedNextHalfEntry &&
+      cachedNextHalfEntry.layoutSignature === layoutSignature &&
+      cachedNextHalfEntry.rotation === getActivePageRotation(nextHalfCtx.score, nextHalfCtx.realPage));
 
   if (leftReady && rightReady && nextHalfReady && !state.isRendering) {
     state.pageRenderCache.delete(cacheKey);
@@ -946,11 +961,12 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
           const page = await pdf.getPage(ctx.realPage);
           if (token !== qjRenderToken) return;
 
-          const baseVp = page.getViewport({ scale: 1 });
+          const totalRot = ((page.rotate || 0) + getActivePageRotation(ctx.score, ctx.realPage)) % 360;
+          const baseVp = page.getViewport({ scale: 1, rotation: totalRot });
           const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
           const targetWidth = 130 * dpr;
           const scale = Math.max(0.15, Math.min(1.2, targetWidth / Math.max(1, baseVp.width)));
-          const vp = page.getViewport({ scale });
+          const vp = page.getViewport({ scale, rotation: totalRot });
 
           canvas.width = Math.max(1, Math.floor(vp.width));
           canvas.height = Math.max(1, Math.floor(vp.height));
@@ -1391,9 +1407,12 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
       const sc = ctx.score;
       const active = sc.cropActive !== undefined ? !!sc.cropActive : !!sc.autoCrop;
       const manual = sc.manualCrops ? parseCropRect(sc.manualCrops[ctx.realPage]) : null;
+      const rot = getPageRotation(sc, ctx.realPage);
+      const hasManualBox = !!(manual && !isFullCropRect(manual));
+      const hasRot = rot !== 0;
       const pageIsCurrentlyCropped = !!(
         active &&
-        ((manual && !isFullCropRect(manual)) || (!manual && sc.autoCrop))
+        (hasManualBox || hasRot || (!manual && sc.autoCrop))
       );
 
       if (pageIsCurrentlyCropped) {
@@ -1401,8 +1420,14 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
         showToast(`Crop OFF for "${sc.title}"`);
       } else {
         sc.cropActive = true;
-        if (manual && !isFullCropRect(manual)) {
-          showToast(`Crop ON (manual crop on Page ${ctx.realPage})`);
+        if (hasManualBox || hasRot) {
+          const msg =
+            hasManualBox && hasRot
+              ? `Crop & ${rot}° rotation ON (Page ${ctx.realPage})`
+              : hasRot
+                ? `Rotation ${rot}° ON (Page ${ctx.realPage})`
+                : `Crop ON (manual crop on Page ${ctx.realPage})`;
+          showToast(msg);
         } else {
           sc.autoCrop = true;
           if (manual && isFullCropRect(manual) && sc.manualCrops) {

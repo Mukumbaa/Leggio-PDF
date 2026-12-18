@@ -1,6 +1,8 @@
 import {
   FULL_PAGE_CROP,
   escapeHtml,
+  getActivePageRotation,
+  getPageRotation,
   isFullCropRect,
   parseCropRect,
   state,
@@ -43,6 +45,19 @@ function visualNormToPdfCoords(vx, vy, box, rotAngle) {
   };
 }
 
+function getCenteredTextOrigin(pos, textW, sz, angle) {
+  if (angle === 90) {
+    return { x: pos.x + sz * 0.34, y: pos.y - textW / 2 };
+  }
+  if (angle === 180) {
+    return { x: pos.x + textW / 2, y: pos.y + sz * 0.34 };
+  }
+  if (angle === 270) {
+    return { x: pos.x - sz * 0.34, y: pos.y + textW / 2 };
+  }
+  return { x: pos.x - textW / 2, y: pos.y - sz * 0.34 };
+}
+
 async function resolveCropForExport(score, realPage) {
   if (!score) return FULL_PAGE_CROP;
   const manual = score.manualCrops ? parseCropRect(score.manualCrops[realPage]) : null;
@@ -55,7 +70,8 @@ async function resolveCropForExport(score, realPage) {
 
   const pdf = await loadPdfDocumentForScore(score);
   const page = await pdf.getPage(realPage);
-  const baseVp = page.getViewport({ scale: 1 });
+  const totalRot = ((page.rotate || 0) + getPageRotation(score, realPage)) % 360;
+  const baseVp = page.getViewport({ scale: 1, rotation: totalRot });
   const detected = await detectPageContentBounds(page, baseVp);
   state.cropBoxCache.set(cacheKey, detected);
   return detected;
@@ -300,11 +316,12 @@ export function initPdfExport({ getCurrentPageContext }) {
           const page = await pdf.getPage(ctx.realPage);
           if (token !== pickerRenderToken) return;
 
-          const baseVp = page.getViewport({ scale: 1 });
+          const totalRot = ((page.rotate || 0) + getActivePageRotation(ctx.score, ctx.realPage)) % 360;
+          const baseVp = page.getViewport({ scale: 1, rotation: totalRot });
           const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
           const targetWidth = 140 * dpr;
           const scale = Math.max(0.15, Math.min(1.2, targetWidth / Math.max(1, baseVp.width)));
-          const vp = page.getViewport({ scale });
+          const vp = page.getViewport({ scale, rotation: totalRot });
 
           canvas.width = Math.max(1, Math.floor(vp.width));
           canvas.height = Math.max(1, Math.floor(vp.height));
@@ -346,11 +363,12 @@ export function initPdfExport({ getCurrentPageContext }) {
     try {
       const pdf = await loadPdfDocumentForScore(ctx.score);
       const page = await pdf.getPage(ctx.realPage);
-      const baseVp = page.getViewport({ scale: 1 });
+      const totalRot = ((page.rotate || 0) + getActivePageRotation(ctx.score, ctx.realPage)) % 360;
+      const baseVp = page.getViewport({ scale: 1, rotation: totalRot });
       const availW = Math.max(240, (wrap.clientWidth || 560) - 24);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const scale = Math.max(0.4, Math.min(2.5, (availW / Math.max(1, baseVp.width)) * dpr));
-      const vp = page.getViewport({ scale });
+      const vp = page.getViewport({ scale, rotation: totalRot });
 
       canvas.width = Math.max(1, Math.floor(vp.width));
       canvas.height = Math.max(1, Math.floor(vp.height));
@@ -667,7 +685,13 @@ export function initPdfExport({ getCurrentPageContext }) {
         const rawCropBox = copiedPage.getCropBox();
         const baseBox =
           rawCropBox && rawCropBox.width > 0 && rawCropBox.height > 0 ? rawCropBox : mediaBox;
-        const angle = (((copiedPage.getRotation() && copiedPage.getRotation().angle) || 0) % 360 + 360) % 360;
+        const origAngle =
+          (((copiedPage.getRotation() && copiedPage.getRotation().angle) || 0) % 360 + 360) % 360;
+        const extraRot = applyCrop ? getPageRotation(entry.score, entry.realPage) : 0;
+        const angle = (origAngle + extraRot) % 360;
+        if (extraRot !== 0) {
+          copiedPage.setRotation(degrees(angle));
+        }
         const visW = angle === 90 || angle === 270 ? baseBox.height : baseBox.width;
         const visH = angle === 90 || angle === 270 ? baseBox.width : baseBox.height;
         const scale = visW / 800;
@@ -720,45 +744,28 @@ export function initPdfExport({ getCurrentPageContext }) {
               });
               const innerSz = sz * 0.72;
               const textW = stampFont.widthOfTextAtSize(stringDigit, innerSz);
-              if (angle === 0) {
-                copiedPage.drawText(stringDigit, {
-                  x: pos.x - textW / 2,
-                  y: pos.y - innerSz * 0.35,
-                  size: innerSz,
-                  font: stampFont,
-                  color: col
-                });
-              } else {
-                copiedPage.drawText(stringDigit, {
-                  x: pos.x,
-                  y: pos.y,
-                  size: innerSz,
-                  font: stampFont,
-                  color: col,
-                  rotate: degrees(angle)
-                });
-              }
+              const origin = getCenteredTextOrigin(pos, textW, innerSz, angle);
+              copiedPage.drawText(stringDigit, {
+                x: origin.x,
+                y: origin.y,
+                size: innerSz,
+                font: stampFont,
+                color: col,
+                ...(angle ? { rotate: degrees(angle) } : {})
+              });
             } else {
               const safeTxt = toWinAnsiSafe(item.text);
               if (!safeTxt) continue;
-              if (angle === 0) {
-                copiedPage.drawText(safeTxt, {
-                  x: pos.x - sz * 0.3,
-                  y: pos.y - sz * 0.3,
-                  size: sz,
-                  font: stampFont,
-                  color: col
-                });
-              } else {
-                copiedPage.drawText(safeTxt, {
-                  x: pos.x,
-                  y: pos.y,
-                  size: sz,
-                  font: stampFont,
-                  color: col,
-                  rotate: degrees(angle)
-                });
-              }
+              const textW = stampFont.widthOfTextAtSize(safeTxt, sz);
+              const origin = getCenteredTextOrigin(pos, textW, sz, angle);
+              copiedPage.drawText(safeTxt, {
+                x: origin.x,
+                y: origin.y,
+                size: sz,
+                font: stampFont,
+                color: col,
+                ...(angle ? { rotate: degrees(angle) } : {})
+              });
             }
           } else if (item.type === 'barre') {
             const sz = (item.fontSize || 16) * scale;
@@ -766,25 +773,16 @@ export function initPdfExport({ getCurrentPageContext }) {
             if (!safeTxt) continue;
             const pos = visualNormToPdfCoords(item.x, item.y, baseBox, angle);
             const textW = stampFont.widthOfTextAtSize(safeTxt, sz);
+            const origin = getCenteredTextOrigin(pos, textW, sz, angle);
 
-            if (angle === 0) {
-              copiedPage.drawText(safeTxt, {
-                x: pos.x - textW / 2,
-                y: pos.y - sz * 0.32,
-                size: sz,
-                font: stampFont,
-                color: col
-              });
-            } else {
-              copiedPage.drawText(safeTxt, {
-                x: pos.x,
-                y: pos.y,
-                size: sz,
-                font: stampFont,
-                color: col,
-                rotate: degrees(angle)
-              });
-            }
+            copiedPage.drawText(safeTxt, {
+              x: origin.x,
+              y: origin.y,
+              size: sz,
+              font: stampFont,
+              color: col,
+              ...(angle ? { rotate: degrees(angle) } : {})
+            });
 
             if (item.hasLine) {
               const lineStartVisX = item.x + (textW / 2 + 4 * scale) / visW;
@@ -811,24 +809,15 @@ export function initPdfExport({ getCurrentPageContext }) {
             if (!safeTxt) continue;
             const textW = noteFont.widthOfTextAtSize(safeTxt, sz);
             const pos = visualNormToPdfCoords(item.x, item.y, baseBox, angle);
-            if (angle === 0) {
-              copiedPage.drawText(safeTxt, {
-                x: pos.x - textW / 2,
-                y: pos.y - sz * 0.35,
-                size: sz,
-                font: noteFont,
-                color: col
-              });
-            } else {
-              copiedPage.drawText(safeTxt, {
-                x: pos.x,
-                y: pos.y,
-                size: sz,
-                font: noteFont,
-                color: col,
-                rotate: degrees(angle)
-              });
-            }
+            const origin = getCenteredTextOrigin(pos, textW, sz, angle);
+            copiedPage.drawText(safeTxt, {
+              x: origin.x,
+              y: origin.y,
+              size: sz,
+              font: noteFont,
+              color: col,
+              ...(angle ? { rotate: degrees(angle) } : {})
+            });
           } else if (item.type === 'jump') {
             const lbl = String(item.text || '').trim();
             const pg = item.targetPage || 1;
@@ -840,34 +829,27 @@ export function initPdfExport({ getCurrentPageContext }) {
             const boxW = Math.max(36 * scale, textW + padX * 2);
             const boxH = fontSize + 7 * scale;
             const pos = visualNormToPdfCoords(item.x, item.y, baseBox, angle);
+            const rectW = angle === 90 || angle === 270 ? boxH : boxW;
+            const rectH = angle === 90 || angle === 270 ? boxW : boxH;
+            const origin = getCenteredTextOrigin(pos, textW, fontSize, angle);
 
-            if (angle === 0) {
-              copiedPage.drawRectangle({
-                x: pos.x - boxW / 2,
-                y: pos.y - boxH / 2,
-                width: boxW,
-                height: boxH,
-                color: rgb(1, 1, 1),
-                borderColor: col,
-                borderWidth: Math.max(0.8, 1.3 * scale)
-              });
-              copiedPage.drawText(badgeTxt, {
-                x: pos.x - textW / 2,
-                y: pos.y - fontSize * 0.34,
-                size: fontSize,
-                font: noteFont,
-                color: col
-              });
-            } else {
-              copiedPage.drawText(badgeTxt, {
-                x: pos.x,
-                y: pos.y,
-                size: fontSize,
-                font: noteFont,
-                color: col,
-                rotate: degrees(angle)
-              });
-            }
+            copiedPage.drawRectangle({
+              x: pos.x - rectW / 2,
+              y: pos.y - rectH / 2,
+              width: rectW,
+              height: rectH,
+              color: rgb(1, 1, 1),
+              borderColor: col,
+              borderWidth: Math.max(0.8, 1.3 * scale)
+            });
+            copiedPage.drawText(badgeTxt, {
+              x: origin.x,
+              y: origin.y,
+              size: fontSize,
+              font: noteFont,
+              color: col,
+              ...(angle ? { rotate: degrees(angle) } : {})
+            });
           } else {
             const pts = item.points || [];
             const thickness = (item.size || 2) * scale;

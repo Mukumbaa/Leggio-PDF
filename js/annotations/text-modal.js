@@ -1,5 +1,5 @@
 import { state } from '../state.js';
-import { showToast, refreshIosStatusBarStrip} from '../ui.js';
+import { showToast, refreshIosStatusBarStrip } from '../ui.js';
 import { getStrokesForPane, setRedoForPane } from './geometry.js';
 
 let pendingTextPlacement = null;
@@ -7,22 +7,47 @@ let pendingTextPlacement = null;
 export function initTextNoteModal({ onTextAdded }) {
   const modalTextNote = document.getElementById('modal-text-note');
   const modalBackdrop = document.getElementById('modal-backdrop');
+  const modalTitle = document.getElementById('text-note-modal-title');
   const textNoteInput = document.getElementById('text-note-input');
+  const confirmBtn = document.getElementById('btn-text-note-confirm');
 
   function closeTextNoteModal() {
+    textNoteInput?.blur();
     if (modalTextNote) modalTextNote.style.display = 'none';
     if (modalBackdrop) modalBackdrop.style.display = 'none';
     pendingTextPlacement = null;
     refreshIosStatusBarStrip();
   }
 
-  function openTextNoteModal(pane, pt) {
-    pendingTextPlacement = { pane, pt };
-    if (textNoteInput) textNoteInput.value = '';
+  function openTextNoteModal(pane, pt, editIndex = -1) {
+    const strokesArr = getStrokesForPane(pane);
+    const existing = editIndex >= 0 ? strokesArr[editIndex] : null;
+
+    pendingTextPlacement = {
+      pane,
+      pt: pt || (existing ? { x: existing.x, y: existing.y } : { x: 0.5, y: 0.5 }),
+      editIndex
+    };
+
+    if (existing) {
+      if (modalTitle) modalTitle.textContent = 'Edit Text Note';
+      if (confirmBtn) confirmBtn.textContent = 'Save Changes';
+      if (textNoteInput) textNoteInput.value = existing.text || '';
+    } else {
+      if (modalTitle) modalTitle.textContent = 'Free Text Note';
+      if (confirmBtn) confirmBtn.textContent = 'Add Text';
+      if (textNoteInput) textNoteInput.value = '';
+    }
+
     if (modalBackdrop) modalBackdrop.style.display = 'block';
     if (modalTextNote) modalTextNote.style.display = 'block';
     textNoteInput?.focus();
+    if (existing) textNoteInput?.select();
     refreshIosStatusBarStrip();
+  }
+
+  function openEditTextNoteModal(pane, editIndex) {
+    openTextNoteModal(pane, null, editIndex);
   }
 
   document.querySelectorAll('[data-text-preset]').forEach((btn) => {
@@ -44,7 +69,7 @@ export function initTextNoteModal({ onTextAdded }) {
 
   async function confirmTextNotePlacement() {
     if (!pendingTextPlacement) return;
-    const { pane, pt } = pendingTextPlacement;
+    const { pane, pt, editIndex } = pendingTextPlacement;
     const content = String(textNoteInput?.value || '').trim();
     if (!content) {
       closeTextNoteModal();
@@ -52,33 +77,46 @@ export function initTextNoteModal({ onTextAdded }) {
     }
 
     const strokesArr = getStrokesForPane(pane);
-    const newItem = {
-      type: 'text',
-      text: content,
-      x: pt.x,
-      y: pt.y,
-      color: state.strokeColor,
-      fontSize: state.stampSize || 15
-    };
-    strokesArr.push(newItem);
-    setRedoForPane(pane, []);
+    let targetIndex = editIndex;
+    let targetItem = null;
+    const isEdit = !!(editIndex >= 0 && strokesArr[editIndex]);
+
+    if (isEdit) {
+      targetItem = strokesArr[editIndex];
+      targetItem.text = content;
+    } else {
+      targetItem = {
+        type: 'text',
+        text: content,
+        x: pt.x,
+        y: pt.y,
+        color: state.strokeColor,
+        fontSize: state.stampSize || 15
+      };
+      strokesArr.push(targetItem);
+      setRedoForPane(pane, []);
+      targetIndex = strokesArr.length - 1;
+    }
+
     state.activePane = pane;
-    state.selectedIndex = -1;
+    state.selectedIndex = targetIndex;
     state.tool = 'select';
     closeTextNoteModal();
-    if (onTextAdded) await onTextAdded(pane, strokesArr.length - 1, newItem);
-    showToast('Text note added');
+    if (onTextAdded) await onTextAdded(pane, targetIndex, targetItem);
+    showToast(isEdit ? 'Text note updated' : 'Text note added');
   }
 
-  document.getElementById('btn-text-note-confirm')?.addEventListener('click', confirmTextNotePlacement);
+  confirmBtn?.addEventListener('click', confirmTextNotePlacement);
   textNoteInput?.addEventListener('keydown', (e) => {
+    e.stopPropagation();
     if (e.key === 'Enter') {
       e.preventDefault();
       confirmTextNotePlacement();
     } else if (e.key === 'Escape') {
+      e.preventDefault();
       closeTextNoteModal();
     }
   });
 
-  return { openTextNoteModal, closeTextNoteModal };
+  return { openTextNoteModal, openEditTextNoteModal, closeTextNoteModal };
 }
