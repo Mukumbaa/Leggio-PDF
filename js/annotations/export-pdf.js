@@ -2,6 +2,8 @@ import {
   FULL_PAGE_CROP,
   escapeHtml,
   isFullCropRect,
+  isIPadOS,
+  isStandalonePWA,
   parseCropRect,
   state,
   triggerBinaryDownload
@@ -841,10 +843,20 @@ export function initPdfExport({ getCurrentPageContext }) {
       const pdfBytes = await outDoc.save();
       const pdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
 
-      if (mode === 'share' && canSharePdfFile()) {
+      if ((mode === 'share' || (isIPadOS && isStandalonePWA)) && canSharePdfFile()) {
         const pdfFile = new File([pdfBytes], fileName, { type: 'application/pdf' });
-        await navigator.share({ files: [pdfFile], title: fileName });
-        return;
+        try {
+          await navigator.share({ files: [pdfFile] });
+          return;
+        } catch (shareErr) {
+          if (shareErr && shareErr.name === 'AbortError') return;
+          if (shareErr && shareErr.name === 'NotAllowedError') {
+            triggerBinaryDownload(pdfBlob, fileName);
+            showToast(`Downloaded "${fileName}"`);
+            return;
+          }
+          throw shareErr;
+        }
       }
 
       triggerBinaryDownload(pdfBlob, fileName);
