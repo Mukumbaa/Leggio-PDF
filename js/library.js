@@ -10,7 +10,9 @@ import { renderLibraryUI, setLibraryRefreshProvider, setMobileSidebarOpen } from
 export { ensureFolderByName, renderLibraryUI, setMobileSidebarOpen };
 
 export async function refreshLibraryData() {
-  state.folders = (await dbGetAll('folders')).sort((a, b) => a.name.localeCompare(b.name));
+  state.folders = (await dbGetAll('folders'))
+    .filter((f) => f && !f.deleted)
+    .sort((a, b) => a.name.localeCompare(b.name));
   let rawScores = await dbGetAll('scores');
 
   for (const sc of rawScores) {
@@ -22,7 +24,9 @@ export async function refreshLibraryData() {
 
   if (await deduplicateScoresInDB(rawScores)) rawScores = await dbGetAll('scores');
   state.scores = rawScores.sort((a, b) => a.title.localeCompare(b.title));
-  state.setlists = (await dbGetAll('setlists')).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  state.setlists = (await dbGetAll('setlists'))
+    .filter((sl) => sl && !sl.deleted)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 
   try {
     const pendingStr = localStorage.getItem('leggio_pending_db');
@@ -30,9 +34,13 @@ export async function refreshLibraryData() {
       localStorage.removeItem('leggio_pending_db');
       const stats = await applyLightweightDbPayload(JSON.parse(pendingStr));
       if (stats.matchedScores > 0) {
-        state.folders = (await dbGetAll('folders')).sort((a, b) => a.name.localeCompare(b.name));
+        state.folders = (await dbGetAll('folders'))
+          .filter((f) => f && !f.deleted)
+          .sort((a, b) => a.name.localeCompare(b.name));
         state.scores = (await dbGetAll('scores')).sort((a, b) => a.title.localeCompare(b.title));
-        state.setlists = (await dbGetAll('setlists')).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        state.setlists = (await dbGetAll('setlists'))
+          .filter((sl) => sl && !sl.deleted)
+          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       }
     }
   } catch (err) {}
@@ -91,8 +99,16 @@ export function initLibrary() {
     openPromptModal('Rename Folder', 'Edit folder name', folder.name, async (val) => {
       const name = String(val || '').trim();
       if (!name || name === folder.name) return;
+      const now = Date.now();
       folder.name = name;
+      folder.updatedAt = now;
       await dbPut('folders', folder);
+      for (const sc of state.scores) {
+        if (sc.folderId === folder.id) {
+          sc.updatedAt = now;
+          await dbPut('scores', sc);
+        }
+      }
       markBackupDirty(true);
       await autoSyncDirectoryIfConnected();
       await refreshLibraryData();
@@ -107,13 +123,20 @@ export function initLibrary() {
       `Delete "${folder.name}"`,
       'The folder will be removed; scores inside will move to "Uncategorized".',
       async () => {
+        const now = Date.now();
         for (const sc of state.scores) {
           if (sc.folderId === folder.id) {
             sc.folderId = null;
+            sc.updatedAt = now;
             await dbPut('scores', sc);
           }
         }
-        await dbDelete('folders', folder.id);
+        await dbPut('folders', {
+          id: folder.id,
+          name: folder.name,
+          deleted: true,
+          updatedAt: now
+        });
         state.activeFilter = 'all';
         markBackupDirty(true);
         await autoSyncDirectoryIfConnected();

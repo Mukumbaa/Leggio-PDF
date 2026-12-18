@@ -1,5 +1,5 @@
 import { state, escapeHtml, getActivePageRotation } from './state.js';
-import { dbPut, dbDelete } from './db.js';
+import { dbPut } from './db.js';
 import { markBackupDirty, openModal, closeAllModals, openConfirmModal, showToast } from './ui.js';
 import { autoSyncDirectoryIfConnected } from './backup.js';
 import { loadPdfDocumentForScore, renderCurrentPage } from './reader.js';
@@ -493,7 +493,13 @@ function applyEditorTargetSetlist(targetId) {
 function confirmAndDeleteSetlist(sl) {
   if (!sl) return;
   openConfirmModal(`Delete "${sl.name}"`, 'Delete this setlist? Original PDF files will remain untouched.', async () => {
-    await dbDelete('setlists', sl.id);
+    await dbPut('setlists', {
+      id: sl.id,
+      name: sl.name || 'Setlist',
+      items: [],
+      deleted: true,
+      updatedAt: Date.now()
+    });
     if (state.activeSetlist && state.activeSetlist.id === sl.id) state.activeSetlist = null;
     if (state.activeFilter === `setlist:${sl.id}`) state.activeFilter = 'setlists';
     resetItemEditorMode();

@@ -283,6 +283,7 @@ export function initAnnotations({ getCurrentPageContext }) {
       }
 
       if (state.tool === 'eraser') {
+        canvasEl.setPointerCapture(e.pointerId);
         const ctxPage = getCurrentPageContext ? getCurrentPageContext(pane) : null;
         const hit = hitTestStroke(pt, strokesArr, ctxPage?.score?.id, ctxPage?.realPage);
         if (hit >= 0) {
@@ -414,6 +415,7 @@ export function initAnnotations({ getCurrentPageContext }) {
         const hit = hitTestStroke(pt, strokesArr, ctxPage?.score?.id, ctxPage?.realPage);
         if (hit >= 0) {
           strokesArr.splice(hit, 1);
+          setRedoForPane(pane, []);
           redrawAnnotations();
         }
         return;

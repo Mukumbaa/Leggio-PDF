@@ -1,5 +1,5 @@
 import { state, normalizeText, escapeHtml } from '../state.js';
-import { dbPut, dbDelete } from '../db.js';
+import { dbPut, dbGetAll, dbDelete } from '../db.js';
 import { markBackupDirty, openPromptModal, openConfirmModal, showToast } from '../ui.js';
 import { autoSyncDirectoryIfConnected } from '../backup.js';
 import { openScoreInReader, evictScoreFromPageRenderCache } from '../reader.js';
@@ -314,6 +314,12 @@ function bindScoreCardsEvents() {
       if (!sc) return;
       openConfirmModal(`Delete "${sc.title}"`, 'Remove this score from your browser library?', async () => {
         await dbDelete('scores', sc.id);
+        const allAnns = await dbGetAll('annotations');
+        for (const ann of allAnns) {
+          if (ann && ann.scoreId === sc.id) {
+            await dbDelete('annotations', ann.key);
+          }
+        }
         state.pdfCache.delete(sc.id);
         evictScoreFromPageRenderCache(sc.id);
         if (state.currentScore && state.currentScore.id === sc.id) {

@@ -252,14 +252,17 @@ function normalizeSetlistForCompare(sl) {
   return stableStringify({
     id: sl.id,
     name: sl.name || 'Setlist',
+    deleted: !!sl.deleted,
     updatedAt: Number(sl.updatedAt) || 0,
-    items: (sl.items || []).map((it) => ({
-      id: it.id || '',
-      scoreKey: getScoreIdentityKey(it.scoreMeta, it.scoreId),
-      fromPage: it.fromPage || 1,
-      toPage: it.toPage || it.fromPage || 1,
-      pieceTitle: it.pieceTitle || ''
-    }))
+    items: sl.deleted
+      ? []
+      : (sl.items || []).map((it) => ({
+          id: it.id || '',
+          scoreKey: getScoreIdentityKey(it.scoreMeta, it.scoreId),
+          fromPage: it.fromPage || 1,
+          toPage: it.toPage || it.fromPage || 1,
+          pieceTitle: it.pieceTitle || ''
+        }))
   });
 }
 
@@ -270,19 +273,39 @@ function buildMergedCloudPayload(localPayload, remotePayload, { preferLocal = fa
 
   let needsPush = false;
 
-  // 1. Folders
-  const folderMap = new Map();
+  // 1. Folders (LWW by id, supports rename & delete tombstones)
+  const remoteFoldersById = new Map();
   for (const f of remotePayload.folders || []) {
-    if (f && f.name) folderMap.set(normalizeText(f.name), f);
+    if (f && f.id) remoteFoldersById.set(f.id, f);
+    else if (f && f.name) remoteFoldersById.set(`name:${normalizeText(f.name)}`, f);
   }
-  for (const f of localPayload.folders || []) {
-    if (f && f.name) {
-      const key = normalizeText(f.name);
-      if (!folderMap.has(key)) {
-        folderMap.set(key, f);
-        needsPush = true;
-      }
+  const mergedFolders = [];
+  const handledFolderKeys = new Set();
+
+  for (const lF of localPayload.folders || []) {
+    if (!lF) continue;
+    const key = lF.id || `name:${normalizeText(lF.name)}`;
+    handledFolderKeys.add(key);
+    const rF = remoteFoldersById.get(key);
+    if (!rF) {
+      mergedFolders.push(lF);
+      needsPush = true;
+      continue;
     }
+    const localTs = Number(lF.updatedAt) || Number(lF.createdAt) || 0;
+    const remoteTs = Number(rF.updatedAt) || Number(rF.createdAt) || 0;
+    const localWins = localTs !== remoteTs ? localTs > remoteTs : preferLocal;
+    const winner = localWins ? lF : rF;
+    mergedFolders.push(winner);
+    if (
+      localWins &&
+      (lF.name !== rF.name || !!lF.deleted !== !!rF.deleted || localTs > remoteTs)
+    ) {
+      needsPush = true;
+    }
+  }
+  for (const [key, rF] of remoteFoldersById.entries()) {
+    if (!handledFolderKeys.has(key)) mergedFolders.push(rF);
   }
 
   // 2. ScoresMeta
@@ -340,7 +363,7 @@ function buildMergedCloudPayload(localPayload, remotePayload, { preferLocal = fa
     }
   }
 
-  // 4. Setlists
+  // 4. Setlists (LWW by id, supports delete tombstones)
   const remoteSetlists = new Map();
   for (const rSl of remotePayload.setlists || []) {
     if (rSl && rSl.id) remoteSetlists.set(rSl.id, rSl);
@@ -362,9 +385,10 @@ function buildMergedCloudPayload(localPayload, remotePayload, { preferLocal = fa
     const remoteTs = Number(rSl.updatedAt) || 0;
     const localWins = localTs !== remoteTs ? localTs > remoteTs : preferLocal;
     const winner = localWins ? lSl : rSl;
-    const items = [...(winner.items || [])];
+    const isDeleted = !!winner.deleted;
+    const items = isDeleted ? [] : [...(winner.items || [])];
 
-    if (localWins) {
+    if (!isDeleted && localWins && !rSl.deleted) {
       const seenItemIds = new Set(items.map((it) => it.id).filter(Boolean));
       const seenItemKeys = new Set(items.map((it) => getSetlistItemKey(it)));
       for (const rIt of rSl.items || []) {
@@ -380,13 +404,21 @@ function buildMergedCloudPayload(localPayload, remotePayload, { preferLocal = fa
       }
     }
 
-    const mergedSl = {
-      ...winner,
-      id: lSl.id,
-      name: winner.name || 'Setlist',
-      items,
-      updatedAt: Math.max(localTs, remoteTs) || Date.now()
-    };
+    const mergedSl = isDeleted
+      ? {
+          id: lSl.id,
+          name: winner.name || 'Setlist',
+          items: [],
+          deleted: true,
+          updatedAt: Math.max(localTs, remoteTs) || Date.now()
+        }
+      : {
+          ...winner,
+          id: lSl.id,
+          name: winner.name || 'Setlist',
+          items,
+          updatedAt: Math.max(localTs, remoteTs) || Date.now()
+        };
     mergedSetlists.push(mergedSl);
     if (normalizeSetlistForCompare(mergedSl) !== normalizeSetlistForCompare(rSl)) {
       needsPush = true;
@@ -401,7 +433,7 @@ function buildMergedCloudPayload(localPayload, remotePayload, { preferLocal = fa
     app: 'LeggioPDF',
     formatVersion: 3,
     exportedAt: new Date().toISOString(),
-    folders: Array.from(folderMap.values()),
+    folders: mergedFolders,
     scoresMeta: mergedScoresMeta,
     annotations: Array.from(annMap.values()).map((entry) => entry.value),
     setlists: mergedSetlists
@@ -737,7 +769,11 @@ export function matchScoreFromMeta(meta, fallbackId) {
 }
 
 export async function buildLightweightDbObject() {
-  const allAnnotations = await dbGetAll('annotations');
+  const [allAnnotations, allFolders, allSetlists] = await Promise.all([
+    dbGetAll('annotations'),
+    dbGetAll('folders'),
+    dbGetAll('setlists')
+  ]);
   const scoreIdToMeta = new Map();
 
   state.scores.forEach((s) => {
@@ -754,7 +790,7 @@ export async function buildLightweightDbObject() {
     app: 'LeggioPDF',
     formatVersion: 3,
     exportedAt: new Date().toISOString(),
-    folders: state.folders,
+    folders: allFolders,
     scoresMeta: state.scores.map((s) => ({
       id: s.id,
       contentHash: s.contentHash || null,
@@ -782,13 +818,23 @@ export async function buildLightweightDbObject() {
       ...a,
       scoreMeta: scoreIdToMeta.get(a.scoreId) || null
     })),
-    setlists: state.setlists.map((sl) => ({
-      ...sl,
-      items: (sl.items || []).map((it) => ({
-        ...it,
-        scoreMeta: scoreIdToMeta.get(it.scoreId) || null
-      }))
-    }))
+    setlists: allSetlists.map((sl) =>
+      sl.deleted
+        ? {
+            id: sl.id,
+            name: sl.name || 'Setlist',
+            items: [],
+            deleted: true,
+            updatedAt: Number(sl.updatedAt) || Date.now()
+          }
+        : {
+            ...sl,
+            items: (sl.items || []).map((it) => ({
+              ...it,
+              scoreMeta: scoreIdToMeta.get(it.scoreId) || null
+            }))
+          }
+    )
   };
 }
 
@@ -812,12 +858,43 @@ export async function applyLightweightDbPayload(payload, onProgress, options = {
     }
   };
 
+  // 1. Folders (LWW by id, handles rename & delete tombstones)
+  const existingFolders = await dbGetAll('folders');
+  const existingFolderMap = new Map(existingFolders.map((f) => [f.id, f]));
+
   for (const f of folders) {
-    if (f && f.name && ensureFolderByNameFn) await ensureFolderByNameFn(f.name);
+    if (f && f.id) {
+      const existing = existingFolderMap.get(f.id);
+      const localTs = existing ? Number(existing.updatedAt) || Number(existing.createdAt) || 0 : -1;
+      const incomingTs = Number(f.updatedAt) || Number(f.createdAt) || 0;
+      const shouldWrite =
+        forceOverwrite ||
+        !existing ||
+        (incomingTs !== localTs ? incomingTs > localTs : !preferLocal);
+
+      if (shouldWrite) {
+        const record = f.deleted
+          ? { id: f.id, name: f.name || '', deleted: true, updatedAt: incomingTs || Date.now() }
+          : {
+              id: f.id,
+              name: f.name || 'Folder',
+              createdAt: existing?.createdAt || f.createdAt || incomingTs || Date.now(),
+              updatedAt: incomingTs || Date.now()
+            };
+        await dbPut('folders', record);
+        existingFolderMap.set(f.id, record);
+      }
+    } else if (f && f.name && !f.deleted && ensureFolderByNameFn) {
+      await ensureFolderByNameFn(f.name);
+    }
     doneSteps++;
   }
+  state.folders = Array.from(existingFolderMap.values())
+    .filter((f) => f && !f.deleted)
+    .sort((a, b) => a.name.localeCompare(b.name));
   await report('Syncing folders...', true);
 
+  // 2. ScoresMeta
   for (const meta of scoresMeta) {
     const localScore = matchScoreFromMeta(meta, meta.id);
     if (!localScore) {
@@ -888,6 +965,7 @@ export async function applyLightweightDbPayload(payload, onProgress, options = {
     await report(`Syncing favorites (${matchedScores} scores)...`);
   }
 
+  // 3. Annotations
   const existingAnnotations = await dbGetAll('annotations');
   const existingAnnMap = new Map(existingAnnotations.map((a) => [a.key, a]));
 
@@ -919,9 +997,36 @@ export async function applyLightweightDbPayload(payload, onProgress, options = {
     await report(`Restoring annotations (${doneSteps}/${totalSteps})...`);
   }
 
-  const existingSetlistMap = new Map(state.setlists.map((s) => [s.id, s]));
+  // 4. Setlists (LWW by id, handles delete tombstones)
+  const existingSetlists = await dbGetAll('setlists');
+  const existingSetlistMap = new Map(existingSetlists.map((s) => [s.id, s]));
 
   for (const sl of setlists) {
+    if (sl && sl.deleted && sl.id) {
+      const existing = existingSetlistMap.get(sl.id);
+      const localTs = existing ? Number(existing.updatedAt) || 0 : -1;
+      const incomingTs = Number(sl.updatedAt) || 0;
+      const shouldWrite =
+        forceOverwrite ||
+        !existing ||
+        (incomingTs !== localTs ? incomingTs > localTs : !preferLocal);
+
+      if (shouldWrite) {
+        const tombstone = {
+          id: sl.id,
+          name: sl.name || 'Setlist',
+          items: [],
+          deleted: true,
+          updatedAt: incomingTs || Date.now()
+        };
+        await dbPut('setlists', tombstone);
+        existingSetlistMap.set(sl.id, tombstone);
+      }
+      doneSteps++;
+      await report('Syncing setlists...', true);
+      continue;
+    }
+
     const mappedItems = [];
     for (const it of sl.items || []) {
       const localScore = oldIdToLocalScore.get(it.scoreId) || matchScoreFromMeta(it.scoreMeta, it.scoreId);
@@ -944,12 +1049,14 @@ export async function applyLightweightDbPayload(payload, onProgress, options = {
         (incomingTs !== localTs ? incomingTs > localTs : !preferLocal);
 
       if (shouldWrite) {
-        await dbPut('setlists', {
+        const record = {
           id: sl.id || 'setlist_' + Date.now(),
           name: sl.name || 'Setlist',
           items: mappedItems,
           updatedAt: incomingTs || Date.now()
-        });
+        };
+        await dbPut('setlists', record);
+        existingSetlistMap.set(record.id, record);
       }
     }
     doneSteps++;
@@ -964,7 +1071,11 @@ export async function applyLightweightDbPayload(payload, onProgress, options = {
     localStorage.removeItem('leggio_pending_db');
   }
 
-  return { matchedScores, ignoredScores, syncedSetlists: setlists.length };
+  return {
+    matchedScores,
+    ignoredScores,
+    syncedSetlists: setlists.filter((s) => s && !s.deleted).length
+  };
 }
 
 export async function autoSyncDirectoryIfConnected() {

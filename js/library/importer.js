@@ -48,10 +48,12 @@ export async function ensureFolderByName(name) {
   const existing = state.folders.find((f) => normalizeText(f.name) === norm);
   if (existing) return existing.id;
 
+  const now = Date.now();
   const newFolder = {
-    id: 'folder_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    id: 'folder_' + now + '_' + Math.random().toString(36).slice(2, 6),
     name: cleanName,
-    createdAt: Date.now()
+    createdAt: now,
+    updatedAt: now
   };
   await dbPut('folders', newFolder);
   state.folders.push(newFolder);
@@ -69,19 +71,34 @@ export async function deduplicateScoresInDB(scoresList) {
       byIdentity.set(key, sc);
     } else {
       const keep = byIdentity.get(key);
-      keep.bookmarks = Array.from(new Set([...(keep.bookmarks || []), ...(sc.bookmarks || [])])).sort((a, b) => a - b);
       const maxOpened = Math.max(keep.lastOpenedAt || 0, sc.lastOpenedAt || 0);
       if (maxOpened > 0) keep.lastOpenedAt = maxOpened;
+
       if ((sc.updatedAt || 0) > (keep.updatedAt || 0)) {
         keep.title = sc.title;
         keep.fileName = sc.fileName;
         keep.relativePath = sc.relativePath;
-        if (sc.customTitle) keep.customTitle = true;
+        keep.customTitle = !!sc.customTitle;
         if (sc.originalFileName) keep.originalFileName = sc.originalFileName;
-        if (sc.folderId) keep.folderId = sc.folderId;
+        if (sc.folderId !== undefined) keep.folderId = sc.folderId;
+        if (sc.lastPage) keep.lastPage = sc.lastPage;
+        if (Array.isArray(sc.bookmarks)) keep.bookmarks = sc.bookmarks;
+        if (Array.isArray(sc.halfPages)) keep.halfPages = sc.halfPages;
+        if (sc.halfPageMode !== undefined) keep.halfPageMode = !!sc.halfPageMode;
+        if (sc.twoPageCoverOffset !== undefined) keep.twoPageCoverOffset = !!sc.twoPageCoverOffset;
+        if (sc.halfPageSplits) keep.halfPageSplits = sc.halfPageSplits;
+        else delete keep.halfPageSplits;
+        if (sc.pageRotations) keep.pageRotations = sc.pageRotations;
+        else delete keep.pageRotations;
+        if (sc.manualCrops) keep.manualCrops = sc.manualCrops;
+        else delete keep.manualCrops;
+        if (sc.bookmarkLabels) keep.bookmarkLabels = sc.bookmarkLabels;
+        else delete keep.bookmarkLabels;
+        if (sc.autoCrop !== undefined) keep.autoCrop = !!sc.autoCrop;
+        if (sc.cropActive !== undefined) keep.cropActive = !!sc.cropActive;
         keep.updatedAt = sc.updatedAt;
-      } else if (!keep.folderId && sc.folderId) {
-        keep.folderId = sc.folderId;
+      } else {
+        if (!keep.folderId && sc.folderId) keep.folderId = sc.folderId;
       }
       await dbPut('scores', keep);
 
@@ -89,7 +106,8 @@ export async function deduplicateScoresInDB(scoresList) {
       for (const ann of allAnns) {
         if (ann.scoreId === sc.id) {
           const targetKey = `${keep.id}_p${ann.page}`;
-          if (!(await dbGet('annotations', targetKey))) {
+          const existing = await dbGet('annotations', targetKey);
+          if (!existing || (ann.updatedAt || 0) > (existing.updatedAt || 0)) {
             await dbPut('annotations', { ...ann, key: targetKey, scoreId: keep.id });
           }
           await dbDelete('annotations', ann.key);
@@ -184,6 +202,12 @@ export async function handleImportedFileList(fileList, isFolderImport, { onRefre
         if (existing) {
           const prevDiskName = existing.originalFileName || existing.fileName;
           const diskFileRenamed = normalizeText(file.name) !== normalizeText(prevDiskName);
+          const prevTitle = existing.title;
+          const prevFileName = existing.fileName;
+          const prevRelPath = existing.relativePath;
+          const prevCustomTitle = !!existing.customTitle;
+          const prevFolderId = existing.folderId || null;
+
           existing.data = arrayBuf;
           existing.contentHash = contentHash;
           existing.originalFileName = file.name;
@@ -195,7 +219,17 @@ export async function handleImportedFileList(fileList, isFolderImport, { onRefre
             existing.customTitle = false;
           }
           if (folderId) existing.folderId = folderId;
-          existing.updatedAt = Date.now();
+
+          const metaChanged =
+            existing.title !== prevTitle ||
+            existing.fileName !== prevFileName ||
+            existing.relativePath !== prevRelPath ||
+            !!existing.customTitle !== prevCustomTitle ||
+            (existing.folderId || null) !== prevFolderId;
+
+          if (metaChanged) {
+            existing.updatedAt = Date.now();
+          }
           await dbPut('scores', existing);
           state.pdfCache.delete(existing.id);
           evictScoreFromPageRenderCache(existing.id);
