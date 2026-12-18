@@ -619,7 +619,11 @@ function updateReaderHeaderAndControls(ctx, rightCtx = null, isHalfSplit = false
 export function goToPage(target) {
   if (!state.totalPages) return;
   const aligned = normalizePageForSpread(target);
-  if (aligned === state.pageNum && !state.halfPageOffset) return;
+  if (aligned === state.pageNum && !state.halfPageOffset) {
+    const slider = document.getElementById('reader-page-slider');
+    if (slider) slider.value = state.pageNum;
+    return;
+  }
   state.halfPageOffset = false;
   state.pageNum = aligned;
   renderCurrentPage();

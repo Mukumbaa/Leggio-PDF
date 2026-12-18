@@ -47,11 +47,12 @@ export function hasRightPageInView(pageNum = state.pageNum) {
 export function normalizePageForSpread(targetPage) {
   const total = Math.max(1, state.totalPages || 1);
   const clamped = Math.min(Math.max(1, parseInt(targetPage, 10) || 1), total);
+  if (!state.twoPageMode) return clamped;
   if (isCoverOffsetActive()) {
     if (clamped === 1) return 1;
     return clamped % 2 === 1 ? clamped - 1 : clamped;
   }
-  return clamped;
+  return clamped % 2 === 0 ? clamped - 1 : clamped;
 }
 
 export function getPageContextAt(targetPageNum) {
