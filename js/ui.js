@@ -66,7 +66,9 @@ export function closeAllModals(restoreFocus = true) {
     'modal-setlist-editor',
     'modal-jump-pin',
     'modal-text-note',
-    'modal-barre'
+    'modal-barre',
+    'modal-export-pdf',
+    'export-page-zoom-overlay'
   ].forEach((id) => {
     const el = document.getElementById(id);
     if (el) {

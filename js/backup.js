@@ -168,6 +168,7 @@ function normalizeScoreMetaForCompare(meta) {
     bookmarks: Array.isArray(meta.bookmarks) ? [...new Set(meta.bookmarks)].sort((a, b) => a - b) : [],
     halfPages: Array.isArray(meta.halfPages) ? [...new Set(meta.halfPages)].sort((a, b) => a - b) : [],
     halfPageMode: !!meta.halfPageMode,
+    twoPageCoverOffset: !!meta.twoPageCoverOffset,
     halfPageSplits:
       meta.halfPageSplits && Object.keys(meta.halfPageSplits).length ? meta.halfPageSplits : undefined,
     bookmarkLabels: meta.bookmarkLabels && typeof meta.bookmarkLabels === 'object' ? meta.bookmarkLabels : {},
@@ -221,6 +222,10 @@ function mergeScoreMeta(localMeta, remoteMeta, preferLocal) {
     bookmarks: Array.from(new Set([...(remoteMeta.bookmarks || []), ...(localMeta.bookmarks || [])])).sort((a, b) => a - b),
     halfPages: Array.from(new Set([...(remoteMeta.halfPages || []), ...(localMeta.halfPages || [])])).sort((a, b) => a - b),
     halfPageMode: winner.halfPageMode !== undefined ? !!winner.halfPageMode : !!loser.halfPageMode,
+    twoPageCoverOffset:
+      winner.twoPageCoverOffset !== undefined
+        ? !!winner.twoPageCoverOffset
+        : !!loser.twoPageCoverOffset,
     halfPageSplits: Object.keys(mergedSplits).length ? mergedSplits : undefined,
     bookmarkLabels: mergedLabels,
     autoCrop: winner.autoCrop !== undefined ? !!winner.autoCrop : !!loser.autoCrop,
@@ -750,6 +755,7 @@ export async function buildLightweightDbObject() {
       bookmarks: s.bookmarks || [],
       halfPages: Array.isArray(s.halfPages) ? s.halfPages : [],
       halfPageMode: !!s.halfPageMode,
+      twoPageCoverOffset: !!s.twoPageCoverOffset,
       halfPageSplits:
         s.halfPageSplits && Object.keys(s.halfPageSplits).length ? s.halfPageSplits : undefined,
       bookmarkLabels: s.bookmarkLabels || {},
@@ -845,6 +851,7 @@ export async function applyLightweightDbPayload(payload, onProgress, options = {
     }
     if (applyIncomingFields) {
       if (meta.halfPageMode !== undefined) localScore.halfPageMode = !!meta.halfPageMode;
+      if (meta.twoPageCoverOffset !== undefined) localScore.twoPageCoverOffset = !!meta.twoPageCoverOffset;
       if (meta.lastPage) localScore.lastPage = meta.lastPage;
       if (meta.autoCrop !== undefined) localScore.autoCrop = !!meta.autoCrop;
       if (meta.cropActive !== undefined) localScore.cropActive = !!meta.cropActive;

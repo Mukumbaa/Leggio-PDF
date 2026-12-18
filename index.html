@@ -100,6 +100,11 @@
                 <span id="count-all" class="text-[11px] font-bold">0</span>
               </button>
 
+              <button type="button" data-filter="recent" class="nav-folder-btn w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between mono-btn">
+                <span class="flex items-center gap-2"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>Recent</span>
+                <span id="count-recent" class="text-[11px] font-bold">0</span>
+              </button>
+
               <button type="button" data-filter="favorites" class="nav-folder-btn w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between mono-btn">
                 <span class="flex items-center gap-2"><span class="text-sm leading-none">&#9733;</span>With favorite pages</span>
                 <span id="count-favorites" class="text-[11px] font-bold">0</span>
@@ -170,12 +175,35 @@
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" /></svg>
         </button>
 
-        <div class="min-w-0 pl-1">
-          <h2 id="reader-doc-title" class="text-sm sm:text-base font-bold tracking-tight truncate">Score Title</h2>
-          <div class="flex items-center gap-2 text-[11px]" style="color: var(--text-muted)">
-            <span id="reader-folder-badge" style="display: none;">Folder</span>
-            <span id="reader-folder-dot" style="display: none;">&bull;</span>
-            <span id="reader-page-info" class="font-medium">Page 1 / 1</span>
+        <div class="relative min-w-0">
+          <button type="button" id="btn-reader-quick-jump" class="min-w-0 max-w-full pl-1 pr-2 py-0.5 rounded-lg text-left hover:opacity-80 transition cursor-pointer" title="Tap to jump to page or setlist piece">
+            <h2 id="reader-doc-title" class="text-sm sm:text-base font-bold tracking-tight truncate">Score Title</h2>
+            <div class="flex items-center gap-2 text-[11px]" style="color: var(--text-muted)">
+              <span id="reader-folder-badge" class="truncate max-w-[160px] sm:max-w-[260px]" style="display: none;">Folder</span>
+              <span id="reader-folder-dot" style="display: none;">&bull;</span>
+              <span id="reader-page-info" class="font-medium underline decoration-dotted underline-offset-2 shrink-0">Page 1 / 1</span>
+            </div>
+          </button>
+
+          <div id="popover-quick-jump" style="display: none; width: min(600px, calc(100vw - 4.5rem));" class="absolute left-0 mt-2 rounded-xl border p-3 shadow-2xl z-30 mono-surface space-y-2.5 max-h-[78dvh] overflow-y-auto">
+            <div class="flex items-center justify-between gap-2 pb-1.5 border-b" style="border-color: var(--border-line);">
+              <span id="quick-jump-heading" class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Go to Page</span>
+              <span id="quick-jump-range-label" class="text-[11px] font-mono font-semibold" style="color: var(--text-muted)">1–1</span>
+            </div>
+
+            <form id="quick-jump-form" class="flex items-center gap-1.5">
+              <input type="number" id="quick-jump-page-input" inputmode="numeric" min="1" value="1" class="flex-1 min-w-0 px-2.5 py-2 rounded-lg text-sm border font-mono font-bold text-center focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+              <button type="submit" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold shrink-0">Go</button>
+            </form>
+
+            <div id="quick-jump-setlist-wrap" style="display: none; border-color: var(--border-line);" class="pt-1.5 border-t space-y-1.5">
+              <div class="text-[10px] font-bold uppercase tracking-wider px-1" style="color: var(--text-muted)">Setlist Pieces</div>
+              <div id="quick-jump-setlist-items" class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto"></div>
+            </div>
+
+            <div id="quick-jump-favorites-bar" style="display: none;" class="flex items-center gap-1.5 overflow-x-auto pb-1"></div>
+
+            <div id="quick-jump-thumb-grid" class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 max-h-64 overflow-y-auto pr-1"></div>
           </div>
         </div>
       </div>
@@ -201,7 +229,7 @@
           </div>
         </div>
 
-        <button type="button" id="btn-reader-export-pdf" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium hidden sm:flex items-center gap-1.5" title="Export PDF with embedded annotations">
+        <button type="button" id="btn-reader-export-pdf" class="mono-btn px-2.5 py-2 rounded-lg text-xs font-medium hidden sm:flex items-center gap-1.5" title="Export PDF options">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>
         </button>
 
@@ -381,7 +409,7 @@
         <button type="button" id="btn-zoom-100" class="mono-btn px-2 py-1.5 rounded-lg text-xs font-mono font-semibold" title="Fit to page (100%)">100%</button>
         <button type="button" id="btn-zoom-in" class="mono-btn p-2 rounded-lg" title="Zoom In"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg></button>
         <button type="button" id="btn-zoom-fit" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-medium" title="Toggle Fit Page / Fit Width">Page</button>
-        <button type="button" id="btn-two-page-toggle" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1" title="Toggle Single Page / Two-Page Spread">
+        <button type="button" id="btn-two-page-toggle" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1" title="Toggle Single / Two-Page Spread (hold for cover offset)">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" /></svg>
           <span id="label-two-page">1P</span>
         </button>
@@ -398,7 +426,7 @@
   </div>
 
   <!-- =========================================================
-       MODALS (Prompt, Confirm, Pedal, Backup, Setlist Editor)
+       MODALS (Prompt, Confirm, Pedal, Backup, Export, Setlist Editor)
        ========================================================= -->
   <div id="modal-backdrop" style="display: none;" class="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-40"></div>
 
@@ -584,6 +612,92 @@
     </div>
   </div>
 
+  <div id="modal-export-pdf" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[94%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface space-y-4 max-h-[90dvh] overflow-y-auto">
+    <div class="flex items-start justify-between gap-2">
+      <div class="min-w-0">
+        <h3 class="text-base font-bold">Export PDF</h3>
+        <p id="export-modal-subtitle" class="text-xs mt-0.5 truncate" style="color: var(--text-muted)">Score Title</p>
+      </div>
+      <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0">Close</button>
+    </div>
+
+    <div class="space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Pages</span>
+        <span id="export-page-summary" class="text-[11px] font-semibold" style="color: var(--text-secondary)">All pages</span>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        <button type="button" data-export-scope="all" class="export-scope-btn mono-btn-solid px-3 py-1.5 rounded-lg text-xs font-semibold">All</button>
+        <button type="button" data-export-scope="current" class="export-scope-btn mono-btn px-3 py-1.5 rounded-lg text-xs font-semibold">Current Page</button>
+        <button type="button" data-export-scope="piece" id="btn-export-scope-piece" style="display: none;" class="export-scope-btn mono-btn px-3 py-1.5 rounded-lg text-xs font-semibold">Current Piece</button>
+        <button type="button" data-export-scope="range" class="export-scope-btn mono-btn px-3 py-1.5 rounded-lg text-xs font-semibold">Range</button>
+      </div>
+
+      <div id="export-range-wrap" style="display: none;" class="space-y-2.5 pt-1">
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="export-from-page">From Page</label>
+            <input type="number" id="export-from-page" inputmode="numeric" min="1" value="1" class="w-full px-2.5 py-1.5 rounded-lg text-xs border text-center font-mono font-bold focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold mb-1" for="export-to-page">To Page</label>
+            <input type="number" id="export-to-page" inputmode="numeric" min="1" value="1" class="w-full px-2.5 py-1.5 rounded-lg text-xs border text-center font-mono font-bold focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+          </div>
+        </div>
+
+        <div id="export-visual-picker-wrap" style="border-color: var(--border-line); background-color: var(--bg-subtle);" class="p-2.5 rounded-xl border space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span id="export-picker-hint" class="text-[11px] font-medium" style="color: var(--text-secondary)">Tap a page to set From, then tap the end page for To</span>
+            <span id="export-picker-range-badge" class="text-[11px] font-bold px-2 py-0.5 rounded-full mono-surface border" style="border-color: var(--border-line);">p. 1</span>
+          </div>
+
+          <div id="export-quick-bar" style="display: none;" class="flex items-center gap-1.5 overflow-x-auto pb-1"></div>
+
+          <div id="export-thumb-grid" class="grid grid-cols-3 sm:grid-cols-5 gap-2 max-h-56 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pt-3 border-t space-y-2.5" style="border-color: var(--border-line)">
+      <div class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Content</div>
+      <label class="flex items-center gap-2.5 cursor-pointer text-xs font-semibold">
+        <input type="checkbox" id="export-opt-annotations" checked class="w-4 h-4 accent-neutral-900 dark:accent-neutral-100 rounded" />
+        <span>Include annotations (ink, stamps, text, barré)</span>
+      </label>
+      <label class="flex items-center gap-2.5 cursor-pointer text-xs font-semibold">
+        <input type="checkbox" id="export-opt-jumps" class="w-4 h-4 accent-neutral-900 dark:accent-neutral-100 rounded" />
+        <span>Include Jump badges (D.S., To &oplus;, etc.)</span>
+      </label>
+      <label class="flex items-center gap-2.5 cursor-pointer text-xs font-semibold">
+        <input type="checkbox" id="export-opt-crop" class="w-4 h-4 accent-neutral-900 dark:accent-neutral-100 rounded" />
+        <span>Apply saved page Crop</span>
+      </label>
+    </div>
+
+    <div class="pt-3 border-t flex flex-wrap items-center justify-end gap-2" style="border-color: var(--border-line)">
+      <button type="button" id="btn-export-pdf-share" style="display: none;" class="mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Share / Print</button>
+      <button type="button" id="btn-export-pdf-download" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Download PDF</button>
+    </div>
+  </div>
+
+  <div id="export-page-zoom-overlay" style="display: none; background-color: var(--bg-surface);" class="fixed inset-3 sm:inset-6 z-[60] rounded-2xl border shadow-2xl flex-col overflow-hidden">
+    <div class="px-4 py-2.5 border-b flex items-center justify-between gap-2 shrink-0" style="border-color: var(--border-line); background-color: var(--bg-subtle);">
+      <div class="flex items-center gap-2 min-w-0">
+        <button type="button" id="btn-export-zoom-prev" class="mono-btn px-2.5 py-1 rounded-lg text-xs font-bold shrink-0">&larr;</button>
+        <span id="export-zoom-page-label" class="text-xs font-bold truncate">Page 1 of 1</span>
+        <button type="button" id="btn-export-zoom-next" class="mono-btn px-2.5 py-1 rounded-lg text-xs font-bold shrink-0">&rarr;</button>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" id="btn-export-zoom-set-from" class="mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold">Set From</button>
+        <button type="button" id="btn-export-zoom-set-to" class="mono-btn-solid px-2.5 py-1 rounded-lg text-xs font-semibold">Set To</button>
+        <button type="button" id="btn-export-zoom-close" class="mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold">Close</button>
+      </div>
+    </div>
+    <div id="export-zoom-canvas-wrap" class="flex-1 overflow-auto p-3 flex items-start justify-center" style="background-color: var(--bg-subtle);">
+      <canvas id="export-zoom-canvas" class="rounded shadow border bg-white" style="border-color: var(--border-line);"></canvas>
+    </div>
+  </div>
+
   <div id="modal-confirm" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface">
     <h3 id="confirm-title" class="text-base font-bold">Confirm action</h3>
     <p id="confirm-desc" class="text-xs mt-1.5 leading-relaxed" style="color: var(--text-secondary)">Are you sure?</p>
@@ -615,7 +729,6 @@
       <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold">Close</button>
     </div>
 
-    <!-- Cloud Auto-Sync (GitHub Gist - Offline First) -->
     <div class="p-3.5 rounded-xl border mb-3 space-y-2.5" style="border-color: var(--border-line); background-color: var(--bg-subtle);">
       <div class="flex items-center justify-between gap-2">
         <div>

@@ -70,6 +70,8 @@ export async function deduplicateScoresInDB(scoresList) {
     } else {
       const keep = byIdentity.get(key);
       keep.bookmarks = Array.from(new Set([...(keep.bookmarks || []), ...(sc.bookmarks || [])])).sort((a, b) => a - b);
+      const maxOpened = Math.max(keep.lastOpenedAt || 0, sc.lastOpenedAt || 0);
+      if (maxOpened > 0) keep.lastOpenedAt = maxOpened;
       if ((sc.updatedAt || 0) > (keep.updatedAt || 0)) {
         keep.title = sc.title;
         keep.fileName = sc.fileName;
@@ -156,7 +158,7 @@ export async function handleImportedFileList(fileList, isFolderImport, { onRefre
           else if (parts.length === 2) folderId = await ensureFolderByName(parts[0]);
         } else if (
           state.activeFilter &&
-          !['all', 'favorites', 'uncategorized', 'setlists'].includes(state.activeFilter) &&
+          !['all', 'recent', 'favorites', 'uncategorized', 'setlists'].includes(state.activeFilter) &&
           !state.activeFilter.startsWith('setlist:')
         ) {
           folderId = state.activeFilter;

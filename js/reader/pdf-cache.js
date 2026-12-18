@@ -32,6 +32,28 @@ export function isSpreadActive() {
   return !!(state.twoPageMode && state.totalPages > 1);
 }
 
+export function isCoverOffsetActive() {
+  if (!state.twoPageMode || state.totalPages <= 1) return false;
+  if (state.activeSetlist) return !!state.setlistCoverOffset;
+  return !!state.currentScore?.twoPageCoverOffset;
+}
+
+export function hasRightPageInView(pageNum = state.pageNum) {
+  if (!state.twoPageMode || pageNum >= state.totalPages) return false;
+  if (isCoverOffsetActive() && pageNum === 1) return false;
+  return true;
+}
+
+export function normalizePageForSpread(targetPage) {
+  const total = Math.max(1, state.totalPages || 1);
+  const clamped = Math.min(Math.max(1, parseInt(targetPage, 10) || 1), total);
+  if (isCoverOffsetActive()) {
+    if (clamped === 1) return 1;
+    return clamped % 2 === 1 ? clamped - 1 : clamped;
+  }
+  return clamped;
+}
+
 export function getPageContextAt(targetPageNum) {
   if (state.activeSetlist) {
     const vp = state.virtualPages[targetPageNum - 1];
@@ -41,7 +63,9 @@ export function getPageContextAt(targetPageNum) {
       setlist: state.activeSetlist,
       score: vp.score,
       realPage: vp.realPage,
-      pieceTitle: vp.pieceTitle
+      pieceTitle: vp.pieceTitle,
+      itemId: vp.itemId,
+      itemIndex: vp.itemIndex
     };
   }
   if (state.currentScore) {
@@ -64,10 +88,9 @@ export function getCurrentPageContext(pane = 'left') {
     return getPageContextAt(state.pageNum + 1);
   }
 
-  const rightCtx =
-    state.twoPageMode && state.pageNum + 1 <= state.totalPages
-      ? getPageContextAt(state.pageNum + 1)
-      : null;
+  const rightCtx = hasRightPageInView(state.pageNum)
+    ? getPageContextAt(state.pageNum + 1)
+    : null;
 
   if (pane === 'right') {
     if (!rightCtx) return null;
@@ -119,8 +142,8 @@ export function getCurrentLayoutSignature() {
   const ctx = getPageContextAt(state.pageNum);
   const cropActive = ctx?.score
     ? ctx.score.cropActive !== undefined
-    ? !!ctx.score.cropActive
-    : !!ctx.score.autoCrop
+      ? !!ctx.score.cropActive
+      : !!ctx.score.autoCrop
     : false;
   const cropKey = cropActive ? 'crop' : 'full';
   return `${innerW}x${innerH}_${scaleKey}_${modeKey}_${cropKey}_dpr${dpr}`;
@@ -300,7 +323,7 @@ export async function renderPageToCache(ctx, layoutSignature) {
 export function schedulePreloadNeighbors(centerPageNum, sessionId) {
   const viewReader = document.getElementById('view-reader');
   if (!state.totalPages || state.totalPages <= 1) return;
-  const offsets = state.twoPageMode ? [2, 3, -2, -1, 4, 5] : [1, 2, -1, 3, -2];
+  const offsets = state.twoPageMode ? [2, 3, -2, -1, 4, 5, 1] : [1, 2, -1, 3, -2];
   const targets = offsets
     .map((off) => centerPageNum + off)
     .filter((p) => p >= 1 && p <= state.totalPages);

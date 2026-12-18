@@ -34,7 +34,9 @@ export function countSetlistVirtualPages(setlist) {
 
 export async function buildSetlistVirtualPages(setlist) {
   const virtualPages = [];
-  for (const it of setlist.items || []) {
+  const items = setlist.items || [];
+  for (let idx = 0; idx < items.length; idx++) {
+    const it = items[idx];
     const score = state.scores.find((s) => s.id === it.scoreId);
     if (!score) continue;
     const pdf = await loadPdfDocumentForScore(score);
@@ -45,7 +47,9 @@ export async function buildSetlistVirtualPages(setlist) {
         scoreId: score.id,
         score,
         realPage: p,
-        pieceTitle: it.pieceTitle || score.title
+        pieceTitle: it.pieceTitle || score.title,
+        itemId: it.id || `item_${idx}`,
+        itemIndex: idx
       });
     }
   }
@@ -342,10 +346,10 @@ async function loadVisualPickerForScore(
           <div class="w-full aspect-[3/4] rounded overflow-hidden border flex items-center justify-center bg-white" style="border-color: var(--border-line);">
             <canvas data-thumb-canvas="${p}" class="w-full h-full object-contain"></canvas>
           </div>
-        <div class="w-full flex items-center justify-between gap-1 px-0.5">
-        <span class="text-[11px] font-bold whitespace-nowrap shrink-0">p. ${p} ${starBadge}</span>
-        <span data-role-tag style="display: none;" class="text-[9px] font-bold px-1.5 py-0.5 rounded mono-btn-solid whitespace-nowrap shrink-0">FROM</span>
-        </div>
+          <div class="w-full flex items-center justify-between gap-1 px-0.5">
+            <span class="text-[11px] font-bold whitespace-nowrap shrink-0">p. ${p} ${starBadge}</span>
+            <span data-role-tag style="display: none;" class="text-[9px] font-bold px-1.5 py-0.5 rounded mono-btn-solid whitespace-nowrap shrink-0">FROM</span>
+          </div>
         </div>
       `);
     }
@@ -423,7 +427,6 @@ export function openSetlistEditor(setlistId, preselectScoreId, preselectPage) {
   const destSelect = document.getElementById('sl-target-setlist-select');
 
   if (preselectScoreId && destWrap && destSelect) {
-    // Opened from "+ Setlist" inside a score: always let user pick New vs Existing
     destWrap.style.display = 'block';
     destSelect.innerHTML =
       `<option value="__new__">+ New Setlist</option>` +
@@ -655,6 +658,7 @@ export async function openSetlistInReader(setlistId, startVirtualPage) {
   state.activeSetlist = sl;
   state.virtualPages = vPages;
   state.currentScore = null;
+  state.setlistCoverOffset = false;
   state.totalPages = vPages.length;
   state.pageNum = Math.min(Math.max(1, startVirtualPage || 1), vPages.length);
   state.zoomMode = 'fit-page';

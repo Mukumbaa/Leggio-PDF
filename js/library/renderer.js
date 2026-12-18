@@ -29,7 +29,14 @@ export function setMobileSidebarOpen(open) {
 }
 
 export function renderLibraryUI() {
+  const recentScores = state.scores
+    .filter((s) => Number(s.lastOpenedAt) > 0)
+    .sort((a, b) => (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0))
+    .slice(0, 15);
+
   document.getElementById('count-all').textContent = state.scores.length;
+  const recentCountEl = document.getElementById('count-recent');
+  if (recentCountEl) recentCountEl.textContent = recentScores.length;
   document.getElementById('count-favorites').textContent = state.scores.filter(
     (s) => (s.bookmarks || []).length > 0
   ).length;
@@ -128,7 +135,10 @@ export function renderLibraryUI() {
   const q = normalizeText(state.searchQuery);
   let filtered = state.scores.slice();
 
-  if (state.activeFilter === 'favorites') {
+  if (state.activeFilter === 'recent') {
+    titleEl.textContent = 'Recent scores';
+    filtered = recentScores;
+  } else if (state.activeFilter === 'favorites') {
     titleEl.textContent = 'With favorite pages';
     filtered = filtered.filter((s) => (s.bookmarks || []).length > 0);
   } else if (state.activeFilter === 'uncategorized') {
@@ -160,7 +170,11 @@ export function renderLibraryUI() {
 
   if (!filtered.length) {
     contentArea.innerHTML = `<div class="rounded-2xl border p-8 text-center mono-surface"><div class="text-sm font-bold">No scores found</div><p class="text-xs mt-1.5 max-w-md mx-auto" style="color: var(--text-muted)">${
-      q ? 'Try changing your search term.' : 'Use "Import Folder" or "Load PDF" at the top to add your sheet music.'
+      q
+        ? 'Try changing your search term.'
+        : state.activeFilter === 'recent'
+          ? 'Scores you open directly from the library will appear here.'
+          : 'Use "Import Folder" or "Load PDF" at the top to add your sheet music.'
     }</p></div>`;
     return;
   }

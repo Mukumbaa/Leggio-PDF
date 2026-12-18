@@ -1,7 +1,9 @@
 import {
   clampHalfPageSplit,
+  escapeHtml,
   getHalfPageSplitRatio,
   isFullCropRect,
+  isIPadOS,
   parseCropRect,
   setHalfPageSplitRatio,
   state
@@ -29,10 +31,13 @@ import {
   getCurrentLayoutSignature,
   getCurrentPageContext,
   getPageContextAt,
+  hasRightPageInView,
+  isCoverOffsetActive,
   isHalfPageEnabledForPage,
   isHalfPageModeEnabled,
   isHalfPageSplitActive,
   loadPdfDocumentForScore,
+  normalizePageForSpread,
   renderPageToCache,
   schedulePreloadNeighbors
 } from './reader/pdf-cache.js';
@@ -54,11 +59,24 @@ let refreshLibraryDataFn = null;
 let openSetlistEditorFn = null;
 let lastOpenedDocumentId = null;
 let currentSplitComposite = null;
+let closeQuickJumpPopoverFn = null;
 
 function resetPedalJumpSession() {
   state.jumpPassCounts.clear();
   state.pedalJumpHistory = [];
   hideJumpReturnBadge();
+}
+
+function closeQuickJumpPopover(restoreFocus = false) {
+  if (closeQuickJumpPopoverFn) {
+    closeQuickJumpPopoverFn(restoreFocus);
+    return;
+  }
+  const pop = document.getElementById('popover-quick-jump');
+  if (pop && pop.style.display !== 'none') {
+    pop.style.display = 'none';
+    if (restoreFocus) focusReaderPedalInput();
+  }
 }
 
 export function syncHalfPageDividerUI(previewPct = null) {
@@ -102,9 +120,10 @@ function syncTwoPageButtonUI() {
   const btnTwoPage = document.getElementById('btn-two-page-toggle');
   const labelTwoPage = document.getElementById('label-two-page');
   if (!btnTwoPage || !labelTwoPage) return;
+  const coverOff = isCoverOffsetActive();
   btnTwoPage.classList.toggle('mono-btn-solid', !!state.twoPageMode);
   btnTwoPage.classList.toggle('mono-btn', !state.twoPageMode);
-  labelTwoPage.textContent = state.twoPageMode ? '2P' : '1P';
+  labelTwoPage.textContent = state.twoPageMode ? (coverOff ? '2P*' : '2P') : '1P';
 }
 
 function syncWarmPaperUI() {
@@ -167,7 +186,7 @@ function findArmedPedalJumpHint() {
       strokes: state.strokesNextHalf || [],
       isNextHalf: true
     });
-  } else if (state.twoPageMode && state.pageNum + 1 <= state.totalPages) {
+  } else if (hasRightPageInView(state.pageNum)) {
     panes.push({
       ctx: getPageContextAt(state.pageNum + 1),
       strokes: getStrokesForPane('right'),
@@ -262,23 +281,28 @@ export async function openScoreInReader(scoreId, initialPage) {
 
   try {
     const pdf = await loadPdfDocumentForScore(score);
+    score.lastOpenedAt = Date.now();
+    await dbPut('scores', score);
+
     state.activeSetlist = null;
     state.virtualPages = [];
     state.currentScore = score;
+    state.setlistCoverOffset = false;
     state.pdfDoc = pdf;
     state.totalPages = pdf.numPages;
-    state.pageNum = Math.min(Math.max(1, initialPage || score.lastPage || 1), state.totalPages);
+
+    if ((score.halfPageMode || (score.halfPages && score.halfPages.length > 0)) && state.twoPageMode) {
+      state.twoPageMode = false;
+    }
+
+    state.pageNum = normalizePageForSpread(initialPage || score.lastPage || 1);
     state.halfPageOffset = false;
     state.strokesNextHalf = [];
     state.hideAnnotations = false;
     syncHideAnnotationsButtonUI();
+    syncTwoPageButtonUI();
     currentSplitComposite = null;
     resetPedalJumpSession();
-
-    if ((score.halfPageMode || (score.halfPages && score.halfPages.length > 0)) && state.twoPageMode) {
-      state.twoPageMode = false;
-      syncTwoPageButtonUI();
-    }
 
     state.zoomMode = 'fit-page';
     state.zoomRatio = 1.0;
@@ -395,6 +419,7 @@ async function applyRenderedPageEntryToStage(
   redrawAnnotations();
   updateReaderHeaderAndControls(ctx, hasRight ? rightCtx : null, isHalfSplit);
   updateZoomControlsUI();
+  syncTwoPageButtonUI();
   syncHalfPageButtonUI();
   syncCropButtonUI();
   syncWarmPaperUI();
@@ -432,8 +457,9 @@ export async function renderCurrentPage() {
     resetPedalJumpSession();
     if ((ctx.score?.halfPageMode || (ctx.score?.halfPages?.length > 0)) && state.twoPageMode) {
       state.twoPageMode = false;
-      syncTwoPageButtonUI();
     }
+    syncTwoPageButtonUI();
+    state.pageNum = normalizePageForSpread(state.pageNum);
     state.zoomMode = 'fit-page';
     state.zoomRatio = 1.0;
     state.customScale = 1.0;
@@ -445,10 +471,9 @@ export async function renderCurrentPage() {
     state.halfPageOffset = false;
   }
 
-  const rightCtx =
-    state.twoPageMode && state.pageNum + 1 <= state.totalPages
-      ? getPageContextAt(state.pageNum + 1)
-      : null;
+  const rightCtx = hasRightPageInView(state.pageNum)
+    ? getPageContextAt(state.pageNum + 1)
+    : null;
 
   const splitActive = isHalfPageSplitActive();
   const nextHalfCtx = splitActive ? getPageContextAt(state.pageNum + 1) : null;
@@ -510,7 +535,7 @@ export async function renderCurrentPage() {
     if (state.pendingPage !== null) {
       const next = state.pendingPage;
       state.pendingPage = null;
-      state.pageNum = next;
+      state.pageNum = normalizePageForSpread(next);
       await renderCurrentPage();
     }
   }
@@ -593,10 +618,10 @@ function updateReaderHeaderAndControls(ctx, rightCtx = null, isHalfSplit = false
 
 export function goToPage(target) {
   if (!state.totalPages) return;
-  const clamped = Math.min(Math.max(1, target), state.totalPages);
-  if (clamped === state.pageNum && !state.halfPageOffset) return;
+  const aligned = normalizePageForSpread(target);
+  if (aligned === state.pageNum && !state.halfPageOffset) return;
   state.halfPageOffset = false;
-  state.pageNum = clamped;
+  state.pageNum = aligned;
   renderCurrentPage();
 }
 
@@ -615,7 +640,7 @@ function tryHandlePedalJumpOnExit(fromPedal) {
       strokes: state.strokesNextHalf || [],
       isNextHalf: true
     });
-  } else if (state.twoPageMode && state.pageNum + 1 <= state.totalPages) {
+  } else if (hasRightPageInView(state.pageNum)) {
     panes.push({
       ctx: getPageContextAt(state.pageNum + 1),
       strokes: getStrokesForPane('right'),
@@ -722,10 +747,29 @@ export function nextPage(fromPedal) {
     return;
   }
 
-  const lastVisible = state.twoPageMode ? Math.min(state.totalPages, state.pageNum + 1) : state.pageNum;
-  if (lastVisible < state.totalPages) {
-    const step = state.twoPageMode ? 2 : 1;
-    goToPage(Math.min(state.totalPages, state.pageNum + step));
+  if (state.twoPageMode) {
+    if (isCoverOffsetActive() && state.pageNum === 1) {
+      if (state.totalPages >= 2) {
+        goToPage(2);
+        if (fromPedal) triggerPedalBadge('Pedal: Next');
+      } else if (fromPedal) {
+        triggerPedalBadge('End of score');
+      }
+      return;
+    }
+
+    const lastVisible = hasRightPageInView(state.pageNum) ? state.pageNum + 1 : state.pageNum;
+    if (lastVisible < state.totalPages) {
+      goToPage(Math.min(state.totalPages, state.pageNum + 2));
+      if (fromPedal) triggerPedalBadge('Pedal: Next');
+    } else if (fromPedal) {
+      triggerPedalBadge('End of score');
+    }
+    return;
+  }
+
+  if (state.pageNum < state.totalPages) {
+    goToPage(Math.min(state.totalPages, state.pageNum + 1));
     if (fromPedal) triggerPedalBadge('Pedal: Next');
   } else if (fromPedal) {
     triggerPedalBadge('End of score');
@@ -768,9 +812,19 @@ export function prevPage(fromPedal) {
         if (fromPedal) triggerPedalBadge('Pedal: Previous Half');
         return;
       }
+      goToPage(Math.max(1, state.pageNum - 1));
+      if (fromPedal) triggerPedalBadge('Pedal: Previous');
+      return;
     }
-    const step = state.twoPageMode ? 2 : 1;
-    goToPage(Math.max(1, state.pageNum - step));
+
+    if (isCoverOffsetActive()) {
+      const target = state.pageNum <= 3 ? 1 : state.pageNum - 2;
+      goToPage(target);
+      if (fromPedal) triggerPedalBadge('Pedal: Previous');
+      return;
+    }
+
+    goToPage(Math.max(1, state.pageNum - 2));
     if (fromPedal) triggerPedalBadge('Pedal: Previous');
   } else if (fromPedal) {
     triggerPedalBadge('Start of score');
@@ -788,12 +842,14 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   const sheetWrapper = document.getElementById('sheet-wrapper');
 
   document.getElementById('btn-back-library').addEventListener('click', () => {
+    closeQuickJumpPopover(false);
     setStageMode(false);
     exitBrowserFullscreenIfActive();
     hideSelectionFloatingBar();
     state.halfPageOffset = false;
     state.strokesNextHalf = [];
     state.hideAnnotations = false;
+    state.setlistCoverOffset = false;
     syncHideAnnotationsButtonUI();
     currentSplitComposite = null;
     resetPedalJumpSession();
@@ -807,6 +863,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   });
 
   document.getElementById('btn-reader-add-to-setlist').addEventListener('click', () => {
+    closeQuickJumpPopover(false);
     const ctx = getCurrentPageContext('left');
     if (!ctx) return;
     setStageMode(false);
@@ -817,6 +874,339 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     if (openSetlistEditorFn) {
       openSetlistEditorFn(state.setlists.length === 1 ? state.setlists[0].id : null, ctx.score.id, ctx.realPage);
     }
+  });
+
+  // Quick Jump Popover (Header Title / Page Click with Thumbnails + Numeric Input)
+  const quickJumpBtn = document.getElementById('btn-reader-quick-jump');
+  const quickJumpPop = document.getElementById('popover-quick-jump');
+  const quickJumpForm = document.getElementById('quick-jump-form');
+  const quickJumpInput = document.getElementById('quick-jump-page-input');
+  const quickJumpHeading = document.getElementById('quick-jump-heading');
+  const quickJumpRangeLbl = document.getElementById('quick-jump-range-label');
+  const quickJumpSetlistWrap = document.getElementById('quick-jump-setlist-wrap');
+  const quickJumpSetlistItems = document.getElementById('quick-jump-setlist-items');
+  const quickJumpFavBar = document.getElementById('quick-jump-favorites-bar');
+  const quickJumpThumbGrid = document.getElementById('quick-jump-thumb-grid');
+
+  let qjRenderToken = 0;
+  let qjObserver = null;
+  let qjRenderQueue = [];
+  let qjQueueRunning = false;
+
+  function cleanupQuickJumpThumbs() {
+    qjRenderToken++;
+    qjRenderQueue = [];
+    qjQueueRunning = false;
+    if (qjObserver) {
+      qjObserver.disconnect();
+      qjObserver = null;
+    }
+    if (quickJumpThumbGrid) {
+      quickJumpThumbGrid.querySelectorAll('canvas').forEach((cv) => {
+        cv.width = 0;
+        cv.height = 0;
+      });
+      quickJumpThumbGrid.innerHTML = '';
+    }
+  }
+
+  closeQuickJumpPopoverFn = (restoreFocus = false) => {
+    cleanupQuickJumpThumbs();
+    if (quickJumpPop && quickJumpPop.style.display !== 'none') {
+      quickJumpPop.style.display = 'none';
+      if (restoreFocus) focusReaderPedalInput();
+    }
+  };
+
+  async function processQuickJumpThumbQueue(token) {
+    if (qjQueueRunning) return;
+    qjQueueRunning = true;
+
+    try {
+      while (qjRenderQueue.length > 0) {
+        if (
+          token !== qjRenderToken ||
+          !quickJumpPop ||
+          quickJumpPop.style.display === 'none'
+        ) {
+          return;
+        }
+        const { pageNum, canvas } = qjRenderQueue.shift();
+        if (!canvas || canvas.dataset.rendered === '1') continue;
+
+        try {
+          const ctx = getPageContextAt(pageNum);
+          if (!ctx || !ctx.score) continue;
+          const pdf = await loadPdfDocumentForScore(ctx.score);
+          if (token !== qjRenderToken) return;
+          const page = await pdf.getPage(ctx.realPage);
+          if (token !== qjRenderToken) return;
+
+          const baseVp = page.getViewport({ scale: 1 });
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          const targetWidth = 130 * dpr;
+          const scale = Math.max(0.15, Math.min(1.2, targetWidth / Math.max(1, baseVp.width)));
+          const vp = page.getViewport({ scale });
+
+          canvas.width = Math.max(1, Math.floor(vp.width));
+          canvas.height = Math.max(1, Math.floor(vp.height));
+          const c2d = canvas.getContext('2d', { alpha: false });
+          c2d.fillStyle = '#FFFFFF';
+          c2d.fillRect(0, 0, canvas.width, canvas.height);
+
+          await page.render({ canvasContext: c2d, viewport: vp }).promise;
+          if (token !== qjRenderToken) return;
+          canvas.dataset.rendered = '1';
+        } catch (err) {}
+
+        await new Promise((r) => setTimeout(r, 12));
+      }
+    } finally {
+      qjQueueRunning = false;
+    }
+  }
+
+  function renderQuickJumpPopoverContent() {
+    cleanupQuickJumpThumbs();
+    const token = qjRenderToken;
+    const total = Math.max(1, state.totalPages || 1);
+
+    if (quickJumpInput) {
+      quickJumpInput.min = 1;
+      quickJumpInput.max = total;
+      quickJumpInput.value = String(state.pageNum || 1);
+    }
+    if (quickJumpRangeLbl) {
+      quickJumpRangeLbl.textContent = `1–${total}`;
+    }
+
+    const activeCtx = getPageContextAt(state.pageNum);
+    const isSetlist = !!(state.activeSetlist && Array.isArray(state.virtualPages) && state.virtualPages.length > 0);
+
+    if (isSetlist) {
+      if (quickJumpHeading) quickJumpHeading.textContent = 'Setlist Quick Jump';
+      if (quickJumpFavBar) {
+        quickJumpFavBar.innerHTML = '';
+        quickJumpFavBar.style.display = 'none';
+      }
+      if (quickJumpSetlistWrap && quickJumpSetlistItems) {
+        quickJumpSetlistWrap.style.display = 'block';
+
+        const groups = [];
+        state.virtualPages.forEach((vp, idx) => {
+          const vPage = idx + 1;
+          const prev = groups[groups.length - 1];
+          const sameGroup =
+            prev &&
+            ((vp.itemId !== undefined &&
+              prev.itemId === vp.itemId &&
+              prev.itemIndex === vp.itemIndex) ||
+              (vp.itemId === undefined &&
+                prev.scoreId === vp.scoreId &&
+                prev.pieceTitle === vp.pieceTitle));
+          if (sameGroup) {
+            prev.endVPage = vPage;
+          } else {
+            groups.push({
+              itemId: vp.itemId,
+              itemIndex: vp.itemIndex,
+              scoreId: vp.scoreId,
+              pieceTitle: vp.pieceTitle || vp.score?.title || 'Piece',
+              startVPage: vPage,
+              endVPage: vPage
+            });
+          }
+        });
+
+        quickJumpSetlistItems.innerHTML = groups
+          .map((g, i) => {
+            const isCurrent = state.pageNum >= g.startVPage && state.pageNum <= g.endVPage;
+            const rangeStr =
+              g.startVPage === g.endVPage ? `p.${g.startVPage}` : `pp.${g.startVPage}–${g.endVPage}`;
+            return `<button type="button" data-quick-jump-vpage="${g.startVPage}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 ${
+              isCurrent ? 'mono-btn-solid' : 'mono-btn'
+            }">
+              <span class="truncate max-w-[160px]">${i + 1}. ${escapeHtml(g.pieceTitle)}</span>
+              <span class="font-mono opacity-80 shrink-0">${rangeStr}</span>
+            </button>`;
+          })
+          .join('');
+
+        quickJumpSetlistItems.querySelectorAll('[data-quick-jump-vpage]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const target = parseInt(btn.dataset.quickJumpVpage, 10);
+            closeQuickJumpPopover(false);
+            if (Number.isFinite(target)) goToPage(target);
+            focusReaderPedalInput();
+          });
+        });
+      }
+    } else {
+      if (quickJumpHeading) quickJumpHeading.textContent = 'Go to Page';
+      if (quickJumpSetlistWrap) quickJumpSetlistWrap.style.display = 'none';
+
+      const bookmarks = Array.isArray(activeCtx?.score?.bookmarks)
+        ? [...activeCtx.score.bookmarks].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b)
+        : [];
+      if (quickJumpFavBar) {
+        if (bookmarks.length > 0) {
+          quickJumpFavBar.style.display = 'flex';
+          quickJumpFavBar.innerHTML = bookmarks
+            .map((p) => {
+              const lbl =
+                activeCtx.score.bookmarkLabels && activeCtx.score.bookmarkLabels[p]
+                  ? ` · ${escapeHtml(activeCtx.score.bookmarkLabels[p])}`
+                  : '';
+              return `<button type="button" data-qj-fav-page="${p}" class="mono-btn px-2 py-1 rounded-md text-[11px] font-semibold shrink-0">&#9733; p.${p}${lbl}</button>`;
+            })
+            .join('');
+
+          quickJumpFavBar.querySelectorAll('[data-qj-fav-page]').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              const target = parseInt(btn.dataset.qjFavPage, 10);
+              closeQuickJumpPopover(false);
+              if (Number.isFinite(target)) goToPage(target);
+              focusReaderPedalInput();
+            });
+          });
+        } else {
+          quickJumpFavBar.innerHTML = '';
+          quickJumpFavBar.style.display = 'none';
+        }
+      }
+    }
+
+    if (quickJumpThumbGrid) {
+      const rightVisible = hasRightPageInView(state.pageNum);
+      const bookmarkSet = new Set(!isSetlist ? activeCtx?.score?.bookmarks || [] : []);
+      const cardsHtml = [];
+
+      for (let p = 1; p <= total; p++) {
+        const vpCtx = getPageContextAt(p);
+        const isCurrent = p === state.pageNum || (rightVisible && p === state.pageNum + 1);
+        const starBadge = bookmarkSet.has(p) ? `<span class="text-[10px] font-bold">&#9733;</span>` : '';
+        const nowBadge = isCurrent
+          ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded mono-btn-solid whitespace-nowrap shrink-0">NOW</span>`
+          : '';
+        const subLabel =
+          isSetlist && vpCtx
+            ? `<div class="w-full text-[9px] truncate px-0.5 leading-tight" style="color: var(--text-muted)">${escapeHtml(vpCtx.pieceTitle)}</div>`
+            : '';
+
+        cardsHtml.push(`
+          <button type="button" data-qj-thumb-page="${p}" class="rounded-lg border p-1.5 cursor-pointer select-none flex flex-col items-center gap-1 text-left transition-colors" style="border-color: ${
+          isCurrent ? 'var(--text-primary)' : 'var(--border-line)'
+        }; border-width: ${isCurrent ? '2px' : '1px'}; background-color: ${
+          isCurrent ? 'var(--bg-subtle)' : 'var(--bg-surface)'
+        };">
+            <div class="w-full aspect-[3/4] rounded overflow-hidden border flex items-center justify-center bg-white" style="border-color: var(--border-line);">
+              <canvas data-qj-thumb-canvas="${p}" class="w-full h-full object-contain"></canvas>
+            </div>
+            ${subLabel}
+            <div class="w-full flex items-center justify-between gap-1 px-0.5">
+              <span class="text-[11px] font-bold whitespace-nowrap shrink-0">p. ${p} ${starBadge}</span>
+              ${nowBadge}
+            </div>
+          </button>
+        `);
+      }
+
+      quickJumpThumbGrid.innerHTML = cardsHtml.join('');
+
+      quickJumpThumbGrid.querySelectorAll('[data-qj-thumb-page]').forEach((card) => {
+        card.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const target = parseInt(card.dataset.qjThumbPage, 10);
+          closeQuickJumpPopover(false);
+          if (Number.isFinite(target)) goToPage(target);
+          focusReaderPedalInput();
+        });
+      });
+
+      const currentCard = quickJumpThumbGrid.querySelector(`[data-qj-thumb-page="${state.pageNum}"]`);
+      if (currentCard) {
+        requestAnimationFrame(() => {
+          currentCard.scrollIntoView({ block: 'center', behavior: 'auto' });
+        });
+      }
+
+      qjObserver = new IntersectionObserver(
+        (entries) => {
+          let added = false;
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const card = entry.target;
+            const p = parseInt(card.dataset.qjThumbPage, 10);
+            const canvas = card.querySelector('canvas');
+            if (canvas && canvas.dataset.rendered !== '1' && !canvas.dataset.queued) {
+              canvas.dataset.queued = '1';
+              qjRenderQueue.push({ pageNum: p, canvas });
+              added = true;
+            }
+            qjObserver.unobserve(card);
+          }
+          if (added) processQuickJumpThumbQueue(token);
+        },
+        { root: quickJumpThumbGrid, rootMargin: '140px' }
+      );
+
+      quickJumpThumbGrid.querySelectorAll('[data-qj-thumb-page]').forEach((card) => qjObserver.observe(card));
+    }
+  }
+
+  quickJumpBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const bmPop = document.getElementById('popover-bookmarks');
+    if (bmPop) bmPop.style.display = 'none';
+
+    const willOpen = quickJumpPop && quickJumpPop.style.display !== 'block';
+    if (willOpen && quickJumpPop) {
+      quickJumpPop.style.display = 'block';
+      renderQuickJumpPopoverContent();
+      if (!isIPadOS) {
+        quickJumpInput?.focus();
+        quickJumpInput?.select();
+      }
+    } else {
+      closeQuickJumpPopover(true);
+    }
+  });
+
+  quickJumpPop?.addEventListener('click', (e) => e.stopPropagation());
+
+  quickJumpInput?.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeQuickJumpPopover(true);
+    }
+  });
+
+  quickJumpForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const val = parseInt(quickJumpInput?.value || '', 10);
+    closeQuickJumpPopover(false);
+    if (Number.isFinite(val)) {
+      goToPage(Math.min(state.totalPages, Math.max(1, val)));
+    }
+    focusReaderPedalInput();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (
+      quickJumpPop &&
+      quickJumpPop.style.display === 'block' &&
+      !quickJumpPop.contains(e.target) &&
+      !e.target.closest('#btn-reader-quick-jump')
+    ) {
+      closeQuickJumpPopover(true);
+    }
+  });
+
+  ['btn-reader-bookmarks', 'btn-reader-star'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('click', () => closeQuickJumpPopover(false));
   });
 
   document.getElementById('btn-prev-page').addEventListener('click', () => prevPage(false));
@@ -1044,10 +1434,9 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     updateStageNextHint();
     const ctx = getPageContextAt(state.pageNum);
     if (ctx) {
-      const rightCtx =
-        state.twoPageMode && state.pageNum + 1 <= state.totalPages
-          ? getPageContextAt(state.pageNum + 1)
-          : null;
+      const rightCtx = hasRightPageInView(state.pageNum)
+        ? getPageContextAt(state.pageNum + 1)
+        : null;
       updateReaderHeaderAndControls(ctx, rightCtx, isHalfPageSplitActive());
     }
     showToast(
@@ -1063,10 +1452,9 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     updateStageNextHint();
     const ctx = getPageContextAt(state.pageNum);
     if (ctx) {
-      const rightCtx =
-        state.twoPageMode && state.pageNum + 1 <= state.totalPages
-          ? getPageContextAt(state.pageNum + 1)
-          : null;
+      const rightCtx = hasRightPageInView(state.pageNum)
+        ? getPageContextAt(state.pageNum + 1)
+        : null;
       updateReaderHeaderAndControls(ctx, rightCtx, isHalfPageSplitActive());
     }
     showToast('Jump pass counters reset');
@@ -1185,27 +1573,107 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     });
   }
 
-  document.getElementById('btn-two-page-toggle')?.addEventListener('click', async () => {
-    state.twoPageMode = !state.twoPageMode;
-    localStorage.setItem('leggio_two_page_mode', String(state.twoPageMode));
+  const twoPageBtn = document.getElementById('btn-two-page-toggle');
+  if (twoPageBtn) {
+    let twoPageLongPressTimer = null;
+    let twoPageLongPressTriggered = false;
 
-    if (state.twoPageMode) {
-      state.halfPageOffset = false;
+    async function toggleTwoPageCoverOffset() {
+      const ctx = getCurrentPageContext('left');
+      if (!ctx) return;
+
+      let nextOffset = false;
+      if (ctx.isSetlist) {
+        state.setlistCoverOffset = !state.setlistCoverOffset;
+        nextOffset = state.setlistCoverOffset;
+      } else if (ctx.score) {
+        ctx.score.twoPageCoverOffset = !ctx.score.twoPageCoverOffset;
+        ctx.score.updatedAt = Date.now();
+        nextOffset = ctx.score.twoPageCoverOffset;
+        await dbPut('scores', ctx.score);
+        markBackupDirty(true);
+        await autoSyncDirectoryIfConnected();
+      }
+
+      if (nextOffset && !state.twoPageMode) {
+        state.twoPageMode = true;
+        localStorage.setItem('leggio_two_page_mode', 'true');
+      }
+
+      if (state.twoPageMode) {
+        state.halfPageOffset = false;
+        state.pageNum = normalizePageForSpread(state.pageNum);
+      }
+
+      state.zoomMode = 'fit-page';
+      state.zoomRatio = 1.0;
+      state.selectedIndex = -1;
+      state.activePane = 'left';
+      hideSelectionFloatingBar();
+      syncTwoPageButtonUI();
+      syncHalfPageButtonUI();
+      clearPageRenderCache();
+      await renderCurrentPage();
+      stageViewport.scrollTop = 0;
+      stageViewport.scrollLeft = 0;
+      showToast(nextOffset ? 'Cover offset ON (1, 2–3, 4–5…)' : 'Cover offset OFF (1–2, 3–4…)');
     }
 
-    state.zoomMode = 'fit-page';
-    state.zoomRatio = 1.0;
-    state.selectedIndex = -1;
-    state.activePane = 'left';
-    hideSelectionFloatingBar();
-    syncTwoPageButtonUI();
-    syncHalfPageButtonUI();
-    clearPageRenderCache();
-    await renderCurrentPage();
-    stageViewport.scrollTop = 0;
-    stageViewport.scrollLeft = 0;
-    showToast(state.twoPageMode ? 'Two-page spread (2P)' : 'Single page (1P)');
-  });
+    twoPageBtn.addEventListener('pointerdown', () => {
+      twoPageLongPressTriggered = false;
+      clearTimeout(twoPageLongPressTimer);
+      twoPageLongPressTimer = setTimeout(() => {
+        twoPageLongPressTriggered = true;
+        toggleTwoPageCoverOffset();
+      }, 550);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
+      twoPageBtn.addEventListener(ev, () => clearTimeout(twoPageLongPressTimer));
+    });
+    twoPageBtn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      clearTimeout(twoPageLongPressTimer);
+      twoPageLongPressTriggered = true;
+      toggleTwoPageCoverOffset();
+    });
+
+    twoPageBtn.addEventListener('click', async () => {
+      if (twoPageLongPressTriggered) {
+        twoPageLongPressTriggered = false;
+        return;
+      }
+
+      state.twoPageMode = !state.twoPageMode;
+      localStorage.setItem('leggio_two_page_mode', String(state.twoPageMode));
+
+      if (state.twoPageMode) {
+        state.halfPageOffset = false;
+        state.pageNum = normalizePageForSpread(state.pageNum);
+      }
+
+      state.zoomMode = 'fit-page';
+      state.zoomRatio = 1.0;
+      state.selectedIndex = -1;
+      state.activePane = 'left';
+      hideSelectionFloatingBar();
+      syncTwoPageButtonUI();
+      syncHalfPageButtonUI();
+      clearPageRenderCache();
+      await renderCurrentPage();
+      stageViewport.scrollTop = 0;
+      stageViewport.scrollLeft = 0;
+
+      if (state.twoPageMode) {
+        showToast(
+          isCoverOffsetActive()
+            ? 'Two-page spread (2P* cover offset)'
+            : 'Two-page spread (2P • hold 2P for cover offset)'
+        );
+      } else {
+        showToast('Single page (1P)');
+      }
+    });
+  }
 
   async function applyZoomRatioWithCenterPreserved(newRatio) {
     const prevW = sheetWrapper.offsetWidth || 1;
@@ -1255,10 +1723,9 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   initBookmarks({
     onGoToPage: goToPage,
     onHeaderRefresh: (ctx) => {
-      const rightCtx =
-        state.twoPageMode && state.pageNum + 1 <= state.totalPages
-          ? getPageContextAt(state.pageNum + 1)
-          : null;
+      const rightCtx = hasRightPageInView(state.pageNum)
+        ? getPageContextAt(state.pageNum + 1)
+        : null;
       updateReaderHeaderAndControls(ctx, rightCtx, isHalfPageSplitActive());
     }
   });
@@ -1268,7 +1735,10 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     onNextPage: nextPage,
     onPrevPage: prevPage,
     onApplyZoomRatio: applyZoomRatioWithCenterPreserved,
-    onStageModeChange: () => syncHalfPageDividerUI()
+    onStageModeChange: () => {
+      closeQuickJumpPopover(false);
+      syncHalfPageDividerUI();
+    }
   });
 
   window.addEventListener('leggio:jump-page', (e) => {

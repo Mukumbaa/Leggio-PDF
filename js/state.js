@@ -64,6 +64,7 @@ export const state = {
 
   localDirHandle: null,
   twoPageMode: localStorage.getItem('leggio_two_page_mode') === 'true',
+  setlistCoverOffset: false,
   warmPaper: readStoredWarmLevel(),
   halfPageOffset: false,
   strokesNextHalf: [],
