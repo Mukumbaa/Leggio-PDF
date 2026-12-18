@@ -13,6 +13,28 @@ import {
   initLibrary
 } from './library.js';
 
+let pendingSwReload = false;
+let reloadingForUpdate = false;
+
+function isUiBusyForReload() {
+  const readerEl = document.getElementById('view-reader');
+  const overlayEl = document.getElementById('import-progress-overlay');
+  const cropEl = document.getElementById('crop-editor-modal');
+  return {
+    inReader: !!(readerEl && readerEl.style.display !== 'none'),
+    isImporting: !!(overlayEl && overlayEl.style.display !== 'none'),
+    inCrop: !!(cropEl && cropEl.style.display === 'flex')
+  };
+}
+
+function triggerReloadForUpdate(delayMs = 400) {
+  if (reloadingForUpdate) return;
+  reloadingForUpdate = true;
+  pendingSwReload = false;
+  showToast('Updating app...');
+  setTimeout(() => window.location.reload(), delayMs);
+}
+
 if ('serviceWorker' in navigator && window.isSecureContext) {
   const hadController = !!navigator.serviceWorker.controller;
   let updateNotified = false;
@@ -26,11 +48,29 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
     }
   };
 
+  const handleUpdateReady = () => {
+    const { inReader, isImporting, inCrop } = isUiBusyForReload();
+    if (inReader) {
+      pendingSwReload = true;
+      notifySwReady('Update ready — will apply when returning to Library');
+      return;
+    }
+    if (isImporting || inCrop) {
+      setTimeout(handleUpdateReady, 1500);
+      return;
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => triggerReloadForUpdate(450), { once: true });
+    } else {
+      triggerReloadForUpdate(450);
+    }
+  };
+
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (updateNotified) return;
     updateNotified = true;
     if (hadController) {
-      notifySwReady('Update completed!');
+      handleUpdateReady();
     } else {
       notifySwReady('Offline mode ready');
     }
@@ -69,6 +109,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   initSetlists({ refreshLibraryData, renderLibraryUI, setMobileSidebarOpen });
   initLibrary();
 
+  document.getElementById('btn-back-library')?.addEventListener('click', () => {
+    if (pendingSwReload) {
+      triggerReloadForUpdate(250);
+    }
+  });
+
   try {
     applyTheme(localStorage.getItem('leggio_theme') === 'dark');
     syncDrawCanvasTouchPolicy();
@@ -82,5 +128,4 @@ document.addEventListener('DOMContentLoaded', async () => {
     console.error('Errore inizializzazione Leggio PDF:', err);
     showToast('Errore di inizializzazione archivio locale');
   }
-
 });

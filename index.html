@@ -674,6 +674,13 @@
       </label>
     </div>
 
+    <div class="pt-3 border-t space-y-1.5" style="border-color: var(--border-line)">
+      <label class="block text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)" for="export-filename-input">File Name</label>
+      <div class="flex items-center gap-1.5">
+        <input type="text" id="export-filename-input" placeholder="score" autocomplete="off" class="flex-1 min-w-0 px-3 py-2 rounded-lg text-xs font-semibold border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+        <span class="text-xs font-mono font-bold px-2 py-2 rounded-lg border shrink-0 mono-subtle" style="color: var(--text-muted)">.pdf</span>
+      </div>
+    </div>
     <div class="pt-3 border-t flex flex-wrap items-center justify-end gap-2" style="border-color: var(--border-line)">
       <button type="button" id="btn-export-pdf-share" style="display: none;" class="mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Share / Print</button>
       <button type="button" id="btn-export-pdf-download" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Download PDF</button>

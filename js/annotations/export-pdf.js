@@ -3,7 +3,6 @@ import {
   escapeHtml,
   isFullCropRect,
   isIPadOS,
-  isStandalonePWA,
   parseCropRect,
   state,
   triggerBinaryDownload
@@ -12,6 +11,17 @@ import { dbGet } from '../db.js';
 import { closeAllModals, openModal, showToast } from '../ui.js';
 import { CIRCLED_STRINGS, getBarreMinLength, toWinAnsiSafe } from './geometry.js';
 import { detectPageContentBounds, getPageContextAt, loadPdfDocumentForScore } from '../reader/pdf-cache.js';
+
+function sanitizeExportFilename(rawName, fallback = 'score') {
+  let clean = String(rawName || '')
+    .replace(/\.pdf$/i, '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '');
+  if (!clean) clean = String(fallback || 'score').replace(/\.pdf$/i, '').trim() || 'score';
+  return `${clean}.pdf`;
+}
 
 function visualNormToPdfCoords(vx, vy, box, rotAngle) {
   let ux, uy;
@@ -127,11 +137,30 @@ export function initPdfExport({ getCurrentPageContext }) {
   const optAnnotations = document.getElementById('export-opt-annotations');
   const optJumps = document.getElementById('export-opt-jumps');
   const optCrop = document.getElementById('export-opt-crop');
+  const filenameInput = document.getElementById('export-filename-input');
   const btnShare = document.getElementById('btn-export-pdf-share');
   const btnDownload = document.getElementById('btn-export-pdf-download');
 
+  let readyWrap = document.getElementById('export-ready-share-wrap');
+  if (!readyWrap && modalExport) {
+    readyWrap = document.createElement('div');
+    readyWrap.id = 'export-ready-share-wrap';
+    readyWrap.style.display = 'none';
+    readyWrap.className = 'p-3 rounded-xl border flex flex-col gap-2 mono-subtle';
+    readyWrap.innerHTML = `
+      <div class="text-xs font-semibold">PDF generated and ready</div>
+      <button type="button" id="btn-export-ready-share" class="w-full mono-btn-solid px-4 py-2.5 rounded-lg text-xs font-semibold">Tap to Share / Mail / Save PDF</button>
+    `;
+    const footer = btnDownload?.parentElement;
+    if (footer) modalExport.insertBefore(readyWrap, footer);
+    else modalExport.appendChild(readyWrap);
+  }
+  const btnReadyShare = document.getElementById('btn-export-ready-share');
+
   let selectedScope = 'all';
   let activeCtx = null;
+  let filenameEditedByUser = false;
+  let pendingReadyShare = null;
 
   // Visual thumbnail picker state
   let pickerSelectionStep = 'start';
@@ -141,6 +170,25 @@ export function initPdfExport({ getCurrentPageContext }) {
   let pickerQueueRunning = false;
   let pickerLoadedDocKey = null;
   let zoomPreviewPage = 1;
+
+  function getDefaultExportBaseName(ctx) {
+    if (!ctx) return 'score';
+    if (ctx.isSetlist) {
+      if (selectedScope === 'piece') {
+        return getCurrentSetlistPieceRange().title || ctx.score?.title || ctx.setlist?.name || 'score';
+      }
+      if (selectedScope === 'current') {
+        return ctx.score?.title || ctx.pieceTitle || ctx.setlist?.name || 'score';
+      }
+      return ctx.setlist?.name || ctx.score?.title || 'setlist';
+    }
+    return ctx.score?.title || 'score';
+  }
+
+  function clearPendingReadyShare() {
+    pendingReadyShare = null;
+    if (readyWrap) readyWrap.style.display = 'none';
+  }
 
   function cleanupExportThumbPicker(clearGrid = true) {
     pickerRenderToken++;
@@ -246,6 +294,7 @@ export function initPdfExport({ getCurrentPageContext }) {
       pickerSelectionStep = 'start';
     }
 
+    clearPendingReadyShare();
     syncExportModalUI();
     syncExportThumbHighlights();
   }
@@ -358,7 +407,6 @@ export function initPdfExport({ getCurrentPageContext }) {
     const token = pickerRenderToken;
     const total = Math.max(1, state.totalPages || 1);
 
-    // Quick-jump chips: setlist pieces OR score favorite bookmarks
     if (quickBarEl) {
       if (ctx.isSetlist && Array.isArray(state.virtualPages) && state.virtualPages.length > 0) {
         const groups = [];
@@ -402,6 +450,7 @@ export function initPdfExport({ getCurrentPageContext }) {
             fromInput.value = f;
             toInput.value = t;
             pickerSelectionStep = 'start';
+            clearPendingReadyShare();
             syncExportModalUI();
             syncExportThumbHighlights({ scrollToPage: f });
           });
@@ -428,6 +477,7 @@ export function initPdfExport({ getCurrentPageContext }) {
               fromInput.value = targetP;
               toInput.value = targetP;
               pickerSelectionStep = 'end';
+              clearPendingReadyShare();
               syncExportModalUI();
               syncExportThumbHighlights({ scrollToPage: targetP });
             });
@@ -521,6 +571,10 @@ export function initPdfExport({ getCurrentPageContext }) {
       rangeWrap.style.display = isRange ? 'block' : 'none';
     }
 
+    if (!filenameEditedByUser && filenameInput) {
+      filenameInput.value = getDefaultExportBaseName(activeCtx);
+    }
+
     if (summaryEl) {
       if (selectedScope === 'all') {
         summaryEl.textContent = `${total} ${total === 1 ? 'page' : 'pages'}`;
@@ -588,6 +642,10 @@ export function initPdfExport({ getCurrentPageContext }) {
       return;
     }
 
+    const fallbackName = getDefaultExportBaseName(ctx);
+    const fileName = sanitizeExportFilename(filenameInput?.value, fallbackName);
+
+    clearPendingReadyShare();
     cleanupExportThumbPicker(true);
     closeAllModals();
     showToast('Generating PDF...');
@@ -833,26 +891,25 @@ export function initPdfExport({ getCurrentPageContext }) {
         }
       }
 
-      let baseName = ctx.isSetlist ? ctx.setlist.name : ctx.score.title;
-      if (selectedScope === 'piece' && ctx.isSetlist) {
-        baseName = getCurrentSetlistPieceRange().title || baseName;
-      }
-      const cleanBase = baseName.replace(/[^\w\s-]/g, '').trim() || 'score';
-      const suffix = includeAnnotations ? 'annotated' : 'clean';
-      const fileName = `${cleanBase}-${suffix}.pdf`;
       const pdfBytes = await outDoc.save();
       const pdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
 
-      if ((mode === 'share' || (isIPadOS && isStandalonePWA)) && canSharePdfFile()) {
-        const pdfFile = new File([pdfBytes], fileName, { type: 'application/pdf' });
+      if ((mode === 'share' || isIPadOS) && canSharePdfFile()) {
+        const pdfFile = new File([pdfBytes], fileName, {
+          type: 'application/pdf',
+          lastModified: Date.now()
+        });
         try {
           await navigator.share({ files: [pdfFile] });
           return;
         } catch (shareErr) {
           if (shareErr && shareErr.name === 'AbortError') return;
           if (shareErr && shareErr.name === 'NotAllowedError') {
-            triggerBinaryDownload(pdfBlob, fileName);
-            showToast(`Downloaded "${fileName}"`);
+            pendingReadyShare = { file: pdfFile, blob: pdfBlob, fileName };
+            openModal('modal-export-pdf');
+            syncExportModalUI();
+            if (readyWrap) readyWrap.style.display = 'flex';
+            showToast('PDF ready — tap "Tap to Share / Mail / Save PDF"');
             return;
           }
           throw shareErr;
@@ -868,9 +925,31 @@ export function initPdfExport({ getCurrentPageContext }) {
     }
   }
 
+  btnReadyShare?.addEventListener('click', async () => {
+    const ready = pendingReadyShare;
+    if (!ready) return;
+    clearPendingReadyShare();
+    closeAllModals();
+    try {
+      await navigator.share({ files: [ready.file] });
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      triggerBinaryDownload(ready.blob, ready.fileName);
+    }
+  });
+
+  filenameInput?.addEventListener('input', () => {
+    filenameEditedByUser = true;
+    clearPendingReadyShare();
+  });
+  filenameInput?.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+  });
+
   document.querySelectorAll('.export-scope-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       selectedScope = btn.dataset.exportScope || 'all';
+      clearPendingReadyShare();
       if (selectedScope !== 'range' && zoomOverlay) {
         zoomOverlay.style.display = 'none';
       }
@@ -878,10 +957,15 @@ export function initPdfExport({ getCurrentPageContext }) {
     });
   });
 
+  [optAnnotations, optJumps, optCrop].forEach((el) => {
+    el?.addEventListener('change', clearPendingReadyShare);
+  });
+
   fromInput?.addEventListener('input', () => {
     const val = parseInt(fromInput.value, 10);
     if (!val) return;
     pickerSelectionStep = 'end';
+    clearPendingReadyShare();
     syncExportModalUI();
     syncExportThumbHighlights({ scrollToPage: val });
   });
@@ -890,6 +974,7 @@ export function initPdfExport({ getCurrentPageContext }) {
     const val = parseInt(toInput.value, 10);
     if (!val) return;
     pickerSelectionStep = 'start';
+    clearPendingReadyShare();
     syncExportModalUI();
     syncExportThumbHighlights({ scrollToPage: val });
   });
@@ -906,6 +991,7 @@ export function initPdfExport({ getCurrentPageContext }) {
       toInput.value = zoomPreviewPage;
     }
     pickerSelectionStep = 'end';
+    clearPendingReadyShare();
     zoomOverlay.style.display = 'none';
     syncExportModalUI();
     syncExportThumbHighlights({ scrollToPage: zoomPreviewPage });
@@ -916,6 +1002,7 @@ export function initPdfExport({ getCurrentPageContext }) {
     }
     toInput.value = zoomPreviewPage;
     pickerSelectionStep = 'start';
+    clearPendingReadyShare();
     zoomOverlay.style.display = 'none';
     syncExportModalUI();
     syncExportThumbHighlights({ scrollToPage: zoomPreviewPage });
@@ -924,9 +1011,15 @@ export function initPdfExport({ getCurrentPageContext }) {
     zoomOverlay.style.display = 'none';
   });
 
-  document.getElementById('modal-backdrop')?.addEventListener('click', () => cleanupExportThumbPicker(true));
+  document.getElementById('modal-backdrop')?.addEventListener('click', () => {
+    clearPendingReadyShare();
+    cleanupExportThumbPicker(true);
+  });
   modalExport?.querySelectorAll('.close-modals').forEach((btn) => {
-    btn.addEventListener('click', () => cleanupExportThumbPicker(true));
+    btn.addEventListener('click', () => {
+      clearPendingReadyShare();
+      cleanupExportThumbPicker(true);
+    });
   });
 
   btnDownload?.addEventListener('click', () => generateExportedPdf('download'));
@@ -936,11 +1029,13 @@ export function initPdfExport({ getCurrentPageContext }) {
     const ctx = getCurrentPageContext ? getCurrentPageContext('left') : null;
     if (!ctx) return;
     activeCtx = ctx;
+    clearPendingReadyShare();
     cleanupExportThumbPicker(true);
 
     const total = Math.max(1, state.totalPages || 1);
     selectedScope = 'all';
     pickerSelectionStep = 'start';
+    filenameEditedByUser = false;
 
     if (subtitleEl) {
       subtitleEl.textContent = ctx.isSetlist ? `${ctx.setlist.name} (${total} pages)` : ctx.score.title;
