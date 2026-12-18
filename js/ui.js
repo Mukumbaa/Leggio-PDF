@@ -104,9 +104,11 @@ export function openPromptModal(title, desc, defaultValue, onConfirm) {
   }, 40);
 }
 
-export function openConfirmModal(title, desc, onYes) {
+export function openConfirmModal(title, desc, onYes, confirmLabel = 'Proceed') {
   document.getElementById('confirm-title').textContent = title;
   document.getElementById('confirm-desc').textContent = desc;
+  const yesBtn = document.getElementById('btn-confirm-yes');
+  if (yesBtn) yesBtn.textContent = confirmLabel;
   confirmCallback = onYes;
   openModal('modal-confirm');
 }

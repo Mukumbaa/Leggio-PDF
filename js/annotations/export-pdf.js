@@ -2,13 +2,12 @@ import {
   FULL_PAGE_CROP,
   escapeHtml,
   isFullCropRect,
-  isIPadOS,
   parseCropRect,
   state,
   triggerBinaryDownload
 } from '../state.js';
 import { dbGet } from '../db.js';
-import { closeAllModals, openModal, showToast } from '../ui.js';
+import { closeAllModals, openConfirmModal, openModal, showToast } from '../ui.js';
 import { CIRCLED_STRINGS, getBarreMinLength, toWinAnsiSafe } from './geometry.js';
 import { detectPageContentBounds, getPageContextAt, loadPdfDocumentForScore } from '../reader/pdf-cache.js';
 
@@ -141,26 +140,9 @@ export function initPdfExport({ getCurrentPageContext }) {
   const btnShare = document.getElementById('btn-export-pdf-share');
   const btnDownload = document.getElementById('btn-export-pdf-download');
 
-  let readyWrap = document.getElementById('export-ready-share-wrap');
-  if (!readyWrap && modalExport) {
-    readyWrap = document.createElement('div');
-    readyWrap.id = 'export-ready-share-wrap';
-    readyWrap.style.display = 'none';
-    readyWrap.className = 'p-3 rounded-xl border flex flex-col gap-2 mono-subtle';
-    readyWrap.innerHTML = `
-      <div class="text-xs font-semibold">PDF generated and ready</div>
-      <button type="button" id="btn-export-ready-share" class="w-full mono-btn-solid px-4 py-2.5 rounded-lg text-xs font-semibold">Tap to Share / Mail / Save PDF</button>
-    `;
-    const footer = btnDownload?.parentElement;
-    if (footer) modalExport.insertBefore(readyWrap, footer);
-    else modalExport.appendChild(readyWrap);
-  }
-  const btnReadyShare = document.getElementById('btn-export-ready-share');
-
   let selectedScope = 'all';
   let activeCtx = null;
   let filenameEditedByUser = false;
-  let pendingReadyShare = null;
 
   // Visual thumbnail picker state
   let pickerSelectionStep = 'start';
@@ -183,11 +165,6 @@ export function initPdfExport({ getCurrentPageContext }) {
       return ctx.setlist?.name || ctx.score?.title || 'setlist';
     }
     return ctx.score?.title || 'score';
-  }
-
-  function clearPendingReadyShare() {
-    pendingReadyShare = null;
-    if (readyWrap) readyWrap.style.display = 'none';
   }
 
   function cleanupExportThumbPicker(clearGrid = true) {
@@ -294,7 +271,6 @@ export function initPdfExport({ getCurrentPageContext }) {
       pickerSelectionStep = 'start';
     }
 
-    clearPendingReadyShare();
     syncExportModalUI();
     syncExportThumbHighlights();
   }
@@ -450,7 +426,6 @@ export function initPdfExport({ getCurrentPageContext }) {
             fromInput.value = f;
             toInput.value = t;
             pickerSelectionStep = 'start';
-            clearPendingReadyShare();
             syncExportModalUI();
             syncExportThumbHighlights({ scrollToPage: f });
           });
@@ -477,7 +452,6 @@ export function initPdfExport({ getCurrentPageContext }) {
               fromInput.value = targetP;
               toInput.value = targetP;
               pickerSelectionStep = 'end';
-              clearPendingReadyShare();
               syncExportModalUI();
               syncExportThumbHighlights({ scrollToPage: targetP });
             });
@@ -645,7 +619,6 @@ export function initPdfExport({ getCurrentPageContext }) {
     const fallbackName = getDefaultExportBaseName(ctx);
     const fileName = sanitizeExportFilename(filenameInput?.value, fallbackName);
 
-    clearPendingReadyShare();
     cleanupExportThumbPicker(true);
     closeAllModals();
     showToast('Generating PDF...');
@@ -653,16 +626,40 @@ export function initPdfExport({ getCurrentPageContext }) {
     try {
       const { PDFDocument, StandardFonts, degrees, rgb } = window.PDFLib;
       const outDoc = await PDFDocument.create();
-      const stampFont = await outDoc.embedFont(StandardFonts.TimesRomanBold);
-      const noteFont = await outDoc.embedFont(StandardFonts.HelveticaBold);
+
+      const uniqueScores = [];
+      const seenScoreIds = new Set();
+      for (const e of pagesPlan) {
+        if (!seenScoreIds.has(e.score.id)) {
+          seenScoreIds.add(e.score.id);
+          uniqueScores.push(e.score);
+        }
+      }
+
+      const uniqueAnnKeys =
+        includeAnnotations || includeJumps
+          ? Array.from(new Set(pagesPlan.map((e) => `${e.score.id}_p${e.realPage}`)))
+          : [];
+
+      const [stampFont, noteFont, annRecords, srcDocs] = await Promise.all([
+        outDoc.embedFont(StandardFonts.TimesRomanBold),
+        outDoc.embedFont(StandardFonts.HelveticaBold),
+        Promise.all(uniqueAnnKeys.map((k) => dbGet('annotations', k))),
+        Promise.all(uniqueScores.map((sc) => PDFDocument.load(sc.data.slice(0))))
+      ]);
+
       const loadedSrcDocs = new Map();
+      uniqueScores.forEach((sc, i) => loadedSrcDocs.set(sc.id, srcDocs[i]));
+
+      const annMap = new Map();
+      uniqueAnnKeys.forEach((k, i) => {
+        if (annRecords[i] && Array.isArray(annRecords[i].strokes) && annRecords[i].strokes.length) {
+          annMap.set(k, annRecords[i].strokes);
+        }
+      });
 
       for (const entry of pagesPlan) {
-        let srcDoc = loadedSrcDocs.get(entry.score.id);
-        if (!srcDoc) {
-          srcDoc = await PDFDocument.load(entry.score.data.slice(0));
-          loadedSrcDocs.set(entry.score.id, srcDoc);
-        }
+        const srcDoc = loadedSrcDocs.get(entry.score.id);
         const [copiedPage] = await outDoc.copyPages(srcDoc, [entry.realPage - 1]);
         outDoc.addPage(copiedPage);
 
@@ -693,9 +690,8 @@ export function initPdfExport({ getCurrentPageContext }) {
 
         if (!includeAnnotations && !includeJumps) continue;
 
-        const ann = await dbGet('annotations', `${entry.score.id}_p${entry.realPage}`);
-        const strokes = ann && Array.isArray(ann.strokes) ? ann.strokes : [];
-        if (!strokes.length) continue;
+        const strokes = annMap.get(`${entry.score.id}_p${entry.realPage}`);
+        if (!strokes || !strokes.length) continue;
 
         for (const item of strokes) {
           if (item.type === 'jump' && !includeJumps) continue;
@@ -894,7 +890,7 @@ export function initPdfExport({ getCurrentPageContext }) {
       const pdfBytes = await outDoc.save();
       const pdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
 
-      if ((mode === 'share' || isIPadOS) && canSharePdfFile()) {
+      if (mode === 'share' && canSharePdfFile()) {
         const pdfFile = new File([pdfBytes], fileName, {
           type: 'application/pdf',
           lastModified: Date.now()
@@ -905,11 +901,19 @@ export function initPdfExport({ getCurrentPageContext }) {
         } catch (shareErr) {
           if (shareErr && shareErr.name === 'AbortError') return;
           if (shareErr && shareErr.name === 'NotAllowedError') {
-            pendingReadyShare = { file: pdfFile, blob: pdfBlob, fileName };
-            openModal('modal-export-pdf');
-            syncExportModalUI();
-            if (readyWrap) readyWrap.style.display = 'flex';
-            showToast('PDF ready — tap "Tap to Share / Mail / Save PDF"');
+            openConfirmModal(
+              'PDF Ready',
+              `"${fileName}" is ready to share, email or print.`,
+              async () => {
+                try {
+                  await navigator.share({ files: [pdfFile] });
+                } catch (err) {
+                  if (err && err.name === 'AbortError') return;
+                  triggerBinaryDownload(pdfBlob, fileName);
+                }
+              },
+              'Share / Print'
+            );
             return;
           }
           throw shareErr;
@@ -925,22 +929,8 @@ export function initPdfExport({ getCurrentPageContext }) {
     }
   }
 
-  btnReadyShare?.addEventListener('click', async () => {
-    const ready = pendingReadyShare;
-    if (!ready) return;
-    clearPendingReadyShare();
-    closeAllModals();
-    try {
-      await navigator.share({ files: [ready.file] });
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;
-      triggerBinaryDownload(ready.blob, ready.fileName);
-    }
-  });
-
   filenameInput?.addEventListener('input', () => {
     filenameEditedByUser = true;
-    clearPendingReadyShare();
   });
   filenameInput?.addEventListener('keydown', (e) => {
     e.stopPropagation();
@@ -949,7 +939,6 @@ export function initPdfExport({ getCurrentPageContext }) {
   document.querySelectorAll('.export-scope-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       selectedScope = btn.dataset.exportScope || 'all';
-      clearPendingReadyShare();
       if (selectedScope !== 'range' && zoomOverlay) {
         zoomOverlay.style.display = 'none';
       }
@@ -957,15 +946,10 @@ export function initPdfExport({ getCurrentPageContext }) {
     });
   });
 
-  [optAnnotations, optJumps, optCrop].forEach((el) => {
-    el?.addEventListener('change', clearPendingReadyShare);
-  });
-
   fromInput?.addEventListener('input', () => {
     const val = parseInt(fromInput.value, 10);
     if (!val) return;
     pickerSelectionStep = 'end';
-    clearPendingReadyShare();
     syncExportModalUI();
     syncExportThumbHighlights({ scrollToPage: val });
   });
@@ -974,7 +958,6 @@ export function initPdfExport({ getCurrentPageContext }) {
     const val = parseInt(toInput.value, 10);
     if (!val) return;
     pickerSelectionStep = 'start';
-    clearPendingReadyShare();
     syncExportModalUI();
     syncExportThumbHighlights({ scrollToPage: val });
   });
@@ -991,7 +974,6 @@ export function initPdfExport({ getCurrentPageContext }) {
       toInput.value = zoomPreviewPage;
     }
     pickerSelectionStep = 'end';
-    clearPendingReadyShare();
     zoomOverlay.style.display = 'none';
     syncExportModalUI();
     syncExportThumbHighlights({ scrollToPage: zoomPreviewPage });
@@ -1002,7 +984,6 @@ export function initPdfExport({ getCurrentPageContext }) {
     }
     toInput.value = zoomPreviewPage;
     pickerSelectionStep = 'start';
-    clearPendingReadyShare();
     zoomOverlay.style.display = 'none';
     syncExportModalUI();
     syncExportThumbHighlights({ scrollToPage: zoomPreviewPage });
@@ -1012,12 +993,10 @@ export function initPdfExport({ getCurrentPageContext }) {
   });
 
   document.getElementById('modal-backdrop')?.addEventListener('click', () => {
-    clearPendingReadyShare();
     cleanupExportThumbPicker(true);
   });
   modalExport?.querySelectorAll('.close-modals').forEach((btn) => {
     btn.addEventListener('click', () => {
-      clearPendingReadyShare();
       cleanupExportThumbPicker(true);
     });
   });
@@ -1029,7 +1008,6 @@ export function initPdfExport({ getCurrentPageContext }) {
     const ctx = getCurrentPageContext ? getCurrentPageContext('left') : null;
     if (!ctx) return;
     activeCtx = ctx;
-    clearPendingReadyShare();
     cleanupExportThumbPicker(true);
 
     const total = Math.max(1, state.totalPages || 1);
