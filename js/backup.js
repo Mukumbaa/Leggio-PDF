@@ -9,6 +9,17 @@ const GIST_DESC = 'Leggio PDF Sync Database';
 const CLOUD_DIRTY_KEY = 'leggio_cloud_dirty';
 const CLOUD_LAST_SYNC_KEY = 'leggio_last_cloud_sync_at';
 const CLOUD_REMOTE_UPDATED_AT_KEY = 'leggio_last_remote_updated_at';
+const LIBRARY_PUSH_MS = 2500;
+const READER_IDLE_PUSH_MS = 8000;
+
+function isReaderOpen() {
+  const readerEl = document.getElementById('view-reader');
+  return !!(readerEl && readerEl.style.display !== 'none');
+}
+
+function isActiveInteraction() {
+  return !!(state.isDrawing || state.isDraggingSelection || state.isDraggingDivider);
+}
 
 let refreshLibraryDataFn = null;
 let ensureFolderByNameFn = null;
@@ -619,16 +630,18 @@ export async function syncWithCloudGist({ silent = true, force = false, mode = '
         preferLocal,
         forceOverwrite: false
       });
-      if (refreshLibraryDataFn) await refreshLibraryDataFn();
-      if (state.currentScore) {
-        const freshScore = state.scores.find((s) => s.id === state.currentScore.id);
-        if (freshScore) state.currentScore = freshScore;
-      }
-      if (Array.isArray(state.virtualPages) && state.virtualPages.length > 0) {
-        state.virtualPages.forEach((vp) => {
-          const freshScore = state.scores.find((s) => s.id === vp.scoreId);
-          if (freshScore) vp.score = freshScore;
-        });
+      if (!isReaderOpen() && !isActiveInteraction()) {
+        if (refreshLibraryDataFn) await refreshLibraryDataFn();
+        if (state.currentScore) {
+          const freshScore = state.scores.find((s) => s.id === state.currentScore.id);
+          if (freshScore) state.currentScore = freshScore;
+        }
+        if (Array.isArray(state.virtualPages) && state.virtualPages.length > 0) {
+          state.virtualPages.forEach((vp) => {
+            const freshScore = state.scores.find((s) => s.id === vp.scoreId);
+            if (freshScore) vp.score = freshScore;
+          });
+        }
       }
     }
 
@@ -709,19 +722,39 @@ export async function syncCloudGistOnStartup() {
   await syncWithCloudGist({ silent: true, force: false, mode: isCloudDirty() ? 'push' : 'pull' });
 }
 
-function scheduleCloudGistPush(delayMs = 2500) {
+function armCloudPushTimer(delayMs) {
+  clearTimeout(cloudPushTimer);
+  cloudPushTimer = null;
+  const { token } = getGistConfig();
+  if (!token || !navigator.onLine) return;
+  cloudPushTimer = setTimeout(() => {
+    cloudPushTimer = null;
+    if (isActiveInteraction()) {
+      armCloudPushTimer(3000);
+      return;
+    }
+    syncWithCloudGist({ silent: true, force: true, mode: 'push' });
+  }, delayMs);
+}
+
+function scheduleCloudGistPush(delayMs = LIBRARY_PUSH_MS) {
   const { token } = getGistConfig();
   if (!token) return;
   localEditSeq++;
   setCloudDirty(true);
-  clearTimeout(cloudPushTimer);
   if (!navigator.onLine) {
     updateGistModalUI();
     return;
   }
-  cloudPushTimer = setTimeout(() => {
-    syncWithCloudGist({ silent: true, force: true, mode: 'push' });
-  }, delayMs);
+  armCloudPushTimer(delayMs);
+}
+
+export function flushCloudSyncIfDirty() {
+  const { token } = getGistConfig();
+  if (!token || !navigator.onLine || !isCloudDirty()) return;
+  clearTimeout(cloudPushTimer);
+  cloudPushTimer = null;
+  syncWithCloudGist({ silent: true, force: true, mode: 'push' });
 }
 
 export async function computePdfFingerprint(arrayBuffer) {
@@ -1092,7 +1125,7 @@ export async function autoSyncDirectoryIfConnected() {
 
   const { token } = getGistConfig();
   if (token) {
-    scheduleCloudGistPush(2500);
+    scheduleCloudGistPush(isReaderOpen() ? READER_IDLE_PUSH_MS : LIBRARY_PUSH_MS);
   } else if (localSynced) {
     markBackupDirty(false);
   }
@@ -1179,13 +1212,32 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
   refreshLibraryDataFn = refreshLibraryData;
   ensureFolderByNameFn = ensureFolderByName;
 
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      if (isReaderOpen() && isCloudDirty() && cloudPushTimer !== null) {
+        armCloudPushTimer(READER_IDLE_PUSH_MS);
+      }
+    },
+    { passive: true, capture: true }
+  );
+
   window.addEventListener('online', () => {
     updateGistModalUI();
+    if (isReaderOpen() && isActiveInteraction()) return;
+    if (isReaderOpen() && isCloudDirty()) {
+      armCloudPushTimer(READER_IDLE_PUSH_MS);
+      return;
+    }
     syncWithCloudGist({ silent: true, force: false, mode: isCloudDirty() ? 'push' : 'pull' });
   });
   window.addEventListener('offline', () => updateGistModalUI());
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && navigator.onLine && getGistConfig().token) {
+      if (isReaderOpen() && (isActiveInteraction() || isCloudDirty())) {
+        if (isCloudDirty()) armCloudPushTimer(READER_IDLE_PUSH_MS);
+        return;
+      }
       syncWithCloudGist({ silent: true, force: false, mode: isCloudDirty() ? 'push' : 'pull' });
     }
   });

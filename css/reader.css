@@ -101,12 +101,17 @@
   appearance: none;
   -webkit-appearance: none;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
 }
 #half-page-divider-label.divider-locked {
   font-size: 10px;
   padding: 2px 8px;
   border-color: transparent;
   box-shadow: none;
+  touch-action: auto;
 }
 
 /* Full-screen next-action hint (half-page / pedal jump) */

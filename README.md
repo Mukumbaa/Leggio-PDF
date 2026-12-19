@@ -1,105 +1,153 @@
-# Leggio PDF
+<p align="center">
+  <img src="./icons/icon.svg" alt="Leggio PDF icon" width="84" height="84" />
+</p>
 
-**Leggio PDF** is an offline-first Progressive Web App (PWA) designed for musicians to organize, annotate, and perform PDF sheet music on iPadOS, tablets, and desktop browsers. Built around zero-latency page turns, Apple Pencil isolation, Bluetooth page-turner pedals, and virtual concert setlists, it stores your entire library and annotations locally in IndexedDB with optional cloud and archive backups[cite: 22, 23, 24, 25, 26].
+<h1 align="center">Leggio PDF</h1>
 
----
+<p align="center">
+  A minimal, offline-first sheet music reader and annotator built for musicians.<br />
+  Designed for iPadOS, tablets, and desktop browsers — zero build step, zero clutter, stage ready.
+</p>
 
-## Core Features
-
-### 1. Stage-Ready Sheet Music Reader
-* **Flexible Page Layouts (`1P` / `2P` / `½P`):** Switch seamlessly between single-page view (`1P`), two-page spread (`2P`), and **Half-Page Turn (`½P`)**. In half-page mode (configurable per page or across an entire score via long-press `½P*`), the upper half of the screen previews the top half of the upcoming page while you finish reading the bottom half of the current page (`p.2 ↑ · p.1 ↓`), separated by a visual divider.
-* **Smart Auto-Crop & Per-Page Manual Crop Editor:** Toggle automatic whitespace trimming (`Crop`) with a single tap, or long-press `Crop` to open an interactive per-page crop editor (`Crop*`). All annotations use crop-aware normalized coordinates, keeping markings aligned whether cropping is toggled on or off.
-* **Warm Paper Eye-Comfort Filter:** Cycle through four background warmth levels (`Warm` OFF, Level 1 Light, Level 2 Medium, Level 3 Strong) to reduce screen glare under stage lighting or in dim rehearsal rooms.
-* **Fast Zoom & Neighbor Preloading:** Supports Fit-to-Page, Fit-to-Width, and custom zoom (`40%`–`400%` in `25%` increments, with a `100%` reset that preserves your focal center). Adjacent pages are pre-rendered into an in-memory layout-aware cache for instant page turns.
-* **Distraction-Free Stage Mode & Fullscreen:** Hide toolbars and browser chrome during live performance[cite: 22, 24].
-
-### 2. Concert Setlists & Virtual Page Stream
-* **Multi-Score Excerpt Builder:** Combine full scores or specific page ranges (`From` – `To`) from multiple PDF books into a single concert setlist, with optional custom piece titles per entry[cite: 19, 20].
-* **Visual PDF Page Thumbnail Picker:** Browse page thumbnails directly inside the setlist editor, see starred bookmarks (`★`) at a glance, tap start/end pages to define ranges, or open a full-page zoom preview overlay (`Set From` / `Set To`) to verify page numbers before adding[cite: 19].
-* **Continuous Concert Playback (`Save & Start Concert`):** Flattens all selected pieces and page ranges into a single virtual page sequence so you can turn pages continuously from piece to piece without returning to the library[cite: 19, 24].
-* **Quick Add from Reader (`+ Setlist`):** Add the currently open score and page directly into a new or existing setlist while reading[cite: 19, 24].
-
-### 3. Interactive Jump Pins & Pedal-Triggered Repeats
-* **Visual Navigation Markers:** Place customizable jump buttons (`D.S.`, `D.C.`, `Coda`, `Segno`, or custom text) anywhere on a page, with one-tap quick-pick chips populated from your starred bookmarks[cite: 22].
-* **Setlist-Aware Page Resolution:** Jump pins store the real PDF page number of the source score and automatically resolve to the corresponding virtual page inside an active concert setlist—even when an excerpt from a larger book is placed in the middle of a multi-piece program[cite: 22].
-* **One-Tap Return Pill:** Triggering any jump displays a temporary floating `↶ Back to p.X` badge so you can immediately return to your origin page if needed[cite: 22].
-* **Conditional Pedal Auto-Jumps (`↷ Jump`):** Optionally arm any jump pin to trigger automatically when pressing the forward pedal to leave a page. Configure the exact pass on which the jump activates (`#1`, `#2`, etc.) and how many times it repeats (`1`, `2+`, or unlimited `∞`). A live stage indicator shows when a pedal jump is armed, and pressing the backward pedal undoes the jump and restores the pass counter[cite: 22, 23, 24].
-
-### 4. Bluetooth Page-Turner Pedal Engine
-* **Wide Hardware Compatibility:** Supports standard Bluetooth page-turner pedals (AirTurn, PageFlip, Donner, etc.) mapped to Arrow keys, `PageUp`/`PageDown`, `Space`, `Enter`, `E`/`Q`, and iOS `UIKeyInput` events[cite: 25].
-* **iPadOS Virtual Keyboard Suppression:** Uses a dedicated focus-trap input strategy so Bluetooth pedals turn pages reliably on iPadOS Safari without summoning the on-screen keyboard[cite: 25].
-* **Built-In Pedal Signal Tester:** Includes a diagnostic modal that inspects incoming pedal events in real time and warns if a pedal is set to Mouse Right-Click or Scroll Wheel mode instead of a keyboard profile[cite: 25].
-
-### 5. Sheet Music Annotations & Apple Pencil Support
-* **Apple Pencil Isolation (`Pencil Only` / `Pencil + Touch`):** Detects stylus input (`pointerType === 'pen'` and iOS `touchType === 'stylus'`) so your Apple Pencil writes smoothly while fingers continue to scroll, pan, and pinch-zoom[cite: 26].
-* **Comprehensive Markup Toolkit:**
-  * **Freehand Pen & Highlighter** with adjustable stroke sizes and ink colors.
-  * **Straight Lines** with automatic horizontal/vertical axis snapping.
-  * **Dynamic Hairpins (`cresc.` / `dim.`)** with interactive drag handles to adjust length and aperture spread.
-  * **Text Notes** and **Musical Stamps**, including dynamics, articulations, fingerings, and circled guitar/string numbers (`①`–`⑥`).
-* **Object Selection & Per-Pane History:** Tap any annotation with the Select tool to move, recolor, resize, duplicate, or delete it via a floating action bar, backed by independent Undo/Redo stacks per page pane[cite: 26].
-* **Annotated PDF Export:** Export scores with all drawings, stamps, and WinAnsi-normalized symbols flattened into a shareable PDF[cite: 23, 26].
-
-### 6. Library Organization, Cloud Sync & Offline Backups
-* **Folders & Labeled Bookmarks:** Organize scores into folders, star key rehearsal/performance pages with custom labels, and automatically resume from your last read page[cite: 24].
-* **Private GitHub Gist Auto-Sync:** Connect a GitHub Personal Access Token (`gist` scope) and an optional Gist ID (auto-created if left blank) to sync annotations, bookmarks, folders, and setlists automatically whenever online while continuing to save locally offline[cite: 21].
-* **iPadOS Folder JSON Backup (`leggio-db.json`):** Export a lightweight metadata and annotation database directly to your iCloud Drive or *On My iPad* score folder; re-importing your PDFs automatically re-links all notes, favorites, and setlists[cite: 21].
-* **Full Archive Export & Restore (`.zip`):** Package your entire database along with all binary PDF files into a portable `.zip` archive for complete backup or device migration[cite: 21].
+<p align="center">
+  <img src="https://img.shields.io/badge/PWA-Offline--First-0A0A0A?style=flat-square" alt="PWA Offline-First" />
+  <img src="https://img.shields.io/badge/Storage-IndexedDB-525252?style=flat-square" alt="IndexedDB" />
+  <img src="https://img.shields.io/badge/Sync-GitHub%20Gist%20(Optional)-525252?style=flat-square" alt="Optional GitHub Gist Sync" />
+  <img src="https://img.shields.io/badge/Stack-Vanilla%20ES%20Modules-525252?style=flat-square" alt="Vanilla ES Modules" />
+</p>
 
 ---
 
-## Architecture & Project Structure
+## Preview
 
-Leggio PDF is built with zero build-step overhead using native **ES Modules**, **HTML5 Canvas**, **Tailwind CSS**, **IndexedDB**, and a **Service Worker** for full offline availability.
+
+| Library & Setlists | Reader (½P Adjustable Split) |
+| :---: | :---: |
+| ![Library](./docs/screenshots/library.png) | ![Half-Page Reader](./docs/screenshots/reader-half-page.png) |
+
+| Annotations & Barré Tool | Export PDF & Crop Editor |
+| :---: | :---: |
+| ![Annotations](./docs/screenshots/annotations.png) | ![Export PDF](./docs/screenshots/export-pdf.png) |
+
+---
+
+## Features
+
+### Stage-Ready Sheet Music Reader
+- **Flexible Page Layouts (`1P` / `2P` / `2P*` / `½P` / `½P*`):**
+  - **Single Page (`1P`)** and **Two-Page Spread (`2P`)** with automatic odd/even alignment (`1–2`, `3–4`, `5–6`…).
+  - **Cover Offset (`2P*`):** Long-press `2P` to display page `1` solo as a cover, pairing the remaining pages as `2–3`, `4–5`, `6–7`… (saved per score and synced).
+  - **Adjustable Half-Page Turn (`½P` / `½P*`):** Enable per page (tap) or across the whole score (long-press). In split view (`p.N½`), the upper section previews the next page while you finish the current page below. Drag the `⇅` divider handle between staves to set a **custom cut position per page** (`15%`–`85%` with magnetic snap at `50%`). The handle automatically locks in **Stage Mode** to prevent accidental touches during performance.
+- **Auto-Crop, Manual Crop & 90° Page Rotation:**
+  - Tap `Crop` to toggle saved framing on/off; **long-press `Crop`** to open the interactive per-page editor (`Crop*`).
+  - Straighten sideways or upside-down scans with **Rotate 90°** (`0°` / `90°` / `180°` / `270°`), plus **Copy Prev** and **Apply to All**. Rotation follows the `Crop` toggle — when `Crop` is off, the original uncropped and unrotated page is displayed.
+  - Annotations stay accurately aligned across cropped and uncropped views using normalized coordinates.
+- **Visual Quick Jump Popover:** Tap the score title or `Page X / Y` in the header to open a fast jump popover featuring a direct page-number input, starred favorites bar, clickable **Setlist pieces**, and a lazy-loaded thumbnail grid (`NOW` badge highlights visible pages). On iPadOS, the virtual keyboard stays hidden until you tap the number input.
+- **Eye Comfort & Speed:** Light/Dark theme, 3-level **Warm Paper** filter to reduce glare under stage lights, Fit-Page / Fit-Width / Pinch Zoom (`40%`–`400%`), layout-aware render cache, neighbor preloading, and distraction-free **Stage Full Screen**.
+
+### Concert Setlists & Virtual Page Stream
+- **Multi-Score Excerpt Builder:** Combine full scores or custom page ranges (`From`–`To`) from multiple PDFs into one continuous performance sequence with custom piece titles.
+- **Visual Thumbnail Picker & Zoom Inspection:** Pick ranges visually with lazy-loaded page thumbnails, starred bookmark chips, and a full-page zoom preview (`Set From` / `Set To`).
+- **In-Place Editing & Duplication:** Edit any piece already inside a setlist (`✎`) without deleting or reordering it, duplicate existing setlists in one tap to build concert variants, or jump straight from the reader with `+ Setlist`.
+
+### Interactive Jump Pins & Pedal Auto-Jumps
+- **Repeats & Codas:** Place clickable jump badges (`D.S.`, `D.C.`, `To ⊕`, `⊕ Coda`, `Fine`, `Rip.`, or custom text) with quick-pick chips from starred sections.
+- **Setlist-Aware Resolution:** Jump pins store the real page number of the source PDF and automatically map to the matching virtual page inside active setlists.
+- **Conditional Pedal Triggers (`↷ Jump`):** Optionally trigger jumps with the forward pedal on leaving a page. Configure start pass (`1st`, `2nd`, `3rd`, or custom), repeat count (`1x`, `2x`, `3x`, custom, or `∞`), and half-page split behavior (*if visible in top half* vs *after full page*). Includes a one-tap `↶ Back to p.X` return pill, live stage hint, pass counter reset, and undo via the previous pedal.
+
+### Bluetooth Pedal Engine
+- **Broad Compatibility:** Supports AirTurn, PageFlip (Butterfly/Dragonfly), Donner, and standard keyboard-profile pedals (`Arrow` keys, `PageUp`/`PageDown`, `Space`, `Enter`, `E`/`Q`, and iOS `UIKeyInput`).
+- **iPadOS Keyboard Suppression:** Dedicated focus-trap input keeps Bluetooth pedals responsive on iPadOS Safari/PWA without popping up the on-screen keyboard.
+- **Built-In Signal Tester:** Real-time diagnostic modal to inspect pedal events and detect Mouse/Scroll mode mismatches.
+
+### Sheet Music Annotations & Apple Pencil Isolation
+- **Apple Pencil Isolation:** Switch between `Pencil Only` (stylus writes, fingers pan/zoom/turn pages) and `Pencil + Touch`.
+- **Temporary `Hide Notes` Toggle:** Instantly hide all ink, stamps, text, barrés, and visual jump badges from the annotation palette. Never persisted — always resets to visible when reopening a score or setlist, blocks accidental drawing with a warning toast, and keeps pedal auto-jumps active.
+- **Unified `Barré` Tool:** Choose **Full (`C`)** or **Half (`½C`)**, frets `I`–`XII` (or `−`/`+` up to `XXIV`), and an optional continuous bracket line with downward end hook (`───┐`), with live preview. Resize text (`A−`/`A+`) and stretch line length via handle or `L−`/`L+`.
+- **Complete Musical Toolkit:** Freehand Pen, Highlighter, axis-snapping Straight Line, Crescendo/Diminuendo Hairpins (draggable length & aperture handles), **editable** Free Text Notes (with quick cues: `⑥ = D`, `Capo II`, `Capo III`, `attacca`, `tacet`, `loco`, `8va`), Jump Pins, Eraser (with pointer capture), 3 ink colors, 3 stroke widths, 22 guitar/music stamps (`p i m a`, `1–4`, `0`, `harm.`, `①`–`⑥`, `pp–ff`, `rit.`), Select/Move/Resize/Recolor/Duplicate/Delete, Undo, and Clear Page.
+
+### Flexible PDF Export
+- **Custom File Name:** Editable `.pdf` filename pre-filled with the active score, setlist, or piece name (preserving accented characters).
+- **Page Scope:** Export `All`, `Current Page`, `Current Piece` (in setlists), or a custom **`Range`** using the same lazy thumbnail picker and zoom inspection overlay.
+- **Content Options:** Independently toggle **annotations**, **Jump badges**, and **saved page Crop & Rotation** (vector output via `pdf-lib`, supporting rotated PDF pages).
+- **Download & Native Share/Print:** Direct file download on desktop, plus native iPadOS/mobile **Share / Print** (`navigator.share` with clean PDF-only attachment — no extra text or `blob:` links in Mail).
+
+### Local-First Library, Sync & Backups
+- **Virtual Folders & Filters:** PDFs are stored locally inside IndexedDB as virtual library items independent of disk folder moves. Organize with drag-and-drop folders, full search (title, filename, folder, bookmark labels), **Favorites**, **Uncategorized**, and a local-only **Recent** view (last 15 directly opened scores).
+- **Content Fingerprinting:** SHA-256 hashing (`contentHash`) keeps annotations, bookmarks, and setlists linked when re-importing PDFs without overwriting newer metadata on unchanged files.
+- **Private GitHub Gist Auto-Sync:** Optional offline-first cloud sync for metadata, annotations, folders, and setlists using Last-Write-Wins timestamps and deletion tombstones (ensuring deleted annotations, barrés, jumps, `½P` flags, folders, and setlists never reappear on sync).
+- **Portable Backups:** One-click lightweight `leggio-db.json` export/import (with desktop folder auto-sync and iPadOS *Save to Files*) plus full `.zip` archives including binary PDFs organized by folder.
+- **Zero-Hassle PWA Updates:** Full offline Service Worker caching with automatic update reload when in the Library (deferred safely while reading a score).
+
+---
+
+## Project Structure
+
+Built with zero build steps using native **ES Modules**, **HTML5 Canvas**, **Tailwind CSS**, **IndexedDB**, **PDF.js**, **pdf-lib**, **JSZip**, and a **Service Worker**.
 
 ```text
-├── index.html                  # App shell, library/reader views, and modal dialogs
-├── sw.js                       # Service Worker for offline asset caching
+├── index.html                    # App shell, library/reader views, palette & modals
+├── manifest.webmanifest          # PWA manifest (standalone installation)
+├── sw.js                         # Offline caching Service Worker
+├── icons/
+│   ├── icon.svg                  # Vector app icon
+│   ├── icon-192.png              # PWA / Apple touch icon
+│   └── icon-512.png              # High-res PWA icon
+├── css/
+│   ├── style.css                 # Monochrome theme tokens, layout & status bar strip
+│   └── reader.css                # Reader stage, spread layout, warm paper & crop editor
 └── js/
-    ├── state.js                # Centralized reactive application state & crop coordinate transforms
-    ├── db.js                   # IndexedDB wrapper (scores, binary PDFs, annotations, folders, setlists)
-    ├── ui.js                   # Modal management, toast notifications, iOS status bar helpers
-    ├── backup.js               # GitHub Gist cloud sync, leggio-db.json export/import, ZIP archives
-    ├── setlists.js             # Concert setlist editor, visual page thumbnail picker & zoom preview
-    ├── pedal.js                # Bluetooth pedal listener, iOS focus trap & signal diagnostic tester
-    ├── reader.js               # Core reader orchestration, page turns, zoom, warm paper & stage hints
+    ├── app.js                    # Bootstrap, SW registration & safe auto-reload updates
+    ├── state.js                  # Shared state, crop, rotation & half-page split helpers
+    ├── db.js                     # IndexedDB wrapper (folders, scores, annotations, setlists)
+    ├── ui.js                     # Theme, modals, toasts, dirty badge & iOS strip helpers
+    ├── backup.js                 # GitHub Gist LWW sync (tombstones), JSON & ZIP backups
+    ├── pedal.js                  # Bluetooth pedal listener, iOS focus trap & signal tester
+    ├── setlists.js               # Setlist editor, duplicate, piece edit & thumbnail picker
+    ├── library.js                # Library refresh, folder CRUD & import triggers
+    ├── library/
+    │   ├── importer.js           # SHA-256 fingerprinting, folder import, dedup & DB sync
+    │   └── renderer.js           # Library UI, Recent/Favorites filters & drag-and-drop
+    ├── reader.js                 # Reader core, 2P/2P*, adjustable ½P & Quick Jump popover
     ├── reader/
-    │   ├── pdf-cache.js        # PDF.js document loader, layout-aware render cache & neighbor preloader
-    │   ├── bookmarks.js        # Starred page bookmarks & labeled quick-jump popover
-    │   ├── gestures.js         # Touch/tap zones, pinch-zoom & stage mode transitions
-    │   └── crop-editor.js      # Interactive per-page manual margin crop editor
-    ├── annotations.js          # Drawing canvas events, stylus isolation, selection bar & undo/redo
+    │   ├── pdf-cache.js          # PDF.js loader, crop/rotation cache & neighbor preloader
+    │   ├── bookmarks.js          # Starred pages & labeled bookmark quick-jump popover
+    │   ├── gestures.js           # Tap zones, swipe turns, pinch-zoom & Stage Mode
+    │   └── crop-editor.js        # Per-page manual margin crop & 90° rotation editor
+    ├── annotations.js            # Stylus isolation, Hide Notes, selection bar & undo
     └── annotations/
-        ├── geometry.js         # Hit-testing, bounding boxes, hairpin metrics & jump pass state
-        ├── canvas.js           # Dual-pane / split-half canvas rendering & debounced DB persistence
-        ├── jump-pins.js        # Jump pin hit buttons, setlist target resolution & return badge
-        ├── text-modal.js       # Text note placement modal
-        └── export-pdf.js       # PDF export with flattened vector/text annotations
+        ├── geometry.js           # Hit-testing, bounds, hairpins, barré metrics & jump state
+        ├── canvas.js             # Dual-pane / split-half rendering & tombstone persistence
+        ├── jump-pins.js          # Jump pin buttons, setlist resolution & return badge
+        ├── text-modal.js         # Free text note placement & edit modal
+        ├── barre-modal.js        # Unified C / ½C barré modal with live preview
+        └── export-pdf.js         # Rotation/crop-aware PDF export, range thumbs & Share
 ```
 
 ---
 
 ## Getting Started
 
-Because Leggio PDF uses native ES Modules (`type="module"`) and a Service Worker, it must be served over HTTP/HTTPS rather than opened via `file://`.
+Because Leggio PDF uses native ES Modules (`type="module"`) and a Service Worker, serve it over HTTP/HTTPS rather than opening `index.html` via `file://`.
 
-1. **Clone or download the repository:**
-   ```bash
-   git clone https://github.com/your-username/leggio.git
-   cd leggio
-   ```
+### Run Locally
+```bash
+git clone https://github.com/your-username/leggio.git
+cd leggio
 
-2. **Start any local static server:**
-   ```bash
-   # Using Python
-   python3 -m http.server 8080
+# Using Python
+python3 -m http.server 8080
 
-   # Or using Node.js
-   npx serve -l 8080
-   ```
+# Or using Node.js
+npx serve -l 8080
+```
 
-3. **Open in your browser:**
-   Navigate to `http://localhost:8080` (or access your local network IP from your iPad over HTTPS/localhost) and choose **Add to Home Screen** on iPadOS Safari to install Leggio PDF as a standalone fullscreen PWA.
+Then open `http://localhost:8080` in your browser.
+
+### Host on GitHub Pages (Recommended for iPadOS)
+1. Fork or push this repository to GitHub.
+2. Open **Settings → Pages** and deploy from the root of your default branch.
+3. Open the published HTTPS URL in **Safari on iPadOS** and select **Share → Add to Home Screen** to install Leggio PDF as an offline-capable fullscreen app.
 
 ---
 
@@ -109,4 +157,10 @@ Because Leggio PDF uses native ES Modules (`type="module"`) and a Service Worker
 | :--- | :--- |
 | **Next Page / Half-Page / Armed Jump** | `ArrowRight`, `ArrowDown`, `PageDown`, `Space`, `Enter`, `E` |
 | **Previous Page / Undo Last Pedal Jump** | `ArrowLeft`, `ArrowUp`, `PageUp`, `Backspace`, `Q` |
-| **Exit Stage Mode** | `Escape`[cite: 24, 25] |
+| **Exit Stage Mode** | `Escape` |
+
+---
+
+## Privacy & Data
+
+Leggio PDF has **no backend server and no tracking**. All PDFs, annotations, folders, and setlists live locally in your browser's IndexedDB. Cloud sync via GitHub Gist is strictly optional and communicates directly with `https://api.github.com` using your personal token (stored only in your browser's `localStorage`).

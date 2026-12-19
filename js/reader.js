@@ -12,7 +12,7 @@ import {
 } from './state.js';
 import { dbPut, dbGet } from './db.js';
 import { markBackupDirty, showToast, refreshIosStatusBarStrip } from './ui.js';
-import { autoSyncDirectoryIfConnected } from './backup.js';
+import { autoSyncDirectoryIfConnected, flushCloudSyncIfDirty } from './backup.js';
 import {
   redrawAnnotations,
   hideSelectionFloatingBar,
@@ -62,6 +62,7 @@ let openSetlistEditorFn = null;
 let lastOpenedDocumentId = null;
 let currentSplitComposite = null;
 let closeQuickJumpPopoverFn = null;
+let activeDividerDrag = null;
 
 function resetPedalJumpSession() {
   state.jumpPassCounts.clear();
@@ -81,7 +82,7 @@ function closeQuickJumpPopover(restoreFocus = false) {
   }
 }
 
-export function syncHalfPageDividerUI(previewPct = null) {
+export function syncHalfPageDividerUI(previewPct = null, overrideRatio = null) {
   const dividerEl = document.getElementById('half-page-divider');
   const dividerLabelEl = document.getElementById('half-page-divider-label');
   if (!dividerEl || !dividerLabelEl) return;
@@ -92,7 +93,12 @@ export function syncHalfPageDividerUI(previewPct = null) {
   }
 
   const ctx = getPageContextAt(state.pageNum);
-  const splitRatio = getHalfPageSplitRatio(ctx?.score, ctx?.realPage);
+  const splitRatio =
+    overrideRatio !== null
+      ? overrideRatio
+      : activeDividerDrag && activeDividerDrag.ratio !== null
+        ? activeDividerDrag.ratio
+        : getHalfPageSplitRatio(ctx?.score, ctx?.realPage);
   dividerEl.style.display = 'block';
   dividerEl.style.top = `${(splitRatio * 100).toFixed(3)}%`;
 
@@ -306,6 +312,8 @@ export async function openScoreInReader(scoreId, initialPage) {
     syncHideAnnotationsButtonUI();
     syncTwoPageButtonUI();
     currentSplitComposite = null;
+    activeDividerDrag = null;
+    state.isDraggingDivider = false;
     resetPedalJumpSession();
 
     state.zoomMode = 'fit-page';
@@ -871,6 +879,8 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     state.setlistCoverOffset = false;
     syncHideAnnotationsButtonUI();
     currentSplitComposite = null;
+    activeDividerDrag = null;
+    state.isDraggingDivider = false;
     resetPedalJumpSession();
     lastOpenedDocumentId = null;
     const rpi = document.getElementById('reader-pedal-input');
@@ -879,6 +889,7 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     viewLibrary.style.display = 'flex';
     if (refreshLibraryDataFn) refreshLibraryDataFn();
     refreshIosStatusBarStrip();
+    flushCloudSyncIfDirty();
   });
 
   document.getElementById('btn-reader-add-to-setlist').addEventListener('click', () => {
@@ -890,6 +901,9 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     lastOpenedDocumentId = null;
     viewReader.style.display = 'none';
     viewLibrary.style.display = 'flex';
+    activeDividerDrag = null;
+    state.isDraggingDivider = false;
+    flushCloudSyncIfDirty();
     if (openSetlistEditorFn) {
       openSetlistEditorFn(state.setlists.length === 1 ? state.setlists[0].id : null, ctx.score.id, ctx.realPage);
     }
@@ -1245,19 +1259,21 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   // Adjustable half-page divider drag (locked in Stage Mode)
   const dividerLabelEl = document.getElementById('half-page-divider-label');
   if (dividerLabelEl) {
-    let dividerDrag = null;
+    dividerLabelEl.addEventListener('contextmenu', (e) => e.preventDefault());
 
     dividerLabelEl.addEventListener(
       'touchstart',
       (e) => {
-        if (!state.stageMode && isHalfPageSplitActive()) e.stopPropagation();
+        if (!state.stageMode && isHalfPageSplitActive()) {
+          e.stopPropagation();
+        }
       },
       { passive: true }
     );
     dividerLabelEl.addEventListener(
       'touchmove',
       (e) => {
-        if (!state.stageMode && isHalfPageSplitActive() && dividerDrag) {
+        if (!state.stageMode && isHalfPageSplitActive() && activeDividerDrag) {
           e.preventDefault();
           e.stopPropagation();
         }
@@ -1267,7 +1283,9 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     dividerLabelEl.addEventListener(
       'touchend',
       (e) => {
-        if (!state.stageMode && isHalfPageSplitActive()) e.stopPropagation();
+        if (!state.stageMode && isHalfPageSplitActive()) {
+          e.stopPropagation();
+        }
       },
       { passive: true }
     );
@@ -1280,22 +1298,32 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
       state.selectedIndex = -1;
       hideSelectionFloatingBar();
 
+      const liveCtx = getPageContextAt(state.pageNum);
+      const startRatio = getHalfPageSplitRatio(liveCtx?.score, liveCtx?.realPage);
+
       dividerLabelEl.setPointerCapture?.(e.pointerId);
-      dividerDrag = {
+      activeDividerDrag = {
         pointerId: e.pointerId,
-        moved: false
+        moved: false,
+        ratio: startRatio
       };
+      state.isDraggingDivider = true;
     });
 
     const applyDividerRatioFromClientY = (clientY) => {
-      if (!dividerDrag || !currentSplitComposite || state.stageMode) return;
-      const { ctx, entry, nextHalfEntry } = currentSplitComposite;
-      const rect = sheetWrapper.getBoundingClientRect();
+      if (!activeDividerDrag || !currentSplitComposite || state.stageMode) return;
+      const liveCtx = getPageContextAt(state.pageNum);
+      if (!liveCtx?.score) return;
+      const { entry, nextHalfEntry } = currentSplitComposite;
+      const paneLeft = document.getElementById('sheet-pane-left');
+      const rect = (paneLeft || sheetWrapper).getBoundingClientRect();
       if (rect.height <= 0) return;
 
       const raw = (clientY - rect.top) / rect.height;
       const nextRatio = clampHalfPageSplit(raw, true);
-      setHalfPageSplitRatio(ctx.score, ctx.realPage, nextRatio);
+      activeDividerDrag.ratio = nextRatio;
+      currentSplitComposite.ctx = liveCtx;
+      setHalfPageSplitRatio(liveCtx.score, liveCtx.realPage, nextRatio);
 
       const pdfCanvas = document.getElementById('pdf-canvas');
       const pdfCtx = pdfCanvas.getContext('2d', { alpha: false });
@@ -1309,31 +1337,39 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
       pdfCtx.drawImage(nextHalfEntry.canvas, 0, 0, nw, splitNh, 0, 0, w, splitH);
       pdfCtx.drawImage(entry.canvas, 0, splitH, w, h - splitH, 0, splitH, w, h - splitH);
 
-      syncHalfPageDividerUI(Math.round(nextRatio * 100));
+      syncHalfPageDividerUI(Math.round(nextRatio * 100), nextRatio);
       redrawAnnotations();
     };
 
     window.addEventListener('pointermove', (e) => {
-      if (!dividerDrag || e.pointerId !== dividerDrag.pointerId || state.stageMode) return;
+      if (!activeDividerDrag || e.pointerId !== activeDividerDrag.pointerId || state.stageMode) return;
       e.preventDefault();
-      dividerDrag.moved = true;
+      activeDividerDrag.moved = true;
       applyDividerRatioFromClientY(e.clientY);
     });
 
     const finishDividerDrag = async (e) => {
-      if (!dividerDrag || e.pointerId !== dividerDrag.pointerId) return;
-      const wasMoved = dividerDrag.moved;
-      const comp = currentSplitComposite;
-      dividerDrag = null;
-      syncHalfPageDividerUI(null);
-      if (wasMoved && comp?.ctx?.score) {
-        const sc = comp.ctx.score;
-        sc.updatedAt = Date.now();
-        await dbPut('scores', sc);
+      if (!activeDividerDrag || e.pointerId !== activeDividerDrag.pointerId) return;
+      const wasMoved = activeDividerDrag.moved;
+      const finalRatio = activeDividerDrag.ratio;
+      activeDividerDrag = null;
+      state.isDraggingDivider = false;
+
+      const liveCtx = getPageContextAt(state.pageNum);
+      if (wasMoved && liveCtx?.score) {
+        const appliedRatio = setHalfPageSplitRatio(liveCtx.score, liveCtx.realPage, finalRatio);
+        if (currentSplitComposite) currentSplitComposite.ctx = liveCtx;
+        syncHalfPageDividerUI(null, appliedRatio);
+        redrawAnnotations();
+
+        liveCtx.score.updatedAt = Date.now();
+        await dbPut('scores', liveCtx.score);
         markBackupDirty(true);
         await autoSyncDirectoryIfConnected();
         updateStageNextHint();
-        updateReaderHeaderAndControls(comp.ctx, null, true);
+        updateReaderHeaderAndControls(liveCtx, null, true);
+      } else {
+        syncHalfPageDividerUI(null);
       }
     };
 
