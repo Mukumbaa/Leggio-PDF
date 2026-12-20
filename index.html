@@ -136,6 +136,7 @@
 
         <div class="pt-4 mt-4 space-y-2">
           <button type="button" id="btn-resume-active" style="display: none;" class="w-full mono-btn-solid py-2 px-3 rounded-lg text-xs font-semibold text-center truncate">Resume score</button>
+          <div class="text-[10px] font-mono text-center pt-1" style="color: var(--text-muted)">Leggio PDF <span data-app-version></span></div>
         </div>
       </aside>
 
@@ -732,7 +733,10 @@
 
   <div id="modal-backup" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border p-5 shadow-2xl mono-surface">
     <div class="flex items-center justify-between mb-3">
-      <h3 class="text-base font-bold">Database, Sync &amp; Backup</h3>
+      <div class="flex items-center gap-2">
+        <h3 class="text-base font-bold">Database, Sync &amp; Backup</h3>
+        <span data-app-version class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full mono-subtle" style="color: var(--text-muted)"></span>
+      </div>
       <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold">Close</button>
     </div>
 

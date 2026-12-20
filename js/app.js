@@ -1,5 +1,5 @@
 import { initDB } from './db.js';
-import { applyTheme, showToast, initUI } from './ui.js';
+import { applyTheme, refreshAppVersionBadge, showToast, initUI } from './ui.js';
 import { initBackup, isCloudSyncBusy, syncCloudGistOnStartup, waitForCloudSyncIdle } from './backup.js';
 import { syncDrawCanvasTouchPolicy, initAnnotations } from './annotations.js';
 import { focusReaderPedalInput, initPedal } from './pedal.js';
@@ -75,13 +75,21 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
     if (hadController) {
       handleUpdateReady();
     } else {
+      refreshAppVersionBadge();
       notifySwReady('Offline mode ready');
     }
   });
 
   const registerSW = () => {
     navigator.serviceWorker
-      .register('./sw.js')
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && navigator.onLine) {
+            reg.update().catch(() => {});
+          }
+        });
+      })
       .catch((err) => console.warn('Service Worker registration failed:', err));
   };
   if (document.readyState === 'complete') registerSW();

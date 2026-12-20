@@ -328,6 +328,7 @@ export function beginReaderDocumentOpen(loadingTitle = '') {
   state.halfSplitTopBox = null;
 
   clearReaderStageSurface(loadingTitle);
+  resetAnnotationInteractionState({ exitDrawMode: true });
 
   const viewLibrary = document.getElementById('view-library');
   const viewReader = document.getElementById('view-reader');

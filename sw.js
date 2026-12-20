@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'leggio-pdf-v42';
+const CACHE_VERSION = 'leggio-pdf-v45';
 const LOCAL_CACHE = `${CACHE_VERSION}-local`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;
 
@@ -222,5 +222,10 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(handleLocalRequest(request));
   } else {
     event.respondWith(handleCdnRequest(request));
+  }
+});
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'GET_VERSION' && event.ports && event.ports[0]) {
+    event.ports[0].postMessage({ version: CACHE_VERSION });
   }
 });

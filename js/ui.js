@@ -123,8 +123,48 @@ export function showToast(msg) {
   }, 2600);
 }
 
+function formatCacheVersionLabel(raw) {
+  return String(raw || '').replace(/^leggio-pdf-/, '') || '';
+}
+
+export async function refreshAppVersionBadge() {
+  const els = document.querySelectorAll('[data-app-version]');
+  if (!els.length) return;
+
+  let versionLabel = '';
+  const swCtrl = navigator.serviceWorker && navigator.serviceWorker.controller;
+  if (swCtrl) {
+    try {
+      versionLabel = await new Promise((resolve) => {
+        const ch = new MessageChannel();
+        const timer = setTimeout(() => resolve(''), 600);
+        ch.port1.onmessage = (ev) => {
+          clearTimeout(timer);
+          resolve(formatCacheVersionLabel(ev.data && ev.data.version));
+        };
+        swCtrl.postMessage({ type: 'GET_VERSION' }, [ch.port2]);
+      });
+    } catch (e) {}
+  }
+
+  if (!versionLabel && 'caches' in window) {
+    try {
+      const keys = await caches.keys();
+      const localKeys = keys.filter((k) => /^leggio-pdf-.+-local$/.test(k));
+      if (localKeys.length) {
+        versionLabel = formatCacheVersionLabel(localKeys[localKeys.length - 1].replace(/-local$/, ''));
+      }
+    } catch (e) {}
+  }
+
+  els.forEach((el) => {
+    el.textContent = versionLabel || 'local';
+  });
+}
+
 export function initUI({ onModalClose }) {
   onModalCloseHook = onModalClose;
+  refreshAppVersionBadge();
 
   if (localStorage.getItem('leggio_backup_dirty') === '1') {
     markBackupDirty(true);
