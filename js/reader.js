@@ -1039,23 +1039,13 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     flushCloudSyncIfDirty();
   });
 
-  document.getElementById('btn-reader-add-to-setlist').addEventListener('click', () => {
-    readerOpenSeq++;
-    state.isRendering = false;
-    state.pendingPage = null;
-    state.halfSplitTopBox = null;
-    closeQuickJumpPopover(false);
+document.getElementById('btn-reader-add-to-setlist').addEventListener('click', () => {
     const ctx = getCurrentPageContext('left');
     if (!ctx) return;
-    setStageMode(false);
-    exitBrowserFullscreenIfActive();
-    resetAnnotationInteractionState({ exitDrawMode: true });
-    lastOpenedDocumentId = null;
-    viewReader.style.display = 'none';
-    viewLibrary.style.display = 'flex';
-    activeDividerDrag = null;
-    state.isDraggingDivider = false;
-    flushCloudSyncIfDirty();
+    closeQuickJumpPopover(false);
+    const bmPop = document.getElementById('popover-bookmarks');
+    if (bmPop) bmPop.style.display = 'none';
+    resetAnnotationInteractionState({ exitDrawMode: false });
     if (openSetlistEditorFn) {
       openSetlistEditorFn(state.setlists.length === 1 ? state.setlists[0].id : null, ctx.score.id, ctx.realPage);
     }

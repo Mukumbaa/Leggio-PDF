@@ -514,6 +514,10 @@ function applyEditorTargetSetlist(targetId) {
 function confirmAndDeleteSetlist(sl) {
   if (!sl) return;
   openConfirmModal(`Delete "${sl.name}"`, 'Delete this setlist? Original PDF files will remain untouched.', async () => {
+    const wasPlayingInReader =
+      !!(state.activeSetlist && state.activeSetlist.id === sl.id) &&
+      document.getElementById('view-reader')?.style.display !== 'none';
+
     await dbPut('setlists', {
       id: sl.id,
       name: sl.name || 'Setlist',
@@ -521,14 +525,21 @@ function confirmAndDeleteSetlist(sl) {
       deleted: true,
       updatedAt: Date.now()
     });
-    if (state.activeSetlist && state.activeSetlist.id === sl.id) state.activeSetlist = null;
+    if (state.activeSetlist && state.activeSetlist.id === sl.id) {
+      state.activeSetlist = null;
+      state.virtualPages = [];
+    }
     if (state.activeFilter === `setlist:${sl.id}`) state.activeFilter = 'setlists';
     resetItemEditorMode();
     hideVisualPicker();
     closeAllModals();
     markBackupDirty(true);
     await autoSyncDirectoryIfConnected();
-    if (refreshLibraryDataFn) await refreshLibraryDataFn();
+    if (wasPlayingInReader) {
+      document.getElementById('btn-back-library')?.click();
+    } else if (refreshLibraryDataFn) {
+      await refreshLibraryDataFn();
+    }
     showToast('Setlist deleted');
   });
 }
@@ -702,7 +713,34 @@ async function saveEditedSetlist(andPlay) {
   state.activeFilter = `setlist:${slObj.id}`;
   if (refreshLibraryDataFn) await refreshLibraryDataFn();
   showToast('Setlist saved');
-  if (andPlay) await openSetlistInReader(slObj.id, 1);
+  if (andPlay) {
+    await openSetlistInReader(slObj.id, 1);
+  } else if (
+    state.activeSetlist &&
+    state.activeSetlist.id === slObj.id &&
+    document.getElementById('view-reader')?.style.display !== 'none'
+  ) {
+    const currentVp = state.virtualPages[Math.max(0, (state.pageNum || 1) - 1)];
+    const newVPages = await buildSetlistVirtualPages(slObj);
+    if (!newVPages.length) {
+      state.activeSetlist = null;
+      state.virtualPages = [];
+      document.getElementById('btn-back-library')?.click();
+    } else {
+      state.activeSetlist = slObj;
+      state.virtualPages = newVPages;
+      state.totalPages = newVPages.length;
+      let nextPage = Math.min(state.pageNum || 1, newVPages.length);
+      if (currentVp) {
+        const sameIdx = newVPages.findIndex(
+          (vp) => vp.scoreId === currentVp.scoreId && vp.realPage === currentVp.realPage
+        );
+        if (sameIdx >= 0) nextPage = sameIdx + 1;
+      }
+      state.pageNum = nextPage;
+      await renderCurrentPage();
+    }
+  }
 }
 
 export function renderSetlistsOverview(container) {
