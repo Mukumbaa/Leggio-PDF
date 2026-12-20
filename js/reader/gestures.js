@@ -21,9 +21,9 @@ export function exitBrowserFullscreenIfActive() {
 
 function isReaderPopoverOpen() {
   const qj = document.getElementById('popover-quick-jump');
-  if (qj && qj.style.display === 'block') return true;
+  if (qj && qj.style.display && qj.style.display !== 'none') return true;
   const bm = document.getElementById('popover-bookmarks');
-  if (bm && bm.style.display === 'block') return true;
+  if (bm && bm.style.display && bm.style.display !== 'none') return true;
   return false;
 }
 
@@ -176,6 +176,11 @@ export function initReaderGestures({
   stageViewport.addEventListener(
     'touchstart',
     (e) => {
+      if (isReaderPopoverOpen()) {
+        touchSwipeMulti = true;
+        touchSwipeStart = null;
+        return;
+      }
       if (
         e.target.closest(
           '.jump-pin-hit-btn, #jump-return-badge, #half-page-divider-label, #selection-floating-bar, button, input, select'
@@ -259,7 +264,7 @@ export function initReaderGestures({
       }
       sheetWrapper.classList.remove('swipe-dragging');
       sheetWrapper.style.transform = '';
-      if (touchSwipeMulti || !touchSwipeStart) {
+      if (isReaderPopoverOpen() || touchSwipeMulti || !touchSwipeStart) {
         touchSwipeStart = null;
         return;
       }
@@ -304,6 +309,8 @@ export function initReaderGestures({
 
   stageViewport.addEventListener('click', (e) => {
     if (Date.now() - lastTouchEndTime < 600) return;
+    if (Date.now() < (state._suppressStageTapUntil || 0)) return;
+    if (isReaderPopoverOpen()) return;
     if (e.target.closest('#selection-floating-bar, .jump-pin-hit-btn, #half-page-divider-label, button, input, select')) return;
     if (tryTriggerJumpPinAtClientPoint(e.clientX, e.clientY)) return;
     if (state.drawMode) return;
