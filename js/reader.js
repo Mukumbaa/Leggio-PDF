@@ -63,6 +63,44 @@ let lastOpenedDocumentId = null;
 let currentSplitComposite = null;
 let closeQuickJumpPopoverFn = null;
 let activeDividerDrag = null;
+let readerOpenSeq = 0;
+
+function clearReaderStageSurface(loadingTitle = '') {
+  const titleEl = document.getElementById('reader-doc-title');
+  const folderBadge = document.getElementById('reader-folder-badge');
+  const folderDot = document.getElementById('reader-folder-dot');
+  const pageInfo = document.getElementById('reader-page-info');
+  const dividerEl = document.getElementById('half-page-divider');
+  const paneRight = document.getElementById('sheet-pane-right');
+  const pinsLeft = document.getElementById('jump-pins-left');
+  const pinsRight = document.getElementById('jump-pins-right');
+
+  if (titleEl) titleEl.textContent = loadingTitle;
+  if (folderBadge) folderBadge.style.display = 'none';
+  if (folderDot) folderDot.style.display = 'none';
+  if (pageInfo) pageInfo.textContent = loadingTitle ? 'Loading…' : '';
+  if (dividerEl) dividerEl.style.display = 'none';
+  if (paneRight) paneRight.style.display = 'none';
+  if (pinsLeft) {
+    pinsLeft.innerHTML = '';
+    pinsLeft.dataset.pinsSig = '';
+  }
+  if (pinsRight) {
+    pinsRight.innerHTML = '';
+    pinsRight.dataset.pinsSig = '';
+  }
+
+  ['pdf-canvas', 'draw-canvas', 'pdf-canvas-right', 'draw-canvas-right'].forEach((id) => {
+    const cv = document.getElementById(id);
+    if (cv) {
+      const c2d = cv.getContext('2d');
+      if (c2d) c2d.clearRect(0, 0, cv.width, cv.height);
+    }
+  });
+
+  hideSelectionFloatingBar();
+  hideJumpReturnBadge();
+}
 
 function resetPedalJumpSession() {
   state.jumpPassCounts.clear();
@@ -280,6 +318,15 @@ export async function openScoreInReader(scoreId, initialPage) {
   const score = state.scores.find((s) => s.id === scoreId);
   if (!score) return;
 
+  const openToken = ++readerOpenSeq;
+  state.isRendering = false;
+  state.pendingPage = null;
+  currentSplitComposite = null;
+  activeDividerDrag = null;
+  state.isDraggingDivider = false;
+
+  clearReaderStageSurface(score.title || '');
+
   const viewLibrary = document.getElementById('view-library');
   const viewReader = document.getElementById('view-reader');
   viewLibrary.style.display = 'none';
@@ -288,11 +335,14 @@ export async function openScoreInReader(scoreId, initialPage) {
   focusReaderPedalInput();
 
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (openToken !== readerOpenSeq) return;
 
   try {
     const pdf = await loadPdfDocumentForScore(score);
+    if (openToken !== readerOpenSeq) return;
+
     score.lastOpenedAt = Date.now();
-    await dbPut('scores', score);
+    dbPut('scores', score).catch(() => {});
 
     state.activeSetlist = null;
     state.virtualPages = [];
@@ -307,13 +357,12 @@ export async function openScoreInReader(scoreId, initialPage) {
 
     state.pageNum = normalizePageForSpread(initialPage || score.lastPage || 1);
     state.halfPageOffset = false;
+    state.strokes = [];
+    state.strokesRight = [];
     state.strokesNextHalf = [];
     state.hideAnnotations = false;
     syncHideAnnotationsButtonUI();
     syncTwoPageButtonUI();
-    currentSplitComposite = null;
-    activeDividerDrag = null;
-    state.isDraggingDivider = false;
     resetPedalJumpSession();
 
     state.zoomMode = 'fit-page';
@@ -324,6 +373,7 @@ export async function openScoreInReader(scoreId, initialPage) {
     clearPageRenderCache();
     await renderCurrentPage();
   } catch (err) {
+    if (openToken !== readerOpenSeq) return;
     console.error('Error opening PDF:', err);
     viewReader.style.display = 'none';
     viewLibrary.style.display = 'flex';
@@ -337,7 +387,8 @@ async function applyRenderedPageEntryToStage(
   rightCtx = null,
   rightEntry = null,
   nextHalfCtx = null,
-  nextHalfEntry = null
+  nextHalfEntry = null,
+  expectedOpenToken = readerOpenSeq
 ) {
   const stageViewport = document.getElementById('stage-viewport');
   const sheetWrapper = document.getElementById('sheet-wrapper');
@@ -348,6 +399,23 @@ async function applyRenderedPageEntryToStage(
   const drawCanvas = document.getElementById('draw-canvas');
 
   const savedAnn = await dbGet('annotations', `${ctx.score.id}_p${ctx.realPage}`);
+  if (expectedOpenToken !== readerOpenSeq) return;
+
+  const hasRight = !!(state.twoPageMode && rightCtx && rightEntry && paneRight);
+  const isHalfSplit = !!(!hasRight && nextHalfCtx && nextHalfEntry && isHalfPageSplitActive());
+
+  let savedAnnNext = null;
+  if (isHalfSplit) {
+    savedAnnNext = await dbGet('annotations', `${nextHalfCtx.score.id}_p${nextHalfCtx.realPage}`);
+    if (expectedOpenToken !== readerOpenSeq) return;
+  }
+
+  let savedAnnRight = null;
+  if (hasRight) {
+    savedAnnRight = await dbGet('annotations', `${rightCtx.score.id}_p${rightCtx.realPage}`);
+    if (expectedOpenToken !== readerOpenSeq) return;
+  }
+
   state.customScale = entry.scale;
   state.zoomRatio = entry.zoomRatio || 1.0;
 
@@ -366,9 +434,6 @@ async function applyRenderedPageEntryToStage(
   state.strokes = savedAnn && Array.isArray(savedAnn.strokes) ? savedAnn.strokes : [];
   state.redoStack = [];
 
-  const hasRight = !!(state.twoPageMode && rightCtx && rightEntry && paneRight);
-  const isHalfSplit = !!(!hasRight && nextHalfCtx && nextHalfEntry && isHalfPageSplitActive());
-
   if (isHalfSplit) {
     currentSplitComposite = { ctx, nextHalfCtx, entry, nextHalfEntry };
     const splitRatio = getHalfPageSplitRatio(ctx.score, ctx.realPage);
@@ -380,7 +445,6 @@ async function applyRenderedPageEntryToStage(
     pdfCtx.drawImage(nextHalfEntry.canvas, 0, 0, nw, splitNh, 0, 0, w, splitH);
     pdfCtx.drawImage(entry.canvas, 0, splitH, w, h - splitH, 0, splitH, w, h - splitH);
 
-    const savedAnnNext = await dbGet('annotations', `${nextHalfCtx.score.id}_p${nextHalfCtx.realPage}`);
     state.strokesNextHalf = savedAnnNext && Array.isArray(savedAnnNext.strokes) ? savedAnnNext.strokes : [];
   } else {
     currentSplitComposite = null;
@@ -406,7 +470,6 @@ async function applyRenderedPageEntryToStage(
     drawCanvasRight.width = rightEntry.canvas.width;
     drawCanvasRight.height = rightEntry.canvas.height;
 
-    const savedAnnRight = await dbGet('annotations', `${rightCtx.score.id}_p${rightCtx.realPage}`);
     state.strokesRight = savedAnnRight && Array.isArray(savedAnnRight.strokes) ? savedAnnRight.strokes : [];
     state.redoStackRight = [];
 
@@ -453,6 +516,8 @@ async function applyRenderedPageEntryToStage(
 export async function renderCurrentPage() {
   const ctx = getPageContextAt(state.pageNum);
   if (!ctx) return;
+
+  const renderToken = readerOpenSeq;
 
   const docId = state.activeSetlist
     ? `sl_${state.activeSetlist.id}`
@@ -533,8 +598,10 @@ export async function renderCurrentPage() {
       rightCtx,
       cachedRightEntry,
       nextHalfCtx,
-      cachedNextHalfEntry
+      cachedNextHalfEntry,
+      renderToken
     );
+    if (renderToken !== readerOpenSeq) return;
     schedulePreloadNeighbors(state.pageNum, sessionId);
     return;
   }
@@ -547,19 +614,33 @@ export async function renderCurrentPage() {
   state.isRendering = true;
   try {
     const entry = await renderPageToCache(ctx, layoutSignature);
+    if (renderToken !== readerOpenSeq) return;
     const rightEntry = rightCtx ? await renderPageToCache(rightCtx, layoutSignature) : null;
+    if (renderToken !== readerOpenSeq) return;
     const nextHalfEntry = nextHalfCtx ? await renderPageToCache(nextHalfCtx, layoutSignature) : null;
-    await applyRenderedPageEntryToStage(ctx, entry, rightCtx, rightEntry, nextHalfCtx, nextHalfEntry);
+    if (renderToken !== readerOpenSeq) return;
+    await applyRenderedPageEntryToStage(
+      ctx,
+      entry,
+      rightCtx,
+      rightEntry,
+      nextHalfCtx,
+      nextHalfEntry,
+      renderToken
+    );
+    if (renderToken !== readerOpenSeq) return;
     schedulePreloadNeighbors(state.pageNum, sessionId);
   } catch (err) {
     console.error('Page render error:', err);
   } finally {
-    state.isRendering = false;
-    if (state.pendingPage !== null) {
-      const next = state.pendingPage;
-      state.pendingPage = null;
-      state.pageNum = normalizePageForSpread(next);
-      await renderCurrentPage();
+    if (renderToken === readerOpenSeq) {
+      state.isRendering = false;
+      if (state.pendingPage !== null) {
+        const next = state.pendingPage;
+        state.pendingPage = null;
+        state.pageNum = normalizePageForSpread(next);
+        await renderCurrentPage();
+      }
     }
   }
 }
@@ -869,6 +950,9 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   const sheetWrapper = document.getElementById('sheet-wrapper');
 
   document.getElementById('btn-back-library').addEventListener('click', () => {
+    readerOpenSeq++;
+    state.isRendering = false;
+    state.pendingPage = null;
     closeQuickJumpPopover(false);
     setStageMode(false);
     exitBrowserFullscreenIfActive();
@@ -893,6 +977,9 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
   });
 
   document.getElementById('btn-reader-add-to-setlist').addEventListener('click', () => {
+    readerOpenSeq++;
+    state.isRendering = false;
+    state.pendingPage = null;
     closeQuickJumpPopover(false);
     const ctx = getCurrentPageContext('left');
     if (!ctx) return;
