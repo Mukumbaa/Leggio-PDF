@@ -20,15 +20,36 @@
 
 ## Preview
 
-
-| Library & Setlists | Reader (½P Adjustable Split) |
-| :---: | :---: |
-| ![Library](./docs/screenshots/library.png) | ![Half-Page Reader](./docs/screenshots/reader-half-page.png) |
-
-| Annotations & Barré Tool | Export PDF & Crop Editor |
-| :---: | :---: |
-| ![Annotations](./docs/screenshots/annotations.png) | ![Export PDF](./docs/screenshots/export-pdf.png) |
-
+<table>
+  <thead>
+    <tr>
+      <th align="center">Library &amp; Setlists</th>
+      <th align="center">Reader (½P Adjustable Split)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="center">
+        <img src="./docs/screenshots/library.png" alt="Library" width="420">
+      </td>
+      <td align="center">
+        <img src="./docs/screenshots/reader-half-page.png" alt="Half-Page Reader" width="420">
+      </td>
+    </tr>
+    <tr>
+      <th align="center">Annotations &amp; Barré Tool</th>
+      <th align="center">Export PDF &amp; Crop Editor</th>
+    </tr>
+    <tr>
+      <td align="center">
+        <img src="./docs/screenshots/annotations.png" alt="Annotations" width="420">
+      </td>
+      <td align="center">
+        <img src="./docs/screenshots/export-pdf.png" alt="Export PDF" width="420">
+      </td>
+    </tr>
+  </tbody>
+</table>
 ---
 
 ## Features
