@@ -12,6 +12,21 @@ import {
 
 let refreshLibraryDataFn = null;
 
+let lastRenderedViewKey = null;
+
+function resetLibraryScrollTop() {
+  const mainEl = document.querySelector('#view-library main');
+  if (!mainEl) return;
+  mainEl.style.overflowY = 'hidden';
+  mainEl.scrollTop = 0;
+  void mainEl.offsetHeight;
+  mainEl.style.overflowY = '';
+  mainEl.scrollTop = 0;
+  requestAnimationFrame(() => {
+    mainEl.scrollTop = 0;
+  });
+}
+
 export function setLibraryRefreshProvider(fn) {
   refreshLibraryDataFn = fn;
 }
@@ -29,6 +44,11 @@ export function setMobileSidebarOpen(open) {
 }
 
 export function renderLibraryUI() {
+  const viewKey = `${state.activeFilter}::${normalizeText(state.searchQuery)}`;
+  if (viewKey !== lastRenderedViewKey) {
+    lastRenderedViewKey = viewKey;
+    resetLibraryScrollTop();
+  }
   const recentScores = state.scores
     .filter((s) => Number(s.lastOpenedAt) > 0)
     .sort((a, b) => (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0))
