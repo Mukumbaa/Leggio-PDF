@@ -82,9 +82,16 @@ export function showSelectionFloatingBar(bounds, item, pane = 'left') {
   const crop = ctx?.score ? getActiveCropForPage(ctx.score, ctx.realPage) : FULL_PAGE_CROP;
   const visTL = toVisibleCropPoint({ x: bounds.minX, y: bounds.minY }, crop);
   const visBR = toVisibleCropPoint({ x: bounds.maxX, y: bounds.maxY }, crop);
-  const visMinX = Math.min(1, Math.max(0, visTL.x));
-  const visMinY = Math.min(1, Math.max(0, visTL.y));
-  const visMaxY = Math.min(1, Math.max(0, visBR.y));
+  let visMinX = Math.min(1, Math.max(0, visTL.x));
+  let visMinY = Math.min(1, Math.max(0, visTL.y));
+  let visMaxY = Math.min(1, Math.max(0, visBR.y));
+
+  if (pane === 'next-half' && isHalfSplitActive() && state.halfSplitTopBox && !state.halfSplitTopBox.isDefault) {
+    const b = state.halfSplitTopBox;
+    visMinX = Math.min(1, Math.max(0, b.xRatio + visMinX * b.wRatio));
+    visMinY = Math.min(1, Math.max(0, visMinY * b.hRatio));
+    visMaxY = Math.min(1, Math.max(0, visMaxY * b.hRatio));
+  }
 
   const isSpread = !!state.twoPageMode && document.getElementById('sheet-pane-right')?.style.display !== 'none';
   let normMinX = visMinX;
@@ -320,15 +327,29 @@ function renderCanvasStrokes(canvasEl, strokesArr, selectedIdx, isPrimaryLeft = 
     drawCtx.beginPath();
     drawCtx.rect(0, 0, w, splitH);
     drawCtx.clip();
-    drawStrokesListOnContext(
-      drawCtx,
-      w,
-      h,
-      state.strokesNextHalf || [],
-      activePane === 'next-half' ? state.selectedIndex : -1,
-      jumpInteractive,
-      nextHalfCtx
-    );
+    const topBox = state.halfSplitTopBox;
+    if (topBox && !topBox.isDefault) {
+      drawCtx.translate(topBox.dx, 0);
+      drawStrokesListOnContext(
+        drawCtx,
+        topBox.dw,
+        topBox.fullDh,
+        state.strokesNextHalf || [],
+        activePane === 'next-half' ? state.selectedIndex : -1,
+        jumpInteractive,
+        nextHalfCtx
+      );
+    } else {
+      drawStrokesListOnContext(
+        drawCtx,
+        w,
+        h,
+        state.strokesNextHalf || [],
+        activePane === 'next-half' ? state.selectedIndex : -1,
+        jumpInteractive,
+        nextHalfCtx
+      );
+    }
     drawCtx.restore();
 
     drawCtx.save();

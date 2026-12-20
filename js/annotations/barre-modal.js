@@ -1,3 +1,4 @@
+import { focusReaderPedalInput } from '../pedal.js';
 import { state } from '../state.js';
 import { refreshIosStatusBarStrip, showToast } from '../ui.js';
 import {
@@ -52,6 +53,7 @@ export function initBarreModal({ onBarreSaved }) {
     if (modalBackdrop) modalBackdrop.style.display = 'none';
     pendingBarrePlacement = null;
     refreshIosStatusBarStrip();
+    focusReaderPedalInput();
   }
 
   function openBarreModal(pane, pt, editIndex = -1) {

@@ -1,3 +1,4 @@
+import { focusReaderPedalInput } from '../pedal.js';
 import { FULL_PAGE_CROP, getActiveCropForPage, state, toStoredCropPoint, toVisibleCropPoint } from '../state.js';
 import { refreshIosStatusBarStrip, showToast } from '../ui.js';
 import {
@@ -17,7 +18,6 @@ let pendingJumpPlacement = null;
 let jumpReturnTimer = null;
 let jumpReturnTargetPage = null;
 
-export const HALF_SPLIT_TOP_VISIBLE_MAX_Y = 0.5;
 
 export function getJumpPinVisiblePoint(pin, score, realPage) {
   const crop = score ? getActiveCropForPage(score, realPage) : FULL_PAGE_CROP;
@@ -176,7 +176,14 @@ export function tryTriggerJumpPinAtClientPoint(clientX, clientY) {
       const crop = ctxMain?.score ? getActiveCropForPage(ctxMain.score, ctxMain.realPage) : FULL_PAGE_CROP;
       const cw = Math.max(0.05, crop.right - crop.left);
       const ch = Math.max(0.05, crop.bottom - crop.top);
-      const storedPt = toStoredCropPoint({ x: nx, y: ny }, crop);
+      let mappedNx = nx;
+      let mappedNy = ny;
+      if (inTopHalf && state.halfSplitTopBox && !state.halfSplitTopBox.isDefault) {
+        const b = state.halfSplitTopBox;
+        mappedNx = Math.min(1, Math.max(0, (nx - b.xRatio) / b.wRatio));
+        mappedNy = Math.min(1, Math.max(0, ny / b.hRatio));
+      }
+      const storedPt = toStoredCropPoint({ x: mappedNx, y: mappedNy }, crop);
 
       const strokesToCheck = split
         ? inTopHalf
@@ -291,7 +298,8 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
         pin,
         score: nextCtx?.score || null,
         pinKey: nextCtx?.score ? getJumpPinKey(nextCtx.score.id, nextCtx.realPage, pin) : null,
-        crop: nextCrop
+        crop: nextCrop,
+        isTopHalf: true
       }));
     const bottomPins = (state.strokes || [])
       .filter(
@@ -304,7 +312,8 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
         pin,
         score: leftCtx?.score || null,
         pinKey: leftCtx?.score ? getJumpPinKey(leftCtx.score.id, leftCtx.realPage, pin) : null,
-        crop: leftCrop
+        crop: leftCrop,
+        isTopHalf: false
       }));
     entries = [...topPins, ...bottomPins];
   } else {
@@ -315,7 +324,8 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
         pin,
         score: ctx?.score || null,
         pinKey: ctx?.score ? getJumpPinKey(ctx.score.id, ctx.realPage, pin) : null,
-        crop: ctx?.score ? getActiveCropForPage(ctx.score, ctx.realPage) : FULL_PAGE_CROP
+        crop: ctx?.score ? getActiveCropForPage(ctx.score, ctx.realPage) : FULL_PAGE_CROP,
+        isTopHalf: false
       }));
   }
 
@@ -327,14 +337,24 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
     return;
   }
 
-  const enriched = entries.map(({ pin, score, pinKey, crop }) => ({
-    pin,
-    score,
-    pinKey,
-    visPos: toVisibleCropPoint({ x: pin.x, y: pin.y }, crop),
-    status: getJumpPinStatus(pin, pinKey),
-    labelText: formatJumpBadgeText(pin, pinKey)
-  }));
+  const enriched = entries.map(({ pin, score, pinKey, crop, isTopHalf }) => {
+    let visPos = toVisibleCropPoint({ x: pin.x, y: pin.y }, crop);
+    if (isTopHalf && state.halfSplitTopBox && !state.halfSplitTopBox.isDefault) {
+      const b = state.halfSplitTopBox;
+      visPos = {
+        x: b.xRatio + visPos.x * b.wRatio,
+        y: visPos.y * b.hRatio
+      };
+    }
+    return {
+      pin,
+      score,
+      pinKey,
+      visPos,
+      status: getJumpPinStatus(pin, pinKey),
+      labelText: formatJumpBadgeText(pin, pinKey)
+    };
+  });
 
   const sig = enriched
     .map(
@@ -371,17 +391,21 @@ export function syncJumpPinHitButtonsForPane(pane, strokesArr) {
       e.stopPropagation();
       if (Date.now() - lastTriggerAt < 350) return;
       lastTriggerAt = Date.now();
+      state._suppressStageTapUntil = Date.now() + 450;
       const idx = parseInt(btn.dataset.jumpIdx, 10);
       if (enriched[idx]?.pin) {
         executeJumpPinNavigation(enriched[idx].pin, { sourceScore: enriched[idx].score });
       }
     };
 
+    btn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    btn.addEventListener('touchend', (e) => e.stopPropagation(), { passive: true });
     btn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       downPt = { x: e.clientX, y: e.clientY };
     });
     btn.addEventListener('pointerup', (e) => {
+      e.stopPropagation();
       if (e.button !== undefined && e.button !== 0) return;
       if (downPt && Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y) > 12) {
         downPt = null;
@@ -519,6 +543,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
       e.stopPropagation();
       if (Date.now() - lastReturnAt < 350) return;
       lastReturnAt = Date.now();
+      state._suppressStageTapUntil = Date.now() + 450;
       const target = jumpReturnTargetPage;
       hideJumpReturnBadge();
       if (target && typeof window.__leggioGoToPage === 'function') {
@@ -559,6 +584,7 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
     if (modalBackdrop) modalBackdrop.style.display = 'none';
     pendingJumpPlacement = null;
     refreshIosStatusBarStrip();
+    focusReaderPedalInput();
   }
 
   function populateFavoritesQuickPick(ctx) {
@@ -718,6 +744,12 @@ export function initJumpPins({ getCurrentPageContext, onPinPlaced }) {
       showToast('Jump saved — enable "↷ Jump" in bottom bar to trigger it by pedal');
     } else {
       showToast(editIndex >= 0 ? `Jump updated → Page ${targetPage}` : `Jump button placed → Page ${targetPage}`);
+    }
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && pendingJumpPlacement) {
+      closeJumpPinModal();
     }
   });
 

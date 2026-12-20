@@ -55,6 +55,7 @@ export function renderBookmarksPopoverList(ctx, bms) {
       if (ctx.isSetlist) {
         const vIdx = state.virtualPages.findIndex((vp) => vp.scoreId === ctx.score.id && vp.realPage === targetReal);
         if (vIdx >= 0) onGoToPageFn(vIdx + 1);
+        else showToast(`Page ${targetReal} is not in this setlist excerpt`);
       } else {
         onGoToPageFn(targetReal);
       }
@@ -174,6 +175,13 @@ export function initBookmarks({ onGoToPage, onHeaderRefresh }) {
     e.stopPropagation();
     editingBookmarkPage = null;
     const willOpen = popoverBookmarks.style.display !== 'block';
+    if (willOpen) {
+      const ctx = getCurrentPageContext('left');
+      if (ctx) {
+        const bms = (ctx.score.bookmarks || []).slice().sort((a, b) => a - b);
+        renderBookmarksPopoverList(ctx, bms);
+      }
+    }
     popoverBookmarks.style.display = willOpen ? 'block' : 'none';
     if (!willOpen) focusReaderPedalInput();
   });

@@ -1,6 +1,6 @@
 import { isIPadOS, isStandalonePWA, state } from '../state.js';
 import { refreshIosStatusBarStrip } from '../ui.js';
-import { tryTriggerJumpPinAtClientPoint } from '../annotations.js';
+import { resetAnnotationInteractionState, tryTriggerJumpPinAtClientPoint } from '../annotations.js';
 import { focusReaderPedalInput } from '../pedal.js';
 import { clearPageRenderCache } from './pdf-cache.js';
 
@@ -19,14 +19,25 @@ export function exitBrowserFullscreenIfActive() {
   } catch (err) {}
 }
 
+function isReaderPopoverOpen() {
+  const qj = document.getElementById('popover-quick-jump');
+  if (qj && qj.style.display === 'block') return true;
+  const bm = document.getElementById('popover-bookmarks');
+  if (bm && bm.style.display === 'block') return true;
+  return false;
+}
+
 export function setStageMode(enabled) {
   const viewReader = document.getElementById('view-reader');
   state.stageMode = enabled;
+  if (enabled && state.drawMode) {
+    resetAnnotationInteractionState({ exitDrawMode: true });
+  }
   document.body.classList.toggle('stage-mode', enabled);
   refreshIosStatusBarStrip();
 
-  const labelEl = document.getElementById('label-reader-fullscreen');
-  if (labelEl) labelEl.textContent = enabled || isBrowserFullscreen() ? 'Exit Full Screen' : 'Full Screen';
+  const fsBtn = document.getElementById('btn-reader-fullscreen');
+  if (fsBtn) fsBtn.title = enabled || isBrowserFullscreen() ? 'Exit Full Screen' : 'Stage Full Screen';
   if (onStageModeChangeFn) onStageModeChangeFn(enabled);
 
   if (viewReader.style.display !== 'none') {
@@ -116,10 +127,10 @@ export function initReaderGestures({
 
   function onBrowserFullscreenChange() {
     const active = isBrowserFullscreen();
+    const fsBtn = document.getElementById('btn-reader-fullscreen');
     if (active) {
       enteredBrowserFullscreenAt = Date.now();
-      const labelEl = document.getElementById('label-reader-fullscreen');
-      if (labelEl) labelEl.textContent = 'Exit Full Screen';
+      if (fsBtn) fsBtn.title = 'Exit Full Screen';
       if (viewReader.style.display !== 'none') {
         setTimeout(() => {
           if (onRenderCurrentPageFn) onRenderCurrentPageFn();
@@ -130,14 +141,12 @@ export function initReaderGestures({
     const livedMs = Date.now() - (enteredBrowserFullscreenAt || fullscreenAttemptTime || 0);
     if (isIPadOS && state.stageMode && fullscreenAttemptTime > 0 && livedMs < 800) {
       browserFullscreenBlocked = true;
-      const labelEl = document.getElementById('label-reader-fullscreen');
-      if (labelEl) labelEl.textContent = 'Exit Full Screen';
+      if (fsBtn) fsBtn.title = 'Exit Full Screen';
       focusReaderPedalInput();
       return;
     }
     fullscreenAttemptTime = 0;
-    const labelEl = document.getElementById('label-reader-fullscreen');
-    if (labelEl) labelEl.textContent = 'Full Screen';
+    if (fsBtn) fsBtn.title = 'Stage Full Screen';
     if (state.stageMode) setStageMode(false);
     else if (viewReader.style.display !== 'none') {
       setTimeout(() => {

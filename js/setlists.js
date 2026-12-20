@@ -2,8 +2,13 @@ import { state, escapeHtml, getActivePageRotation } from './state.js';
 import { dbPut } from './db.js';
 import { markBackupDirty, openModal, closeAllModals, openConfirmModal, showToast } from './ui.js';
 import { autoSyncDirectoryIfConnected } from './backup.js';
-import { loadPdfDocumentForScore, renderCurrentPage } from './reader.js';
-import { focusReaderPedalInput } from './pedal.js';
+import {
+  abortReaderDocumentOpen,
+  beginReaderDocumentOpen,
+  isReaderOpenTokenCurrent,
+  loadPdfDocumentForScore,
+  renderCurrentPage
+} from './reader.js';
 
 let editingSetlistId = null;
 let editingSetlistItems = [];
@@ -26,6 +31,7 @@ let zoomPreviewPage = 1;
 export function countSetlistVirtualPages(setlist) {
   let total = 0;
   for (const it of setlist.items || []) {
+    if (!state.scores.some((s) => s.id === it.scoreId)) continue;
     const from = Math.max(1, parseInt(it.fromPage, 10) || 1);
     const to = Math.max(from, parseInt(it.toPage, 10) || from);
     total += to - from + 1;
@@ -122,6 +128,11 @@ function cleanupVisualPicker() {
   }
   const zoomOverlay = document.getElementById('sl-page-zoom-overlay');
   if (zoomOverlay) zoomOverlay.style.display = 'none';
+  const zoomCanvas = document.getElementById('sl-zoom-canvas');
+  if (zoomCanvas) {
+    zoomCanvas.width = 0;
+    zoomCanvas.height = 0;
+  }
 }
 
 function hideVisualPicker() {
@@ -133,7 +144,13 @@ function hideVisualPicker() {
   const grid = document.getElementById('sl-thumb-grid');
   const bmBar = document.getElementById('sl-bookmarks-bar');
   if (wrap) wrap.style.display = 'none';
-  if (grid) grid.innerHTML = '';
+  if (grid) {
+    grid.querySelectorAll('canvas').forEach((cv) => {
+      cv.width = 0;
+      cv.height = 0;
+    });
+    grid.innerHTML = '';
+  }
   if (bmBar) {
     bmBar.innerHTML = '';
     bmBar.style.display = 'none';
@@ -411,6 +428,10 @@ async function loadVisualPickerForScore(
         </div>
       `);
     }
+    grid.querySelectorAll('canvas').forEach((cv) => {
+      cv.width = 0;
+      cv.height = 0;
+    });
     grid.innerHTML = cardsHtml.join('');
 
     grid.querySelectorAll('[data-picker-page]').forEach((card) => {
@@ -503,7 +524,7 @@ function confirmAndDeleteSetlist(sl) {
     if (state.activeSetlist && state.activeSetlist.id === sl.id) state.activeSetlist = null;
     if (state.activeFilter === `setlist:${sl.id}`) state.activeFilter = 'setlists';
     resetItemEditorMode();
-    cleanupVisualPicker();
+    hideVisualPicker();
     closeAllModals();
     markBackupDirty(true);
     await autoSyncDirectoryIfConnected();
@@ -674,7 +695,7 @@ async function saveEditedSetlist(andPlay) {
   };
 
   await dbPut('setlists', slObj);
-  cleanupVisualPicker();
+  hideVisualPicker();
   markBackupDirty(true);
   await autoSyncDirectoryIfConnected();
   closeAllModals();
@@ -757,16 +778,18 @@ export function renderSetlistDetailView(container, sl) {
     .map((it, idx) => {
       const sc = state.scores.find((s) => s.id === it.scoreId);
       const startVirtual = virtualCounter;
-      const count = Math.max(1, (it.toPage || it.fromPage) - it.fromPage + 1);
-      virtualCounter += count;
+      const fromP = Math.max(1, parseInt(it.fromPage, 10) || 1);
+      const toP = Math.max(fromP, parseInt(it.toPage, 10) || fromP);
+      const count = toP - fromP + 1;
+      if (sc) virtualCounter += count;
       return `<div class="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 mono-surface">
       <div class="min-w-0 flex-1">
         <div class="text-sm font-bold truncate">${idx + 1}. ${escapeHtml(it.pieceTitle || (sc ? sc.title : 'Piece'))}</div>
         <div class="text-xs mt-0.5" style="color: var(--text-muted)">${escapeHtml(sc ? sc.title : 'Missing PDF')} &bull; ${
-        it.fromPage === it.toPage ? `Page ${it.fromPage}` : `Pages ${it.fromPage}–${it.toPage}`
+        fromP === toP ? `Page ${fromP}` : `Pages ${fromP}–${toP}`
       }</div>
       </div>
-      <button type="button" data-play-sl-at="${startVirtual}" class="mono-btn-solid px-3.5 py-2 rounded-lg text-xs font-semibold">Start here</button>
+      <button type="button" ${sc ? `data-play-sl-at="${startVirtual}"` : 'disabled'} class="mono-btn-solid px-3.5 py-2 rounded-lg text-xs font-semibold">${sc ? 'Start here' : 'Missing PDF'}</button>
     </div>`;
     })
     .join('');
@@ -791,26 +814,41 @@ export function renderSetlistDetailView(container, sl) {
 export async function openSetlistInReader(setlistId, startVirtualPage) {
   const sl = state.setlists.find((s) => s.id === setlistId);
   if (!sl) return;
-  const vPages = await buildSetlistVirtualPages(sl);
-  if (!vPages.length) {
-    showToast('This setlist contains no valid pages');
-    return;
+
+  const openToken = beginReaderDocumentOpen(sl.name || '');
+
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (!isReaderOpenTokenCurrent(openToken)) return;
+
+  try {
+    const vPages = await buildSetlistVirtualPages(sl);
+    if (!isReaderOpenTokenCurrent(openToken)) return;
+    if (!vPages.length) {
+      abortReaderDocumentOpen(openToken, 'This setlist contains no valid pages');
+      return;
+    }
+
+    state.activeSetlist = sl;
+    state.virtualPages = vPages;
+    state.currentScore = null;
+    state.setlistCoverOffset = false;
+    state.totalPages = vPages.length;
+    state.pageNum = Math.min(Math.max(1, startVirtualPage || 1), vPages.length);
+    state.halfPageOffset = false;
+    state.strokes = [];
+    state.strokesRight = [];
+    state.strokesNextHalf = [];
+    state.hideAnnotations = false;
+    state.zoomMode = 'fit-page';
+    state.zoomRatio = 1.0;
+    state.customScale = 1.0;
+    state.lastRenderedPageKey = null;
+
+    await renderCurrentPage();
+  } catch (err) {
+    console.error('Error opening setlist:', err);
+    abortReaderDocumentOpen(openToken, 'Unable to open this setlist');
   }
-
-  state.activeSetlist = sl;
-  state.virtualPages = vPages;
-  state.currentScore = null;
-  state.setlistCoverOffset = false;
-  state.totalPages = vPages.length;
-  state.pageNum = Math.min(Math.max(1, startVirtualPage || 1), vPages.length);
-  state.zoomMode = 'fit-page';
-  state.customScale = 1.0;
-  state.lastRenderedPageKey = null;
-
-  document.getElementById('view-library').style.display = 'none';
-  document.getElementById('view-reader').style.display = 'flex';
-  focusReaderPedalInput();
-  await renderCurrentPage();
 }
 
 export function initSetlists({ refreshLibraryData, renderLibraryUI, setMobileSidebarOpen }) {
@@ -947,4 +985,33 @@ export function initSetlists({ refreshLibraryData, renderLibraryUI, setMobileSid
 
   document.getElementById('btn-sl-save-only').addEventListener('click', () => saveEditedSetlist(false));
   document.getElementById('btn-sl-save-and-play').addEventListener('click', () => saveEditedSetlist(true));
+  const modalSetlistEditor = document.getElementById('modal-setlist-editor');
+  document.getElementById('modal-backdrop')?.addEventListener('click', () => {
+    hideVisualPicker();
+    resetItemEditorMode();
+  });
+  modalSetlistEditor?.querySelectorAll('.close-modals').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      hideVisualPicker();
+      resetItemEditorMode();
+    });
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const zoomOverlay = document.getElementById('sl-page-zoom-overlay');
+    if (zoomOverlay && zoomOverlay.style.display === 'flex') {
+      zoomOverlay.style.display = 'none';
+      const zoomCanvas = document.getElementById('sl-zoom-canvas');
+      if (zoomCanvas) {
+        zoomCanvas.width = 0;
+        zoomCanvas.height = 0;
+      }
+      return;
+    }
+    if (modalSetlistEditor && modalSetlistEditor.style.display === 'flex') {
+      hideVisualPicker();
+      resetItemEditorMode();
+      closeAllModals();
+    }
+  });
 }

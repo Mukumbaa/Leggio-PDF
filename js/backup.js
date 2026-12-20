@@ -27,6 +27,8 @@ let cloudPushTimer = null;
 let cloudSyncInFlight = false;
 let localEditSeq = 0;
 let pendingSyncRequest = null;
+let activeSyncPromise = null;
+let syncFollowUpTimer = null;
 
 function getGistConfig() {
   return {
@@ -190,10 +192,39 @@ function normalizeScoreMetaForCompare(meta) {
   });
 }
 
+function hasScoreUserMetadata(meta) {
+  if (!meta) return false;
+  return !!(
+    meta.customTitle ||
+    meta.folderName ||
+    meta.folderId ||
+    (meta.lastPage || 1) > 1 ||
+    (Array.isArray(meta.bookmarks) && meta.bookmarks.length > 0) ||
+    (Array.isArray(meta.halfPages) && meta.halfPages.length > 0) ||
+    meta.halfPageMode ||
+    meta.twoPageCoverOffset ||
+    meta.autoCrop ||
+    meta.cropActive ||
+    (meta.bookmarkLabels && Object.keys(meta.bookmarkLabels).length > 0) ||
+    (meta.halfPageSplits && Object.keys(meta.halfPageSplits).length > 0) ||
+    (meta.pageRotations && Object.keys(meta.pageRotations).length > 0) ||
+    (meta.manualCrops && Object.keys(meta.manualCrops).length > 0)
+  );
+}
+
 function mergeScoreMeta(localMeta, remoteMeta, preferLocal) {
   const localTs = Number(localMeta.updatedAt) || 0;
   const remoteTs = Number(remoteMeta.updatedAt) || 0;
-  const localWins = localTs !== remoteTs ? localTs > remoteTs : preferLocal;
+  let localWins = localTs !== remoteTs ? localTs > remoteTs : preferLocal;
+  if (
+    localTs === 0 &&
+    remoteTs === 0 &&
+    localWins &&
+    !hasScoreUserMetadata(localMeta) &&
+    hasScoreUserMetadata(remoteMeta)
+  ) {
+    localWins = false;
+  }
   const winner = localWins ? localMeta : remoteMeta;
   const loser = localWins ? remoteMeta : localMeta;
 
@@ -511,6 +542,10 @@ export async function syncWithCloudGist({ silent = true, force = false, mode = '
   }
 
   cloudSyncInFlight = true;
+  let resolveActiveSync = null;
+  activeSyncPromise = new Promise((r) => {
+    resolveActiveSync = r;
+  });
   const seqAtStart = localEditSeq;
   const dirtyAtStart = isCloudDirty();
   const hadExplicitGistId = !!gistId;
@@ -701,10 +736,14 @@ export async function syncWithCloudGist({ silent = true, force = false, mode = '
     if (pendingSyncRequest && navigator.onLine) {
       const next = pendingSyncRequest;
       pendingSyncRequest = null;
-      setTimeout(() => {
+      clearTimeout(syncFollowUpTimer);
+      syncFollowUpTimer = setTimeout(() => {
+        syncFollowUpTimer = null;
         syncWithCloudGist(next);
       }, 150);
     }
+    if (resolveActiveSync) resolveActiveSync();
+    activeSyncPromise = null;
   }
 }
 
@@ -749,12 +788,30 @@ function scheduleCloudGistPush(delayMs = LIBRARY_PUSH_MS) {
   armCloudPushTimer(delayMs);
 }
 
+export function isCloudSyncBusy() {
+  return !!(cloudSyncInFlight || pendingSyncRequest || syncFollowUpTimer);
+}
+
+export async function waitForCloudSyncIdle(timeoutMs = 2500) {
+  const deadline = Date.now() + timeoutMs;
+  while (isCloudSyncBusy() && Date.now() < deadline) {
+    if (activeSyncPromise) {
+      await Promise.race([
+        activeSyncPromise.catch(() => {}),
+        new Promise((r) => setTimeout(r, Math.max(40, deadline - Date.now())))
+      ]);
+    } else {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+  }
+}
+
 export function flushCloudSyncIfDirty() {
   const { token } = getGistConfig();
-  if (!token || !navigator.onLine || !isCloudDirty()) return;
+  if (!token || !navigator.onLine || !isCloudDirty()) return Promise.resolve(false);
   clearTimeout(cloudPushTimer);
   cloudPushTimer = null;
-  syncWithCloudGist({ silent: true, force: true, mode: 'push' });
+  return syncWithCloudGist({ silent: true, force: true, mode: 'push' });
 }
 
 export async function computePdfFingerprint(arrayBuffer) {
@@ -940,7 +997,16 @@ export async function applyLightweightDbPayload(payload, onProgress, options = {
 
     const localTs = Number(localScore.updatedAt) || 0;
     const incomingTs = Number(meta.updatedAt) || 0;
-    const applyIncomingFields = forceOverwrite || (incomingTs !== localTs ? incomingTs > localTs : !preferLocal);
+    let applyIncomingFields = forceOverwrite || (incomingTs !== localTs ? incomingTs > localTs : !preferLocal);
+    if (
+      !applyIncomingFields &&
+      localTs === 0 &&
+      incomingTs === 0 &&
+      !hasScoreUserMetadata(localScore) &&
+      hasScoreUserMetadata(meta)
+    ) {
+      applyIncomingFields = true;
+    }
 
     if (meta.contentHash && !localScore.contentHash) {
       localScore.contentHash = meta.contentHash;
@@ -1271,6 +1337,8 @@ export function initBackup({ refreshLibraryData, ensureFolderByName }) {
 
   document.getElementById('btn-gist-disconnect')?.addEventListener('click', () => {
     clearTimeout(cloudPushTimer);
+    clearTimeout(syncFollowUpTimer);
+    syncFollowUpTimer = null;
     pendingSyncRequest = null;
     localStorage.removeItem(GIST_TOKEN_KEY);
     localStorage.removeItem(GIST_ID_KEY);

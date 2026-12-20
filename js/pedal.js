@@ -58,6 +58,22 @@ function triggerPedalAction(action) {
   else if (action === 'prev' && prevPageFn) prevPageFn(true);
 }
 
+function isReaderOverlayOpen() {
+  const backdrop = document.getElementById('modal-backdrop');
+  if (backdrop && backdrop.style.display === 'block') return true;
+  const exportZoom = document.getElementById('export-page-zoom-overlay');
+  if (exportZoom && exportZoom.style.display === 'flex') return true;
+  const cropModal = document.getElementById('crop-editor-modal');
+  if (cropModal && cropModal.style.display === 'flex') return true;
+  const importOverlay = document.getElementById('import-progress-overlay');
+  if (importOverlay && importOverlay.style.display === 'flex') return true;
+  const qjPop = document.getElementById('popover-quick-jump');
+  if (qjPop && qjPop.style.display === 'block') return true;
+  const bmPop = document.getElementById('popover-bookmarks');
+  if (bmPop && bmPop.style.display === 'block') return true;
+  return false;
+}
+
 export function initPedal({ nextPage, prevPage, setStageMode }) {
   nextPageFn = nextPage;
   prevPageFn = prevPage;
@@ -69,7 +85,7 @@ export function initPedal({ nextPage, prevPage, setStageMode }) {
 
   if (readerPedalInput) {
     readerPedalInput.addEventListener('beforeinput', (e) => {
-      if (viewReader.style.display === 'none') return;
+      if (viewReader.style.display === 'none' || isReaderOverlayOpen()) return;
       if (e.inputType === 'insertLineBreak' || e.data === ' ') {
         e.preventDefault();
         triggerPedalAction('next');
@@ -78,7 +94,7 @@ export function initPedal({ nextPage, prevPage, setStageMode }) {
     readerPedalInput.addEventListener('input', () => {
       const val = readerPedalInput.value;
       readerPedalInput.value = '';
-      if (!val || viewReader.style.display === 'none') return;
+      if (!val || viewReader.style.display === 'none' || isReaderOverlayOpen()) return;
       const lower = val.trim().toLowerCase();
       if (lower === 'e') triggerPedalAction('next');
       else if (lower === 'q') triggerPedalAction('prev');
@@ -147,19 +163,40 @@ export function initPedal({ nextPage, prevPage, setStageMode }) {
   }, { passive: true });
 
   const activePedalKeys = new Set();
-  window.addEventListener('blur', () => activePedalKeys.clear());
+  const suppressedPedalKeys = new Set();
+  window.addEventListener('blur', () => {
+    activePedalKeys.clear();
+    suppressedPedalKeys.clear();
+  });
 
   function handlePedalKeyEvent(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const isTrapInput = e.target && (e.target.id === 'pedal-focus-trap' || e.target.id === 'reader-pedal-input');
     const tag = (e.target && e.target.tagName) || '';
-    if ((tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') && !isTrapInput) return;
-
     const sig = `${e.key || ''}|${e.code || ''}|${e.keyCode || 0}`;
+
+    const modalPedal = document.getElementById('modal-pedal');
+    const isPedalTesterOpen = !!(modalPedal && modalPedal.style.display === 'block');
+
+    if (
+      !isPedalTesterOpen &&
+      (((tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') && !isTrapInput) ||
+        isReaderOverlayOpen())
+    ) {
+      if (e.type === 'keydown') suppressedPedalKeys.add(sig);
+      else if (e.type === 'keyup') suppressedPedalKeys.delete(sig);
+      return;
+    }
+
     if (e.type === 'keydown') {
+      suppressedPedalKeys.delete(sig);
       if (e.repeat || activePedalKeys.has(sig)) return;
       activePedalKeys.add(sig);
     } else if (e.type === 'keyup') {
+      if (suppressedPedalKeys.has(sig)) {
+        suppressedPedalKeys.delete(sig);
+        return;
+      }
       if (activePedalKeys.has(sig)) {
         activePedalKeys.delete(sig);
         return;
@@ -167,8 +204,7 @@ export function initPedal({ nextPage, prevPage, setStageMode }) {
     }
 
     const action = classifyPedalEvent(e);
-    const modalPedal = document.getElementById('modal-pedal');
-    if (modalPedal && modalPedal.style.display === 'block') {
+    if (isPedalTesterOpen) {
       e.preventDefault();
       e.stopPropagation();
       if (isTrapInput) e.target.value = '';
@@ -181,8 +217,6 @@ export function initPedal({ nextPage, prevPage, setStageMode }) {
       return;
     }
 
-    const cropModal = document.getElementById('crop-editor-modal');
-    if (cropModal && cropModal.style.display === 'flex') return;
     if (viewReader.style.display === 'none') return;
     if (e.key === 'Escape' || e.key === 'UIKeyInputEscape') {
       if (state.stageMode && setStageModeFn) setStageModeFn(false);

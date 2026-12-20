@@ -1,6 +1,6 @@
 import { initDB } from './db.js';
 import { applyTheme, showToast, initUI } from './ui.js';
-import { initBackup, syncCloudGistOnStartup } from './backup.js';
+import { initBackup, isCloudSyncBusy, syncCloudGistOnStartup, waitForCloudSyncIdle } from './backup.js';
 import { syncDrawCanvasTouchPolicy, initAnnotations } from './annotations.js';
 import { focusReaderPedalInput, initPedal } from './pedal.js';
 import { getCurrentPageContext, nextPage, prevPage, setStageMode, initReader } from './reader.js';
@@ -20,10 +20,13 @@ function isUiBusyForReload() {
   const readerEl = document.getElementById('view-reader');
   const overlayEl = document.getElementById('import-progress-overlay');
   const cropEl = document.getElementById('crop-editor-modal');
+  const modalBackdrop = document.getElementById('modal-backdrop');
   return {
     inReader: !!(readerEl && readerEl.style.display !== 'none'),
     isImporting: !!(overlayEl && overlayEl.style.display !== 'none'),
-    inCrop: !!(cropEl && cropEl.style.display === 'flex')
+    inCrop: !!(cropEl && cropEl.style.display === 'flex'),
+    inModal: !!(modalBackdrop && modalBackdrop.style.display === 'block'),
+    isSyncing: isCloudSyncBusy()
   };
 }
 
@@ -49,13 +52,13 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   };
 
   const handleUpdateReady = () => {
-    const { inReader, isImporting, inCrop } = isUiBusyForReload();
+    const { inReader, isImporting, inCrop, inModal, isSyncing } = isUiBusyForReload();
     if (inReader) {
       pendingSwReload = true;
       notifySwReady('Update ready — will apply when returning to Library');
       return;
     }
-    if (isImporting || inCrop) {
+    if (isImporting || inCrop || inModal || isSyncing) {
       setTimeout(handleUpdateReady, 1500);
       return;
     }
@@ -109,10 +112,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   initSetlists({ refreshLibraryData, renderLibraryUI, setMobileSidebarOpen });
   initLibrary();
 
-  document.getElementById('btn-back-library')?.addEventListener('click', () => {
-    if (pendingSwReload) {
-      triggerReloadForUpdate(250);
+  document.getElementById('btn-back-library')?.addEventListener('click', async () => {
+    if (!pendingSwReload) return;
+    await waitForCloudSyncIdle(2500);
+    const busy = isUiBusyForReload();
+    if (!pendingSwReload || busy.inReader) return;
+    if (busy.isImporting || busy.inCrop || busy.inModal || busy.isSyncing) {
+      setTimeout(handleUpdateReady, 1500);
+      return;
     }
+    triggerReloadForUpdate(250);
   });
 
   try {

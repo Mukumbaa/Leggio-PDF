@@ -46,6 +46,7 @@ export {
 
 let isStylusActive = false;
 let activeResizeHandle = null;
+let eraserDirty = false;
 let lastHiddenToastAt = 0;
 
 function notifyAnnotationsHidden() {
@@ -68,11 +69,55 @@ export function syncHideAnnotationsButtonUI() {
   if (lbl) lbl.textContent = hidden ? 'Notes Hidden' : 'Hide Notes';
 }
 
+export function resetAnnotationInteractionState({ exitDrawMode = true } = {}) {
+  const hadSelection = state.selectedIndex >= 0;
+  state.isDrawing = false;
+  state.isDraggingSelection = false;
+  state.currentStroke = null;
+  state.selectedIndex = -1;
+  state.dragLastNorm = null;
+  state.dragMoved = false;
+  state.activePane = 'left';
+  activeResizeHandle = null;
+  isStylusActive = false;
+  hideSelectionFloatingBar();
+
+  if (exitDrawMode && state.drawMode) {
+    state.drawMode = false;
+    const annotationPalette = document.getElementById('annotation-palette');
+    const btnReaderDraw = document.getElementById('btn-reader-draw');
+    if (annotationPalette) annotationPalette.style.display = 'none';
+    if (btnReaderDraw) {
+      btnReaderDraw.classList.remove('mono-btn-solid');
+      btnReaderDraw.classList.add('mono-btn');
+    }
+  }
+  syncDrawCanvasTouchPolicy();
+  if (hadSelection && document.getElementById('view-reader')?.style.display !== 'none') {
+    redrawAnnotations();
+  }
+}
+
 export function initAnnotations({ getCurrentPageContext }) {
   setPageContextProvider(getCurrentPageContext);
   function getCropForPane(pane) {
     const ctx = getCurrentPageContext ? getCurrentPageContext(pane) : null;
     return ctx?.score ? getActiveCropForPage(ctx.score, ctx.realPage) : FULL_PAGE_CROP;
+  }
+  function mapRawPointForPane(rawPt, pane) {
+    if (pane === 'next-half' && isHalfSplitActive() && state.halfSplitTopBox && !state.halfSplitTopBox.isDefault) {
+      const b = state.halfSplitTopBox;
+      return {
+        x: Math.min(1, Math.max(0, (rawPt.x - b.xRatio) / b.wRatio)),
+        y: Math.min(1, Math.max(0, rawPt.y / b.hRatio))
+      };
+    }
+    return rawPt;
+  }
+  function getPinKeyForItem(pane, item) {
+    if (!item || item.type !== 'jump') return null;
+    const ctxPage = getCurrentPageContext ? getCurrentPageContext(pane) : null;
+    return ctxPage?.score ? getJumpPinKey(ctxPage.score.id, ctxPage.realPage, item) : null;
   }
   state.activePane = state.activePane || 'left';
   state.strokesRight = state.strokesRight || [];
@@ -199,9 +244,9 @@ export function initAnnotations({ getCurrentPageContext }) {
       }
       e.preventDefault();
 
-      const rawPt = getNormalizedPoint(e, canvasEl);
+      const rawPt = getNormalizedPoint(e, canvasEl); 
       const pane = resolveEffectivePane(basePane, rawPt);
-      const pt = toStoredCropPoint(rawPt, getCropForPane(pane));
+      const pt = toStoredCropPoint(mapRawPointForPane(rawPt, pane), getCropForPane(pane));
 
       if (state.activePane !== pane) {
         state.selectedIndex = -1;
@@ -283,14 +328,14 @@ export function initAnnotations({ getCurrentPageContext }) {
       }
 
       if (state.tool === 'eraser') {
-        canvasEl.setPointerCapture(e.pointerId);
         const ctxPage = getCurrentPageContext ? getCurrentPageContext(pane) : null;
         const hit = hitTestStroke(pt, strokesArr, ctxPage?.score?.id, ctxPage?.realPage);
+        eraserDirty = hit >= 0;
         if (hit >= 0) {
+          eraserDirty = true;
           strokesArr.splice(hit, 1);
           setRedoForPane(pane, []);
           redrawAnnotations();
-          saveCurrentPageAnnotations(pane);
         }
         state.isDrawing = true;
         return;
@@ -374,7 +419,7 @@ export function initAnnotations({ getCurrentPageContext }) {
             const minLen = getBarreMinLength(item);
             item.length = Math.max(0.03, Math.min(0.99 - item.x, Math.max(minLen, pt.x - item.x)));
           }
-          showSelectionFloatingBar(getItemBounds(item), item, pane);
+          showSelectionFloatingBar(getPinKeyForItem(pane, item), item, pane);
           redrawAnnotations();
           return;
         }
@@ -402,7 +447,7 @@ export function initAnnotations({ getCurrentPageContext }) {
             p.y = Math.min(0.99, Math.max(0.01, p.y + dy));
           }
         }
-        if (!state.activeStamp) showSelectionFloatingBar(getItemBounds(item), item, pane);
+        if (!state.activeStamp) showSelectionFloatingBar(getPinKeyForItem(pane, item), item, pane);
         redrawAnnotations();
         return;
       }
@@ -458,11 +503,15 @@ export function initAnnotations({ getCurrentPageContext }) {
       }
       if (state.isDrawing) {
         state.isDrawing = false;
+        const shouldSave = state.tool !== 'eraser' || eraserDirty;
+        eraserDirty = false;
         if (state.currentStroke && state.currentStroke.startPt) {
           delete state.currentStroke.startPt;
         }
         state.currentStroke = null;
-        await saveCurrentPageAnnotations(pane);
+        if (shouldSave) {
+          await saveCurrentPageAnnotations(pane);
+        }
       }
     }
     canvasEl.addEventListener('pointerup', finishPointerAction);
@@ -544,7 +593,7 @@ export function initAnnotations({ getCurrentPageContext }) {
     if (state.selectedIndex < 0 || !strokesArr[state.selectedIndex]) return;
     const item = strokesArr[state.selectedIndex];
     item.color = color;
-    showSelectionFloatingBar(getItemBounds(item), item, pane);
+    showSelectionFloatingBar(getItemBounds(item, getPinKeyForItem(pane, item)), item, pane);
     redrawAnnotations();
     await saveCurrentPageAnnotations(pane);
   }
@@ -586,7 +635,7 @@ export function initAnnotations({ getCurrentPageContext }) {
     if (item.type === 'barre' && item.hasLine) {
       item.length = Math.min(0.99 - item.x, Math.max(getBarreMinLength(item), item.length || 0.12));
     }
-    showSelectionFloatingBar(getItemBounds(item), item, pane);
+    showSelectionFloatingBar(getItemBounds(item, getPinKeyForItem(pane, item)), item, pane);
     redrawAnnotations();
     await saveCurrentPageAnnotations(pane);
   }
@@ -627,7 +676,7 @@ export function initAnnotations({ getCurrentPageContext }) {
       return;
     }
 
-    showSelectionFloatingBar(getItemBounds(item), item, pane);
+    showSelectionFloatingBar(getItemBounds(item, getPinKeyForItem(pane, item)), item, pane);
     redrawAnnotations();
     await saveCurrentPageAnnotations(pane);
   }
@@ -642,7 +691,7 @@ export function initAnnotations({ getCurrentPageContext }) {
     ensureHairpinMetrics(item);
     item.spread = Math.min(0.045, Math.max(0.003, item.spread + delta));
     updateHairpinPoints(item);
-    showSelectionFloatingBar(getItemBounds(item), item, pane);
+    showSelectionFloatingBar(getItemBounds(item, getPinKeyForItem(pane, item)), item, pane);
     redrawAnnotations();
     await saveCurrentPageAnnotations(pane);
   }
@@ -679,7 +728,7 @@ export function initAnnotations({ getCurrentPageContext }) {
     }
     strokesArr.push(copy);
     state.selectedIndex = strokesArr.length - 1;
-    showSelectionFloatingBar(getItemBounds(copy), copy, pane);
+    showSelectionFloatingBar(getPinKeyForItem(pane, copy), copy, pane);
     redrawAnnotations();
     await saveCurrentPageAnnotations(pane);
   });
@@ -735,9 +784,14 @@ export function initAnnotations({ getCurrentPageContext }) {
     const pane = state.activePane || 'left';
     const strokesArr = getStrokesForPane(pane);
     if (!strokesArr.length) return;
+    const paneLabel = state.twoPageMode
+      ? (pane === 'right' ? 'right' : 'left')
+      : pane === 'next-half'
+        ? 'top half (next)'
+        : 'current';
     openConfirmModal(
       'Clear Page Annotations',
-      `Delete all annotations and stamps on the ${state.twoPageMode ? (pane === 'right' ? 'right' : 'left') : 'current'} page?`,
+      `Delete all annotations and stamps on the ${paneLabel} page?`,
       async () => {
         setStrokesForPane(pane, []);
         setRedoForPane(pane, []);

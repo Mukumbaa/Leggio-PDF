@@ -16,14 +16,15 @@ import { autoSyncDirectoryIfConnected, flushCloudSyncIfDirty } from './backup.js
 import {
   redrawAnnotations,
   hideSelectionFloatingBar,
+  resetAnnotationInteractionState,
   syncHideAnnotationsButtonUI
 } from './annotations.js';
 import { getJumpPinKey, getJumpPinStatus, getStrokesForPane } from './annotations/geometry.js';
 import {
   executeJumpPinNavigation,
+  getJumpPinVisiblePoint,
   hideJumpReturnBadge,
   isJumpPinEligibleInNextHalfSplit,
-  resolveDestinationReaderPage,
   resolveDestinationResolution
 } from './annotations/jump-pins.js';
 import { focusReaderPedalInput, triggerPedalBadge } from './pedal.js';
@@ -247,7 +248,9 @@ function findArmedPedalJumpHint() {
     const sortedJumps = strokes
       .filter((it) => {
         if (!it || it.type !== 'jump' || !it.pedalEnabled) return false;
-        return isNextHalf ? isJumpPinEligibleInNextHalfSplit(it, ctx.score, ctx.realPage, splitRatio) : true;
+        if (isNextHalf) return isJumpPinEligibleInNextHalfSplit(it, ctx.score, ctx.realPage, splitRatio);
+        if (splitActive) return getJumpPinVisiblePoint(it, ctx.score, ctx.realPage).y >= splitRatio;
+        return true;
       })
       .slice()
       .sort((a, b) => (a.y || 0) - (b.y || 0) || (a.x || 0) - (b.x || 0));
@@ -314,32 +317,55 @@ function updateZoomControlsUI() {
   }
 }
 
-export async function openScoreInReader(scoreId, initialPage) {
-  const score = state.scores.find((s) => s.id === scoreId);
-  if (!score) return;
-
+export function beginReaderDocumentOpen(loadingTitle = '') {
   const openToken = ++readerOpenSeq;
   state.isRendering = false;
   state.pendingPage = null;
   currentSplitComposite = null;
   activeDividerDrag = null;
   state.isDraggingDivider = false;
+  lastOpenedDocumentId = null;
+  state.halfSplitTopBox = null;
 
-  clearReaderStageSurface(score.title || '');
+  clearReaderStageSurface(loadingTitle);
 
   const viewLibrary = document.getElementById('view-library');
   const viewReader = document.getElementById('view-reader');
-  viewLibrary.style.display = 'none';
-  viewReader.style.display = 'flex';
+  if (viewLibrary) viewLibrary.style.display = 'none';
+  if (viewReader) viewReader.style.display = 'flex';
   refreshIosStatusBarStrip();
   focusReaderPedalInput();
+  return openToken;
+}
+
+export function isReaderOpenTokenCurrent(openToken) {
+  return openToken === readerOpenSeq;
+}
+
+export function abortReaderDocumentOpen(openToken, errorToast = null) {
+  if (openToken !== readerOpenSeq) return;
+  state.isRendering = false;
+  state.pendingPage = null;
+  const viewLibrary = document.getElementById('view-library');
+  const viewReader = document.getElementById('view-reader');
+  if (viewReader) viewReader.style.display = 'none';
+  if (viewLibrary) viewLibrary.style.display = 'flex';
+  refreshIosStatusBarStrip();
+  if (errorToast) showToast(errorToast);
+}
+
+export async function openScoreInReader(scoreId, initialPage) {
+  const score = state.scores.find((s) => s.id === scoreId);
+  if (!score) return;
+
+  const openToken = beginReaderDocumentOpen(score.title || '');
 
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  if (openToken !== readerOpenSeq) return;
+  if (!isReaderOpenTokenCurrent(openToken)) return;
 
   try {
     const pdf = await loadPdfDocumentForScore(score);
-    if (openToken !== readerOpenSeq) return;
+    if (!isReaderOpenTokenCurrent(openToken)) return;
 
     score.lastOpenedAt = Date.now();
     dbPut('scores', score).catch(() => {});
@@ -373,12 +399,34 @@ export async function openScoreInReader(scoreId, initialPage) {
     clearPageRenderCache();
     await renderCurrentPage();
   } catch (err) {
-    if (openToken !== readerOpenSeq) return;
     console.error('Error opening PDF:', err);
-    viewReader.style.display = 'none';
-    viewLibrary.style.display = 'flex';
-    showToast('Unable to open this PDF');
+    abortReaderDocumentOpen(openToken, 'Unable to open this PDF');
   }
+}
+
+function computeHalfSplitTopBox(w, h, nw, nh, splitRatio) {
+  const splitH = Math.max(1, Math.min(h - 1, Math.floor(h * splitRatio)));
+  const splitNh = Math.max(1, Math.min(nh - 1, Math.floor(nh * splitRatio)));
+  if (nw === w && nh === h) {
+    return { dx: 0, dw: w, drawSplitH: splitH, fullDh: h, splitH, splitNh, isDefault: true };
+  }
+  const fitScale = Math.min(w / Math.max(1, nw), splitH / Math.max(1, splitNh));
+  const dw = Math.max(1, Math.min(w, Math.round(nw * fitScale)));
+  const drawSplitH = Math.max(1, Math.min(splitH, Math.round(splitNh * fitScale)));
+  const fullDh = Math.max(1, Math.round(nh * fitScale));
+  const dx = Math.floor((w - dw) / 2);
+  return {
+    dx,
+    dw,
+    drawSplitH,
+    fullDh,
+    splitH,
+    splitNh,
+    xRatio: dx / w,
+    wRatio: dw / w,
+    hRatio: fullDh / h,
+    isDefault: dx === 0 && dw === w && fullDh === h
+  };
 }
 
 async function applyRenderedPageEntryToStage(
@@ -439,15 +487,26 @@ async function applyRenderedPageEntryToStage(
     const splitRatio = getHalfPageSplitRatio(ctx.score, ctx.realPage);
     const nw = nextHalfEntry.canvas.width;
     const nh = nextHalfEntry.canvas.height;
-    const splitH = Math.max(1, Math.min(h - 1, Math.floor(h * splitRatio)));
-    const splitNh = Math.max(1, Math.min(nh - 1, Math.floor(nh * splitRatio)));
+    const topBox = computeHalfSplitTopBox(w, h, nw, nh, splitRatio);
+    state.halfSplitTopBox = topBox.isDefault ? null : topBox;
 
-    pdfCtx.drawImage(nextHalfEntry.canvas, 0, 0, nw, splitNh, 0, 0, w, splitH);
-    pdfCtx.drawImage(entry.canvas, 0, splitH, w, h - splitH, 0, splitH, w, h - splitH);
+    pdfCtx.fillStyle = '#FFFFFF';
+    pdfCtx.fillRect(0, 0, w, h);
+    pdfCtx.drawImage(
+      nextHalfEntry.canvas,
+      0, 0, nw, topBox.splitNh,
+      topBox.dx, 0, topBox.dw, topBox.drawSplitH
+    );
+    pdfCtx.drawImage(
+      entry.canvas,
+      0, topBox.splitH, w, h - topBox.splitH,
+      0, topBox.splitH, w, h - topBox.splitH
+    );
 
     state.strokesNextHalf = savedAnnNext && Array.isArray(savedAnnNext.strokes) ? savedAnnNext.strokes : [];
   } else {
     currentSplitComposite = null;
+    state.halfSplitTopBox = null;
     pdfCtx.drawImage(entry.canvas, 0, 0);
     state.strokesNextHalf = [];
   }
@@ -765,7 +824,9 @@ function tryHandlePedalJumpOnExit(fromPedal) {
     const sortedJumps = strokes
       .filter((it) => {
         if (!it || it.type !== 'jump' || !it.pedalEnabled) return false;
-        return isNextHalf ? isJumpPinEligibleInNextHalfSplit(it, ctx.score, ctx.realPage, splitRatio) : true;
+        if (isNextHalf) return isJumpPinEligibleInNextHalfSplit(it, ctx.score, ctx.realPage, splitRatio);
+        if (splitActive) return getJumpPinVisiblePoint(it, ctx.score, ctx.realPage).y >= splitRatio;
+        return true;
       })
       .slice()
       .sort((a, b) => (a.y || 0) - (b.y || 0) || (a.x || 0) - (b.x || 0));
@@ -953,10 +1014,11 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     readerOpenSeq++;
     state.isRendering = false;
     state.pendingPage = null;
+    state.halfSplitTopBox = null;
     closeQuickJumpPopover(false);
     setStageMode(false);
     exitBrowserFullscreenIfActive();
-    hideSelectionFloatingBar();
+    resetAnnotationInteractionState({ exitDrawMode: true });
     state.halfPageOffset = false;
     state.strokesNextHalf = [];
     state.hideAnnotations = false;
@@ -980,11 +1042,13 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
     readerOpenSeq++;
     state.isRendering = false;
     state.pendingPage = null;
+    state.halfSplitTopBox = null;
     closeQuickJumpPopover(false);
     const ctx = getCurrentPageContext('left');
     if (!ctx) return;
     setStageMode(false);
     exitBrowserFullscreenIfActive();
+    resetAnnotationInteractionState({ exitDrawMode: true });
     lastOpenedDocumentId = null;
     viewReader.style.display = 'none';
     viewLibrary.style.display = 'flex';
@@ -1418,11 +1482,21 @@ export function initReader({ refreshLibraryData, openSetlistEditor }) {
       const h = entry.canvas.height;
       const nw = nextHalfEntry.canvas.width;
       const nh = nextHalfEntry.canvas.height;
-      const splitH = Math.max(1, Math.min(h - 1, Math.floor(h * nextRatio)));
-      const splitNh = Math.max(1, Math.min(nh - 1, Math.floor(nh * nextRatio)));
+      const topBox = computeHalfSplitTopBox(w, h, nw, nh, nextRatio);
+      state.halfSplitTopBox = topBox.isDefault ? null : topBox;
 
-      pdfCtx.drawImage(nextHalfEntry.canvas, 0, 0, nw, splitNh, 0, 0, w, splitH);
-      pdfCtx.drawImage(entry.canvas, 0, splitH, w, h - splitH, 0, splitH, w, h - splitH);
+      pdfCtx.fillStyle = '#FFFFFF';
+      pdfCtx.fillRect(0, 0, w, h);
+      pdfCtx.drawImage(
+        nextHalfEntry.canvas,
+        0, 0, nw, topBox.splitNh,
+        topBox.dx, 0, topBox.dw, topBox.drawSplitH
+      );
+      pdfCtx.drawImage(
+        entry.canvas,
+        0, topBox.splitH, w, h - topBox.splitH,
+        0, topBox.splitH, w, h - topBox.splitH
+      );
 
       syncHalfPageDividerUI(Math.round(nextRatio * 100), nextRatio);
       redrawAnnotations();

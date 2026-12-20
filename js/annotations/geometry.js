@@ -50,7 +50,12 @@ export function toWinAnsiSafe(str) {
     .replace(/⑤/g, '(5)')
     .replace(/⑥/g, '(6)')
     .replace(/½/g, '1/2')
-    .replace(/[^\x20-\xFF]/g, '');
+    .replace(/⊕/g, '(+)')
+    .replace(/[–—]/g, '-')
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/…/g, '...')
+    .replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
 }
 
 export function isHalfSplitActive() {

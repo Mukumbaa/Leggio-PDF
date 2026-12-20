@@ -1,15 +1,15 @@
 import { state } from './state.js';
-import { dbPut, dbGetAll, dbDelete } from './db.js';
+import { dbPut, dbGetAll } from './db.js';
 import { markBackupDirty, openPromptModal, openConfirmModal, showToast } from './ui.js';
 import { applyLightweightDbPayload, autoSyncDirectoryIfConnected, computePdfFingerprint } from './backup.js';
-import { renderCurrentPage } from './reader.js';
-import { focusReaderPedalInput } from './pedal.js';
+import { openScoreInReader } from './reader.js';
+import { openSetlistInReader } from './setlists.js';
 import { deduplicateScoresInDB, ensureFolderByName, handleImportedFileList } from './library/importer.js';
 import { renderLibraryUI, setLibraryRefreshProvider, setMobileSidebarOpen } from './library/renderer.js';
 
 export { ensureFolderByName, renderLibraryUI, setMobileSidebarOpen };
 
-export async function refreshLibraryData() {
+export async function refreshLibraryData({ skipPendingDb = false } = {}) {
   state.folders = (await dbGetAll('folders'))
     .filter((f) => f && !f.deleted)
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -28,22 +28,24 @@ export async function refreshLibraryData() {
     .filter((sl) => sl && !sl.deleted)
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 
-  try {
-    const pendingStr = localStorage.getItem('leggio_pending_db');
-    if (pendingStr && state.scores.length > 0) {
-      localStorage.removeItem('leggio_pending_db');
-      const stats = await applyLightweightDbPayload(JSON.parse(pendingStr));
-      if (stats.matchedScores > 0) {
-        state.folders = (await dbGetAll('folders'))
-          .filter((f) => f && !f.deleted)
-          .sort((a, b) => a.name.localeCompare(b.name));
-        state.scores = (await dbGetAll('scores')).sort((a, b) => a.title.localeCompare(b.title));
-        state.setlists = (await dbGetAll('setlists'))
-          .filter((sl) => sl && !sl.deleted)
-          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  if (!skipPendingDb) {
+    try {
+      const pendingStr = localStorage.getItem('leggio_pending_db');
+      if (pendingStr && state.scores.length > 0) {
+        localStorage.removeItem('leggio_pending_db');
+        const stats = await applyLightweightDbPayload(JSON.parse(pendingStr));
+        if (stats.matchedScores > 0) {
+          state.folders = (await dbGetAll('folders'))
+            .filter((f) => f && !f.deleted)
+            .sort((a, b) => a.name.localeCompare(b.name));
+          state.scores = (await dbGetAll('scores')).sort((a, b) => a.title.localeCompare(b.title));
+          state.setlists = (await dbGetAll('setlists'))
+            .filter((sl) => sl && !sl.deleted)
+            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        }
       }
-    }
-  } catch (err) {}
+    } catch (err) {}
+  }
 
   renderLibraryUI();
 }
@@ -171,12 +173,28 @@ export function initLibrary() {
     });
   });
 
-  document.getElementById('btn-resume-active').addEventListener('click', () => {
-    if (state.activeSetlist || state.currentScore) {
-      viewLibrary.style.display = 'none';
-      viewReader.style.display = 'flex';
-      focusReaderPedalInput();
-      renderCurrentPage();
+  document.getElementById('btn-resume-active').addEventListener('click', async () => {
+    if (state.activeSetlist) {
+      const freshSl = state.setlists.find((s) => s.id === state.activeSetlist.id);
+      if (!freshSl) {
+        state.activeSetlist = null;
+        state.virtualPages = [];
+        renderLibraryUI();
+        showToast('Setlist no longer exists');
+        return;
+      }
+      await openSetlistInReader(freshSl.id, state.pageNum || 1);
+      return;
+    }
+    if (state.currentScore) {
+      const freshSc = state.scores.find((s) => s.id === state.currentScore.id);
+      if (!freshSc) {
+        state.currentScore = null;
+        renderLibraryUI();
+        showToast('Score no longer exists');
+        return;
+      }
+      await openScoreInReader(freshSc.id, state.pageNum || freshSc.lastPage || 1);
     }
   });
 }

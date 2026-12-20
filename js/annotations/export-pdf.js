@@ -192,9 +192,20 @@ export function initPdfExport({ getCurrentPageContext }) {
       pickerObserver = null;
     }
     if (zoomOverlay) zoomOverlay.style.display = 'none';
+    const zoomCanvas = document.getElementById('export-zoom-canvas');
+    if (zoomCanvas) {
+      zoomCanvas.width = 0;
+      zoomCanvas.height = 0;
+    }
     if (clearGrid) {
       pickerLoadedDocKey = null;
-      if (thumbGridEl) thumbGridEl.innerHTML = '';
+      if (thumbGridEl) {
+        thumbGridEl.querySelectorAll('canvas').forEach((cv) => {
+          cv.width = 0;
+          cv.height = 0;
+        });
+        thumbGridEl.innerHTML = '';
+      }
       if (quickBarEl) {
         quickBarEl.innerHTML = '';
         quickBarEl.style.display = 'none';
@@ -663,7 +674,7 @@ export function initPdfExport({ getCurrentPageContext }) {
         outDoc.embedFont(StandardFonts.TimesRomanBold),
         outDoc.embedFont(StandardFonts.HelveticaBold),
         Promise.all(uniqueAnnKeys.map((k) => dbGet('annotations', k))),
-        Promise.all(uniqueScores.map((sc) => PDFDocument.load(sc.data.slice(0))))
+        Promise.all(uniqueScores.map((sc) => PDFDocument.load(sc.data.slice(0), { ignoreEncryption: true })))
       ]);
 
       const loadedSrcDocs = new Map();
@@ -808,8 +819,22 @@ export function initPdfExport({ getCurrentPageContext }) {
             const safeTxt = toWinAnsiSafe(item.text);
             if (!safeTxt) continue;
             const textW = noteFont.widthOfTextAtSize(safeTxt, sz);
+            const padX = 5 * scale;
+            const padY = 3.5 * scale;
+            const boxW = textW + padX * 2;
+            const boxH = sz + padY * 2;
             const pos = visualNormToPdfCoords(item.x, item.y, baseBox, angle);
+            const rectW = angle === 90 || angle === 270 ? boxH : boxW;
+            const rectH = angle === 90 || angle === 270 ? boxW : boxH;
             const origin = getCenteredTextOrigin(pos, textW, sz, angle);
+            copiedPage.drawRectangle({
+              x: pos.x - rectW / 2,
+              y: pos.y - rectH / 2,
+              width: rectW,
+              height: rectH,
+              color: rgb(1, 1, 1),
+              opacity: 0.86
+            });
             copiedPage.drawText(safeTxt, {
               x: origin.x,
               y: origin.y,

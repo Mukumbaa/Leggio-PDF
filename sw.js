@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'leggio-pdf-v41';
+const CACHE_VERSION = 'leggio-pdf-v42';
 const LOCAL_CACHE = `${CACHE_VERSION}-local`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;
 
@@ -59,9 +59,21 @@ function cleanRedirectedResponse(response) {
 }
 
 function fetchWithTimeout(request, timeoutMs = 2500) {
+  const canAbort =
+    typeof AbortController !== 'undefined' &&
+    (typeof request === 'string' || request.mode !== 'navigate');
+  const controller = canAbort ? new AbortController() : null;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Network timeout')), timeoutMs);
-    fetch(request)
+    const timer = setTimeout(() => {
+      if (controller) {
+        try { controller.abort(); } catch (e) {}
+      }
+      reject(new Error('Network timeout'));
+    }, timeoutMs);
+    const fetchPromise = controller
+      ? fetch(request, { signal: controller.signal })
+      : fetch(request);
+    fetchPromise
       .then((res) => {
         clearTimeout(timer);
         resolve(res);
@@ -77,14 +89,13 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const localCache = await caches.open(LOCAL_CACHE);
-      await Promise.allSettled(
+      await Promise.all(
         LOCAL_ASSETS.map(async (url) => {
-          try {
-            const res = await fetch(url, { cache: 'reload' });
-            if (res.ok) {
-              await localCache.put(url, cleanRedirectedResponse(res));
-            }
-          } catch (err) {}
+          const res = await fetch(url, { cache: 'reload' });
+          if (!res.ok) {
+            throw new Error(`Failed to precache ${url}: ${res.status}`);
+          }
+          await localCache.put(url, cleanRedirectedResponse(res));
         })
       );
 

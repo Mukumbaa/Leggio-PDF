@@ -1,3 +1,4 @@
+import { focusReaderPedalInput } from '../pedal.js';
 import { state } from '../state.js';
 import { showToast, refreshIosStatusBarStrip } from '../ui.js';
 import { getStrokesForPane, setRedoForPane } from './geometry.js';
@@ -17,6 +18,7 @@ export function initTextNoteModal({ onTextAdded }) {
     if (modalBackdrop) modalBackdrop.style.display = 'none';
     pendingTextPlacement = null;
     refreshIosStatusBarStrip();
+    focusReaderPedalInput();
   }
 
   function openTextNoteModal(pane, pt, editIndex = -1) {

@@ -1,7 +1,7 @@
 import { state, normalizeText } from '../state.js';
 import { dbPut, dbGet, dbGetAll, dbDelete } from '../db.js';
-import { showToast, refreshIosStatusBarStrip } from '../ui.js';
-import { applyLightweightDbPayload, computePdfFingerprint } from '../backup.js';
+import { showToast, refreshIosStatusBarStrip, markBackupDirty } from '../ui.js';
+import { applyLightweightDbPayload, computePdfFingerprint, autoSyncDirectoryIfConnected } from '../backup.js';
 import { evictScoreFromPageRenderCache } from '../reader.js';
 
 const yieldToUI = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -137,6 +137,7 @@ export async function handleImportedFileList(fileList, isFolderImport, { onRefre
 
   let addedCount = 0;
   let updatedCount = 0;
+  let anyMetaChanged = false;
   const hasDb = jsonCandidates.length > 0;
   const pdfWeight = hasDb ? 75 : 90;
 
@@ -229,6 +230,7 @@ export async function handleImportedFileList(fileList, isFolderImport, { onRefre
 
           if (metaChanged) {
             existing.updatedAt = Date.now();
+            anyMetaChanged = true;
           }
           await dbPut('scores', existing);
           state.pdfCache.delete(existing.id);
@@ -246,7 +248,7 @@ export async function handleImportedFileList(fileList, isFolderImport, { onRefre
             data: arrayBuf,
             lastPage: 1,
             bookmarks: [],
-            updatedAt: Date.now()
+            updatedAt: 0
           };
           await dbPut('scores', newScore);
           state.scores.push(newScore);
@@ -308,9 +310,14 @@ export async function handleImportedFileList(fileList, isFolderImport, { onRefre
         });
 
         syncedSetlistsCount = stats.syncedSetlists || 0;
-        if (onRefreshLibrary) await onRefreshLibrary();
+        if (onRefreshLibrary) await onRefreshLibrary({ skipPendingDb: true });
         restoredFromJson = true;
       }
+    }
+
+    if (addedCount > 0 || anyMetaChanged || restoredFromJson) {
+      markBackupDirty(true);
+      await autoSyncDirectoryIfConnected();
     }
 
     updateImportProgress({
