@@ -153,8 +153,8 @@ Because Leggio PDF uses native ES Modules (`type="module"`) and a Service Worker
 
 ### Run Locally
 ```bash
-git clone https://github.com/your-username/leggio.git
-cd leggio
+git clone https://github.com/Mukumbaa/leggio.git
+cd Leggio-PDF
 
 # Using Python
 python3 -m http.server 8080
