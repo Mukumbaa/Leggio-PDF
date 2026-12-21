@@ -177,6 +177,9 @@ function normalizeScoreMetaForCompare(meta) {
     fileName: meta.fileName || '',
     relativePath: meta.relativePath || '',
     folderName: meta.folderName || null,
+    tags: Array.isArray(meta.tags)
+    ? [...new Set(meta.tags.map((t) => String(t || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+    : [],
     lastPage: meta.lastPage || 1,
     bookmarks: Array.isArray(meta.bookmarks) ? [...new Set(meta.bookmarks)].sort((a, b) => a - b) : [],
     halfPages: Array.isArray(meta.halfPages) ? [...new Set(meta.halfPages)].sort((a, b) => a - b) : [],
@@ -198,6 +201,7 @@ function hasScoreUserMetadata(meta) {
     meta.customTitle ||
     meta.folderName ||
     meta.folderId ||
+    (Array.isArray(meta.tags) && meta.tags.length > 0) ||
     (meta.lastPage || 1) > 1 ||
     (Array.isArray(meta.bookmarks) && meta.bookmarks.length > 0) ||
     (Array.isArray(meta.halfPages) && meta.halfPages.length > 0) ||
@@ -252,6 +256,9 @@ function mergeScoreMeta(localMeta, remoteMeta, preferLocal) {
   const winnerHalfPages = Array.isArray(winner.halfPages)
     ? [...new Set(winner.halfPages)].sort((a, b) => a - b)
     : [];
+  const winnerTags = Array.isArray(winner.tags)
+    ? Array.from(new Set(winner.tags.map((t) => String(t || '').trim()).filter(Boolean)))
+    : [];
 
   const merged = {
     id: localMeta.id,
@@ -263,6 +270,7 @@ function mergeScoreMeta(localMeta, remoteMeta, preferLocal) {
     folderName: winner.folderName !== undefined ? (winner.folderName || null) : (loser.folderName || null),
     lastPage: winner.lastPage || loser.lastPage || 1,
     bookmarks: winnerBookmarks,
+    tags: winnerTags,
     halfPages: winnerHalfPages,
     halfPageMode: winner.halfPageMode !== undefined ? !!winner.halfPageMode : !!loser.halfPageMode,
     twoPageCoverOffset:
@@ -891,6 +899,7 @@ export async function buildLightweightDbObject() {
       folderName: (state.folders.find((f) => f.id === s.folderId) || {}).name || null,
       lastPage: s.lastPage || 1,
       bookmarks: s.bookmarks || [],
+      tags: Array.isArray(s.tags) ? s.tags : [],
       halfPages: Array.isArray(s.halfPages) ? s.halfPages : [],
       halfPageMode: !!s.halfPageMode,
       twoPageCoverOffset: !!s.twoPageCoverOffset,
@@ -1021,6 +1030,20 @@ export async function applyLightweightDbPayload(payload, onProgress, options = {
         localScore.folderId = await ensureFolderByNameFn(meta.folderName);
       } else if (meta.folderName === null) {
         localScore.folderId = null;
+      }
+      if (Array.isArray(meta.tags)) {
+        const seenTags = new Set();
+        const cleanTags = [];
+        for (const rawTag of meta.tags) {
+          const t = String(rawTag || '').trim();
+          const norm = normalizeText(t);
+          if (t && !seenTags.has(norm)) {
+            seenTags.add(norm);
+            cleanTags.push(t);
+          }
+        }
+        if (cleanTags.length) localScore.tags = cleanTags;
+        else delete localScore.tags;
       }
       if (Array.isArray(meta.bookmarks)) {
         localScore.bookmarks = [...new Set(meta.bookmarks)].sort((a, b) => a - b);

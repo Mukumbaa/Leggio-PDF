@@ -94,6 +94,8 @@ export async function deduplicateScoresInDB(scoresList) {
         else delete keep.manualCrops;
         if (sc.bookmarkLabels) keep.bookmarkLabels = sc.bookmarkLabels;
         else delete keep.bookmarkLabels;
+        if (Array.isArray(sc.tags) && sc.tags.length) keep.tags = sc.tags;
+        else delete keep.tags;
         if (sc.autoCrop !== undefined) keep.autoCrop = !!sc.autoCrop;
         if (sc.cropActive !== undefined) keep.cropActive = !!sc.cropActive;
         keep.updatedAt = sc.updatedAt;
@@ -177,8 +179,7 @@ export async function handleImportedFileList(fileList, isFolderImport, { onRefre
           else if (parts.length === 2) folderId = await ensureFolderByName(parts[0]);
         } else if (
           state.activeFilter &&
-          !['all', 'recent', 'favorites', 'uncategorized', 'setlists'].includes(state.activeFilter) &&
-          !state.activeFilter.startsWith('setlist:')
+          state.folders.some((f) => f.id === state.activeFilter)
         ) {
           folderId = state.activeFilter;
         }

@@ -60,6 +60,7 @@ export function closeAllModals(restoreFocus = true) {
 
   [
     'modal-prompt',
+    'modal-tags',
     'modal-confirm',
     'modal-pedal',
     'modal-backup',

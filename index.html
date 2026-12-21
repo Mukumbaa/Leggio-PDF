@@ -132,6 +132,10 @@
             </div>
             <div id="custom-folders-list" class="space-y-1"></div>
           </div>
+          <div id="sidebar-tags-section" style="display: none; border-color: var(--border-line)" class="pt-3 border-t">
+            <div class="text-[11px] font-bold uppercase tracking-wider mb-2 px-2" style="color: var(--text-muted)">Tags</div>
+            <div id="custom-tags-list" class="space-y-1"></div>
+          </div>
         </div>
 
         <div class="pt-4 mt-4 space-y-2">
@@ -438,6 +442,36 @@
     <div class="flex justify-end gap-2 mt-5">
       <button type="button" class="close-modals mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Cancel</button>
       <button type="button" id="btn-prompt-confirm" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Confirm</button>
+    </div>
+  </div>
+
+  <div id="modal-tags" style="display: none;" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-md rounded-2xl border p-5 shadow-2xl mono-surface space-y-3.5 max-h-[85dvh] overflow-y-auto">
+    <div class="flex items-start justify-between gap-2">
+      <div class="min-w-0">
+        <h3 class="text-base font-bold">Score Tags</h3>
+        <p id="tags-modal-score-title" class="text-xs mt-0.5 truncate" style="color: var(--text-muted)">Score Title</p>
+      </div>
+      <button type="button" class="close-modals mono-btn px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0">Close</button>
+    </div>
+
+    <div class="space-y-1.5">
+      <div class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Assigned Tags</div>
+      <div id="tags-modal-assigned" class="flex flex-wrap gap-1.5 min-h-[28px]"></div>
+    </div>
+
+    <form id="tags-modal-form" class="flex items-center gap-2">
+      <input type="text" id="tags-modal-input" placeholder="Add tag (e.g. Baroque, Drop D, Concert)..." autocomplete="off" class="flex-1 min-w-0 px-3 py-2 rounded-lg text-sm border focus:outline-none" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);" />
+      <button type="submit" class="mono-btn-solid px-3.5 py-2 rounded-lg text-xs font-semibold shrink-0">Add</button>
+    </form>
+
+    <div id="tags-modal-suggestions-wrap" style="display: none; border-color: var(--border-line);" class="pt-2.5 border-t space-y-1.5">
+      <div class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted)">Existing Library Tags</div>
+      <div id="tags-modal-suggestions" class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto"></div>
+    </div>
+
+    <div class="flex justify-end gap-2 pt-2 border-t" style="border-color: var(--border-line)">
+      <button type="button" class="close-modals mono-btn px-4 py-2 rounded-lg text-xs font-semibold">Cancel</button>
+      <button type="button" id="btn-tags-save" class="mono-btn-solid px-4 py-2 rounded-lg text-xs font-semibold">Save</button>
     </div>
   </div>
 

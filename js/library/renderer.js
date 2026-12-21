@@ -1,6 +1,6 @@
-import { state, normalizeText, escapeHtml } from '../state.js';
+import { state, normalizeText, escapeHtml, isIPadOS } from '../state.js';
 import { dbPut, dbGetAll, dbDelete } from '../db.js';
-import { markBackupDirty, openPromptModal, openConfirmModal, showToast } from '../ui.js';
+import { markBackupDirty, openModal, closeAllModals, openPromptModal, openConfirmModal, showToast } from '../ui.js';
 import { autoSyncDirectoryIfConnected } from '../backup.js';
 import { openScoreInReader, evictScoreFromPageRenderCache } from '../reader.js';
 import {
@@ -25,6 +25,174 @@ function resetLibraryScrollTop() {
   requestAnimationFrame(() => {
     mainEl.scrollTop = 0;
   });
+}
+
+let activeTagsScoreId = null;
+let draftTags = [];
+let tagsModalBound = false;
+
+function normalizeTagLabel(raw) {
+  return String(raw || '').trim().replace(/^#+/, '').replace(/\s+/g, ' ').trim();
+}
+
+function collectLibraryTags() {
+  const tagMap = new Map();
+  for (const sc of state.scores) {
+    const seenInScore = new Set();
+    for (const raw of sc.tags || []) {
+      const label = normalizeTagLabel(raw);
+      const norm = normalizeText(label);
+      if (!label || !norm || seenInScore.has(norm)) continue;
+      seenInScore.add(norm);
+      const entry = tagMap.get(norm);
+      if (entry) entry.count++;
+      else tagMap.set(norm, { label, count: 1 });
+    }
+  }
+  return Array.from(tagMap.entries())
+    .map(([norm, info]) => ({ norm, label: info.label, count: info.count }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+function addTagToDraft(raw) {
+  const label = normalizeTagLabel(raw);
+  const norm = normalizeText(label);
+  if (!label || !norm) return false;
+  if (draftTags.some((t) => normalizeText(t) === norm)) return false;
+  draftTags.push(label);
+  return true;
+}
+
+function renderTagsModalBody() {
+  const assignedEl = document.getElementById('tags-modal-assigned');
+  const suggWrapEl = document.getElementById('tags-modal-suggestions-wrap');
+  const suggEl = document.getElementById('tags-modal-suggestions');
+  if (!assignedEl || !suggWrapEl || !suggEl) return;
+
+  if (!draftTags.length) {
+    assignedEl.innerHTML = `<span class="text-xs" style="color: var(--text-muted)">No tags assigned yet.</span>`;
+  } else {
+    assignedEl.innerHTML = draftTags
+      .map(
+        (t, idx) =>
+          `<button type="button" data-remove-draft-tag="${idx}" class="mono-btn-solid px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5" title="Remove tag"><span>#${escapeHtml(t)}</span><span class="opacity-80">&times;</span></button>`
+      )
+      .join('');
+    assignedEl.querySelectorAll('[data-remove-draft-tag]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.removeDraftTag, 10);
+        if (idx >= 0 && idx < draftTags.length) {
+          draftTags.splice(idx, 1);
+          renderTagsModalBody();
+        }
+      });
+    });
+  }
+
+  const draftNormSet = new Set(draftTags.map((t) => normalizeText(t)));
+  const suggestions = collectLibraryTags().filter((tg) => !draftNormSet.has(tg.norm));
+
+  if (!suggestions.length) {
+    suggWrapEl.style.display = 'none';
+    suggEl.innerHTML = '';
+  } else {
+    suggWrapEl.style.display = 'block';
+    suggEl.innerHTML = suggestions
+      .map(
+        (tg) =>
+          `<button type="button" data-add-sugg-tag="${escapeHtml(tg.label)}" class="mono-btn px-2.5 py-1 rounded-full text-xs font-semibold">+ #${escapeHtml(tg.label)} <span class="opacity-60">(${tg.count})</span></button>`
+      )
+      .join('');
+    suggEl.querySelectorAll('[data-add-sugg-tag]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (addTagToDraft(btn.dataset.addSuggTag)) {
+          renderTagsModalBody();
+        }
+      });
+    });
+  }
+}
+
+function bindTagsModalEvents() {
+  if (tagsModalBound) return;
+  tagsModalBound = true;
+
+  const form = document.getElementById('tags-modal-form');
+  const input = document.getElementById('tags-modal-input');
+  const saveBtn = document.getElementById('btn-tags-save');
+  const modal = document.getElementById('modal-tags');
+
+  form?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!input) return;
+    addTagToDraft(input.value);
+    input.value = '';
+    renderTagsModalBody();
+    input.focus();
+  });
+
+  input?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeAllModals();
+    }
+  });
+
+  saveBtn?.addEventListener('click', async () => {
+    const sc = state.scores.find((s) => s.id === activeTagsScoreId);
+    if (!sc) {
+      closeAllModals();
+      return;
+    }
+    if (input && input.value.trim()) {
+      addTagToDraft(input.value);
+      input.value = '';
+    }
+
+    const prevNorm = JSON.stringify((sc.tags || []).map((t) => normalizeText(t)));
+    const nextNorm = JSON.stringify(draftTags.map((t) => normalizeText(t)));
+    const prevRaw = JSON.stringify(sc.tags || []);
+    const nextRaw = JSON.stringify(draftTags);
+
+    if (prevNorm !== nextNorm || prevRaw !== nextRaw) {
+      if (draftTags.length) sc.tags = [...draftTags];
+      else delete sc.tags;
+      sc.updatedAt = Date.now();
+      await dbPut('scores', sc);
+      markBackupDirty(true);
+      await autoSyncDirectoryIfConnected();
+      if (refreshLibraryDataFn) await refreshLibraryDataFn();
+      showToast(draftTags.length ? 'Tags saved' : 'Tags cleared');
+    }
+
+    activeTagsScoreId = null;
+    closeAllModals();
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modal && modal.style.display === 'block') {
+      activeTagsScoreId = null;
+      closeAllModals();
+    }
+  });
+}
+
+function openScoreTagsModal(sc) {
+  if (!sc) return;
+  bindTagsModalEvents();
+  activeTagsScoreId = sc.id;
+  draftTags = (sc.tags || []).map((t) => normalizeTagLabel(t)).filter(Boolean);
+
+  const titleEl = document.getElementById('tags-modal-score-title');
+  const input = document.getElementById('tags-modal-input');
+  if (titleEl) titleEl.textContent = sc.title;
+  if (input) input.value = '';
+
+  renderTagsModalBody();
+  openModal('modal-tags');
+  if (!isIPadOS && input) {
+    setTimeout(() => input.focus(), 40);
+  }
 }
 
 export function setLibraryRefreshProvider(fn) {
@@ -122,6 +290,32 @@ export function renderLibraryUI() {
     });
   }
   bindFolderDropTargets();
+  const allTags = collectLibraryTags();
+  const tagsSectionEl = document.getElementById('sidebar-tags-section');
+  const tagsListEl = document.getElementById('custom-tags-list');
+  if (tagsSectionEl && tagsListEl) {
+    if (!allTags.length) {
+      tagsSectionEl.style.display = 'none';
+      tagsListEl.innerHTML = '';
+    } else {
+      tagsSectionEl.style.display = 'block';
+      tagsListEl.innerHTML = allTags
+        .map((tg) => {
+          const active = state.activeFilter === `tag:${tg.norm}`;
+          return `<button type="button" data-select-tag="${escapeHtml(tg.norm)}" class="w-full px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between transition ${
+            active ? 'mono-btn-solid' : 'mono-btn'
+          }"><span class="truncate pr-2"># ${escapeHtml(tg.label)}</span><span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0">${tg.count}</span></button>`;
+        })
+        .join('');
+      tagsListEl.querySelectorAll('[data-select-tag]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.activeFilter = `tag:${btn.dataset.selectTag}`;
+          setMobileSidebarOpen(false);
+          renderLibraryUI();
+        });
+      });
+    }
+  }
 
   const titleEl = document.getElementById('library-section-title');
   const subEl = document.getElementById('library-section-subtitle');
@@ -164,6 +358,18 @@ export function renderLibraryUI() {
   } else if (state.activeFilter === 'uncategorized') {
     titleEl.textContent = 'Uncategorized';
     filtered = filtered.filter((s) => !s.folderId);
+  } else if (state.activeFilter.startsWith('tag:')) {
+    const targetNorm = state.activeFilter.slice('tag:'.length);
+    const tagMeta = allTags.find((t) => t.norm === targetNorm);
+    if (!tagMeta) {
+      state.activeFilter = 'all';
+      titleEl.textContent = 'All scores';
+    } else {
+      titleEl.textContent = `# ${tagMeta.label}`;
+      filtered = filtered.filter((s) =>
+        (s.tags || []).some((t) => normalizeText(normalizeTagLabel(t)) === targetNorm)
+      );
+    }
   } else if (state.activeFilter !== 'all') {
     const folder = state.folders.find((f) => f.id === state.activeFilter);
     if (folder) {
@@ -182,7 +388,8 @@ export function renderLibraryUI() {
     filtered = filtered.filter((s) => {
       const folder = state.folders.find((f) => f.id === s.folderId);
       const labelsText = Object.values(s.bookmarkLabels || {}).join(' ');
-      return normalizeText(`${s.title} ${s.fileName || ''} ${folder ? folder.name : ''} ${labelsText}`).includes(q);
+      const tagsText = (s.tags || []).join(' ');
+      return normalizeText(`${s.title} ${s.fileName || ''} ${folder ? folder.name : ''} ${labelsText} ${tagsText}`).includes(q);
     });
   }
 
@@ -244,15 +451,30 @@ function renderScoreCardsGrid(scoresList) {
     .map((sc) => {
       const bmCount = (sc.bookmarks || []).length;
       const labelsPreview = Object.values(sc.bookmarkLabels || {}).filter(Boolean).slice(0, 2).join(', ');
+      const cleanTags = (sc.tags || []).map((t) => normalizeTagLabel(t)).filter(Boolean);
+      const tagsHtml = cleanTags.length
+        ? `<div class="flex flex-wrap items-center gap-1 mt-2">${cleanTags
+            .map((label) => {
+              const norm = normalizeText(label);
+              return `<button type="button" data-filter-tag="${escapeHtml(norm)}" class="px-2 py-0.5 rounded-full text-[10px] font-semibold mono-subtle hover:opacity-80 transition">#${escapeHtml(label)}</button>`;
+            })
+            .join('')}</div>`
+        : '';
       return `<article draggable="true" data-drag-score="${sc.id}" class="score-card rounded-xl border p-4 flex flex-col justify-between gap-3 mono-surface transition hover:border-neutral-400">
       <div class="flex items-start justify-between gap-2">
-        <button type="button" data-open-score="${sc.id}" class="text-left flex-1 min-w-0 group">
-          <h4 class="text-sm font-bold leading-snug line-clamp-2 group-hover:underline">${escapeHtml(sc.title)}</h4>
-          <div class="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]" style="color: var(--text-muted)">
-            <span>Last page ${sc.lastPage || 1}</span>${bmCount > 0 ? `<span>&bull; &#9733; ${bmCount} ${bmCount === 1 ? 'favorite' : 'favorites'}${labelsPreview ? ` (${escapeHtml(labelsPreview)})` : ''}</span>` : ''}
-          </div>
-        </button>
+        <div class="flex-1 min-w-0">
+          <button type="button" data-open-score="${sc.id}" class="text-left w-full min-w-0 group">
+            <h4 class="text-sm font-bold leading-snug line-clamp-2 group-hover:underline">${escapeHtml(sc.title)}</h4>
+            <div class="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]" style="color: var(--text-muted)">
+              <span>Last page ${sc.lastPage || 1}</span>${bmCount > 0 ? `<span>&bull; &#9733; ${bmCount} ${bmCount === 1 ? 'favorite' : 'favorites'}${labelsPreview ? ` (${escapeHtml(labelsPreview)})` : ''}</span>` : ''}
+            </div>
+          </button>
+          ${tagsHtml}
+        </div>
         <div class="flex items-center gap-1 shrink-0">
+          <button type="button" data-edit-tags="${sc.id}" class="mono-btn p-1.5 rounded-lg text-xs" title="Edit tags">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 003 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 005.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 009.568 3z" /><path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6z" /></svg>
+          </button>
           <button type="button" data-rename-score="${sc.id}" class="mono-btn p-1.5 rounded-lg text-xs" title="Rename score">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" /></svg>
           </button>
@@ -274,6 +496,19 @@ function renderScoreCardsGrid(scoresList) {
 }
 
 function bindScoreCardsEvents() {
+  document.querySelectorAll('[data-filter-tag]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.activeFilter = `tag:${btn.dataset.filterTag}`;
+      renderLibraryUI();
+    })
+  );
+  document.querySelectorAll('[data-edit-tags]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const sc = state.scores.find((s) => s.id === btn.dataset.editTags);
+      if (sc) openScoreTagsModal(sc);
+    })
+  );
   document.querySelectorAll('[data-open-score]').forEach((btn) =>
     btn.addEventListener('click', () => openScoreInReader(btn.dataset.openScore))
   );
