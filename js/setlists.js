@@ -27,6 +27,8 @@ let pickerObserver = null;
 let pickerRenderQueue = [];
 let pickerQueueRunning = false;
 let zoomPreviewPage = 1;
+let pendingBatchItems = [];
+let activeSlDrag = null;
 
 export function countSetlistVirtualPages(setlist) {
   let total = 0;
@@ -496,10 +498,24 @@ async function startEditingSetlistItem(idx) {
   }
 }
 
+function clonePendingBatchItems() {
+  const now = Date.now();
+  return pendingBatchItems.map((it, idx) => ({
+    id: `item_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+    scoreId: it.scoreId,
+    fromPage: it.fromPage,
+    toPage: it.toPage,
+    pieceTitle: it.pieceTitle
+  }));
+}
+
 function applyEditorTargetSetlist(targetId) {
   const existing = targetId && targetId !== '__new__' ? state.setlists.find((s) => s.id === targetId) : null;
   editingSetlistId = existing ? existing.id : null;
   editingSetlistItems = existing ? JSON.parse(JSON.stringify(existing.items || [])) : [];
+  if (pendingBatchItems.length) {
+    editingSetlistItems.push(...clonePendingBatchItems());
+  }
   resetItemEditorMode();
 
   document.getElementById('setlist-editor-heading').textContent = existing ? 'Edit Concert Setlist' : 'New Concert Setlist';
@@ -530,6 +546,8 @@ function confirmAndDeleteSetlist(sl) {
       state.virtualPages = [];
     }
     if (state.activeFilter === `setlist:${sl.id}`) state.activeFilter = 'setlists';
+    pendingBatchItems = [];
+    stopActiveSetlistRowDrag();
     resetItemEditorMode();
     hideVisualPicker();
     closeAllModals();
@@ -545,6 +563,7 @@ function confirmAndDeleteSetlist(sl) {
 }
 
 export function openSetlistEditor(setlistId, preselectScoreId, preselectPage) {
+  pendingBatchItems = [];
   const destWrap = document.getElementById('sl-destination-wrap');
   const destSelect = document.getElementById('sl-target-setlist-select');
 
@@ -589,7 +608,62 @@ export function openSetlistEditor(setlistId, preselectScoreId, preselectPage) {
   openModal('modal-setlist-editor');
 }
 
+export async function openSetlistEditorWithBatchScores(scoresList) {
+  const validScores = (scoresList || []).filter(Boolean);
+  if (!validScores.length) return;
+
+  const built = [];
+  for (const sc of validScores) {
+    let totalP = 1;
+    try {
+      const pdf = await loadPdfDocumentForScore(sc);
+      totalP = Math.max(1, pdf?.numPages || 1);
+    } catch (err) {}
+    built.push({
+      scoreId: sc.id,
+      fromPage: 1,
+      toPage: totalP,
+      pieceTitle: sc.title
+    });
+  }
+  pendingBatchItems = built;
+
+  const destWrap = document.getElementById('sl-destination-wrap');
+  const destSelect = document.getElementById('sl-target-setlist-select');
+  if (destWrap && destSelect) {
+    destWrap.style.display = 'block';
+    destSelect.innerHTML =
+      `<option value="__new__">+ New Setlist</option>` +
+      state.setlists.map((s) => `<option value="${s.id}">Existing: ${escapeHtml(s.name)}</option>`).join('');
+    destSelect.value = '__new__';
+  }
+  applyEditorTargetSetlist('__new__');
+
+  const sel = document.getElementById('sl-add-score-select');
+  sel.innerHTML =
+    `<option value="">Select a PDF score...</option>` +
+    state.scores.map((s) => `<option value="${s.id}">${escapeHtml(s.title)}</option>`).join('');
+  sel.value = '';
+  document.getElementById('sl-add-from-page').value = 1;
+  document.getElementById('sl-add-to-page').value = 1;
+  document.getElementById('sl-add-piece-title').value = '';
+  hideVisualPicker();
+
+  openModal('modal-setlist-editor');
+  showToast(`Added ${built.length} ${built.length === 1 ? 'score' : 'scores'} to setlist draft`);
+}
+
+function stopActiveSetlistRowDrag() {
+  if (!activeSlDrag) return;
+  if (activeSlDrag.autoScrollRaf) cancelAnimationFrame(activeSlDrag.autoScrollRaf);
+  window.removeEventListener('pointermove', activeSlDrag.onMove);
+  window.removeEventListener('pointerup', activeSlDrag.onEnd);
+  window.removeEventListener('pointercancel', activeSlDrag.onEnd);
+  activeSlDrag = null;
+}
+
 function renderSetlistEditorItems() {
+  stopActiveSetlistRowDrag();
   const listEl = document.getElementById('sl-editor-items-list');
   const totalPages = countSetlistVirtualPages({ items: editingSetlistItems });
   document.getElementById('sl-total-pages-badge').textContent = `${totalPages} ${totalPages === 1 ? 'page' : 'pages'}`;
@@ -605,9 +679,10 @@ function renderSetlistEditorItems() {
       const bookName = sc ? sc.title : 'Missing PDF';
       const pageRange = it.fromPage === it.toPage ? `Page ${it.fromPage}` : `Pages ${it.fromPage}–${it.toPage}`;
       const isEditingThis = idx === editingItemIndex;
-      return `<div class="p-2.5 rounded-xl border flex items-center justify-between gap-2 mono-subtle" style="${
+      return `<div data-sl-row-idx="${idx}" class="p-2.5 rounded-xl border flex items-center justify-between gap-2 mono-subtle" style="${
         isEditingThis ? 'border-color: var(--text-primary); border-width: 2px;' : ''
       }">
+      <button type="button" data-sl-drag-handle="${idx}" class="mono-btn px-1.5 py-2 rounded text-xs font-bold shrink-0 cursor-grab active:cursor-grabbing select-none leading-none" style="touch-action: none;" title="Drag to reorder" aria-label="Drag to reorder">&#8942;&#8942;</button>
       <div class="min-w-0 flex-1">
         <div class="text-xs font-bold truncate">${idx + 1}. ${escapeHtml(it.pieceTitle || bookName)}${
         isEditingThis ? ' <span class="text-[10px] font-semibold opacity-75">(Editing)</span>' : ''
@@ -623,6 +698,143 @@ function renderSetlistEditorItems() {
     </div>`;
     })
     .join('');
+
+  listEl.querySelectorAll('[data-sl-drag-handle]').forEach((handle) => {
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      if (editingSetlistItems.length < 2) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const fromIdx = parseInt(handle.dataset.slDragHandle, 10);
+      const rows = Array.from(listEl.querySelectorAll('[data-sl-row-idx]'));
+      const draggedRow = rows[fromIdx];
+      if (!draggedRow) return;
+
+      const startY = e.clientY;
+      const startScrollTop = listEl.scrollTop;
+      const rowMetrics = rows.map((r) => {
+        const rect = r.getBoundingClientRect();
+        return {
+          el: r,
+          top: rect.top,
+          height: rect.height,
+          centerY: rect.top + rect.height / 2
+        };
+      });
+      const rowStep =
+        rows.length > 1
+          ? Math.max(36, rowMetrics[1].top - rowMetrics[0].top)
+          : Math.max(36, rowMetrics[0].height + 6);
+
+      let lastClientY = e.clientY;
+      let targetIdx = fromIdx;
+
+      draggedRow.style.position = 'relative';
+      draggedRow.style.zIndex = '20';
+      draggedRow.style.boxShadow = '0 8px 20px rgba(0, 0, 0, 0.22)';
+      draggedRow.style.transition = 'none';
+      rows.forEach((r, idx) => {
+        if (idx !== fromIdx) r.style.transition = 'transform 0.12s ease';
+      });
+
+      const updateTransforms = () => {
+        const scrollDelta = listEl.scrollTop - startScrollTop;
+        const dy = lastClientY - startY + scrollDelta;
+        draggedRow.style.transform = `translateY(${dy}px)`;
+
+        const draggedCenter = rowMetrics[fromIdx].centerY + dy;
+        let nextTarget = fromIdx;
+        if (draggedCenter < rowMetrics[fromIdx].centerY) {
+          for (let i = 0; i < fromIdx; i++) {
+            if (draggedCenter < rowMetrics[i].centerY) {
+              nextTarget = i;
+              break;
+            }
+          }
+        } else {
+          for (let i = rows.length - 1; i > fromIdx; i--) {
+            if (draggedCenter > rowMetrics[i].centerY) {
+              nextTarget = i;
+              break;
+            }
+          }
+        }
+        targetIdx = nextTarget;
+
+        rows.forEach((r, i) => {
+          if (i === fromIdx) return;
+          if (fromIdx < targetIdx && i > fromIdx && i <= targetIdx) {
+            r.style.transform = `translateY(${-rowStep}px)`;
+          } else if (fromIdx > targetIdx && i >= targetIdx && i < fromIdx) {
+            r.style.transform = `translateY(${rowStep}px)`;
+          } else {
+            r.style.transform = '';
+          }
+        });
+      };
+
+      const stepAutoScroll = () => {
+        if (!activeSlDrag) return;
+        const box = listEl.getBoundingClientRect();
+        let delta = 0;
+        if (lastClientY < box.top + 26) delta = -6;
+        else if (lastClientY > box.bottom - 26) delta = 6;
+
+        if (delta !== 0) {
+          const prev = listEl.scrollTop;
+          listEl.scrollTop += delta;
+          if (listEl.scrollTop !== prev) updateTransforms();
+          activeSlDrag.autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+        } else {
+          activeSlDrag.autoScrollRaf = null;
+        }
+      };
+
+      const onMove = (ev) => {
+        if (!activeSlDrag || ev.pointerId !== activeSlDrag.pointerId) return;
+        ev.preventDefault();
+        lastClientY = ev.clientY;
+        updateTransforms();
+        if (!activeSlDrag.autoScrollRaf) {
+          const box = listEl.getBoundingClientRect();
+          if (lastClientY < box.top + 26 || lastClientY > box.bottom - 26) {
+            activeSlDrag.autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+          }
+        }
+      };
+
+      const onEnd = (ev) => {
+        if (!activeSlDrag || ev.pointerId !== activeSlDrag.pointerId) return;
+        const finalTarget = targetIdx;
+        stopActiveSetlistRowDrag();
+
+        if (finalTarget !== fromIdx && finalTarget >= 0 && finalTarget < editingSetlistItems.length) {
+          const [moved] = editingSetlistItems.splice(fromIdx, 1);
+          editingSetlistItems.splice(finalTarget, 0, moved);
+          if (editingItemIndex === fromIdx) {
+            editingItemIndex = finalTarget;
+          } else if (fromIdx < editingItemIndex && finalTarget >= editingItemIndex) {
+            editingItemIndex--;
+          } else if (fromIdx > editingItemIndex && finalTarget <= editingItemIndex) {
+            editingItemIndex++;
+          }
+          syncItemFormHeaderUI();
+        }
+        renderSetlistEditorItems();
+      };
+
+      activeSlDrag = {
+        pointerId: e.pointerId,
+        autoScrollRaf: null,
+        onMove,
+        onEnd
+      };
+      window.addEventListener('pointermove', onMove, { passive: false });
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+    });
+  });
 
   listEl.querySelectorAll('[data-sl-edit]').forEach((b) =>
     b.addEventListener('click', () => {
@@ -668,7 +880,6 @@ function renderSetlistEditorItems() {
 }
 
 async function saveEditedSetlist(andPlay) {
-  // Commit pending item edit automatically if user tapped Save Setlist directly
   if (editingItemIndex >= 0 && editingSetlistItems[editingItemIndex]) {
     const scoreId = document.getElementById('sl-add-score-select').value;
     if (scoreId) {
@@ -706,6 +917,8 @@ async function saveEditedSetlist(andPlay) {
   };
 
   await dbPut('setlists', slObj);
+  pendingBatchItems = [];
+  stopActiveSetlistRowDrag();
   hideVisualPicker();
   markBackupDirty(true);
   await autoSyncDirectoryIfConnected();
@@ -713,6 +926,7 @@ async function saveEditedSetlist(andPlay) {
   state.activeFilter = `setlist:${slObj.id}`;
   if (refreshLibraryDataFn) await refreshLibraryDataFn();
   showToast('Setlist saved');
+
   if (andPlay) {
     await openSetlistInReader(slObj.id, 1);
   } else if (
@@ -1025,11 +1239,15 @@ export function initSetlists({ refreshLibraryData, renderLibraryUI, setMobileSid
   document.getElementById('btn-sl-save-and-play').addEventListener('click', () => saveEditedSetlist(true));
   const modalSetlistEditor = document.getElementById('modal-setlist-editor');
   document.getElementById('modal-backdrop')?.addEventListener('click', () => {
+    pendingBatchItems = [];
+    stopActiveSetlistRowDrag();
     hideVisualPicker();
     resetItemEditorMode();
   });
   modalSetlistEditor?.querySelectorAll('.close-modals').forEach((btn) => {
     btn.addEventListener('click', () => {
+      pendingBatchItems = [];
+      stopActiveSetlistRowDrag();
       hideVisualPicker();
       resetItemEditorMode();
     });
@@ -1047,6 +1265,8 @@ export function initSetlists({ refreshLibraryData, renderLibraryUI, setMobileSid
       return;
     }
     if (modalSetlistEditor && modalSetlistEditor.style.display === 'flex') {
+      pendingBatchItems = [];
+      stopActiveSetlistRowDrag();
       hideVisualPicker();
       resetItemEditorMode();
       closeAllModals();

@@ -152,13 +152,31 @@
               <p id="library-section-subtitle" class="text-xs mt-0.5" style="color: var(--text-muted)">0 scores in library</p>
             </div>
 
-            <div id="active-folder-actions" style="display: none;" class="flex items-center gap-2">
-              <button type="button" id="btn-rename-current-folder" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-medium">Rename folder</button>
-              <button type="button" id="btn-delete-current-folder" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-medium">Delete folder</button>
-            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="btn-toggle-multi-select" style="display: none;" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-semibold">Select</button>
 
-            <div id="active-setlist-actions" style="display: none;" class="flex items-center gap-2">
-              <button type="button" id="btn-header-new-setlist" class="mono-btn-solid px-3.5 py-2 rounded-lg text-xs font-semibold">+ New Setlist</button>
+              <div id="active-folder-actions" style="display: none;" class="flex items-center gap-2">
+                <button type="button" id="btn-rename-current-folder" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-medium">Rename folder</button>
+                <button type="button" id="btn-delete-current-folder" class="mono-btn px-3 py-1.5 rounded-lg text-xs font-medium">Delete folder</button>
+              </div>
+
+              <div id="active-setlist-actions" style="display: none;" class="flex items-center gap-2">
+                <button type="button" id="btn-header-new-setlist" class="mono-btn-solid px-3.5 py-2 rounded-lg text-xs font-semibold">+ New Setlist</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="library-batch-bar" style="display: none; border-color: var(--border-line);" class="mb-4 p-2.5 rounded-xl border mono-surface flex-wrap items-center justify-between gap-2 shadow-sm">
+            <div class="flex items-center gap-2">
+              <span id="batch-selected-count" class="text-xs font-bold px-1.5">0 selected</span>
+              <button type="button" id="btn-batch-select-all" class="mono-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold">All</button>
+              <button type="button" id="btn-batch-select-none" class="mono-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold">None</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" id="btn-batch-tag" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold">Tag</button>
+              <select id="batch-move-select" aria-label="Move selected to folder" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg border focus:outline-none max-w-[160px]" style="background-color: var(--bg-subtle); border-color: var(--border-line); color: var(--text-primary);"></select>
+              <button type="button" id="btn-batch-add-setlist" class="mono-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold">+ Setlist</button>
+              <button type="button" id="btn-batch-delete" class="mono-btn-solid px-2.5 py-1.5 rounded-lg text-xs font-semibold">Delete</button>
             </div>
           </div>
 

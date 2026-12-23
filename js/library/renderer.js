@@ -7,7 +7,8 @@ import {
   countSetlistVirtualPages,
   renderSetlistsOverview,
   renderSetlistDetailView,
-  openSetlistEditor
+  openSetlistEditor,
+  openSetlistEditorWithBatchScores
 } from '../setlists.js';
 
 let refreshLibraryDataFn = null;
@@ -27,9 +28,184 @@ function resetLibraryScrollTop() {
   });
 }
 
-let activeTagsScoreId = null;
+let activeTagsScoreIds = [];
 let draftTags = [];
 let tagsModalBound = false;
+
+let isBatchTagsMode = false;
+let multiSelectMode = false;
+let lastMultiSelectFilter = null;
+const selectedScoreIds = new Set();
+let currentVisibleScoreIds = [];
+let batchBarBound = false;
+
+function matchesScoreSearchQuery(s, q) {
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (!tokens.length) return true;
+  const folder = state.folders.find((f) => f.id === s.folderId);
+  const labelsText = Object.values(s.bookmarkLabels || {}).join(' ');
+  const cleanTags = (s.tags || []).map((t) => normalizeTagLabel(t)).filter(Boolean);
+  const normTags = cleanTags.map((t) => normalizeText(t));
+  const fullHaystack = normalizeText(
+    `${s.title} ${s.fileName || ''} ${folder ? folder.name : ''} ${labelsText} ${cleanTags.join(' ')}`
+  );
+
+  for (const tok of tokens) {
+    if (tok.startsWith('#')) {
+      const tagNeedle = tok.slice(1);
+      if (!tagNeedle) {
+        if (!normTags.length) return false;
+      } else if (!normTags.some((nt) => nt.includes(tagNeedle))) {
+        return false;
+      }
+    } else if (!fullHaystack.includes(tok)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function syncBatchBarUI() {
+  const toggleBtn = document.getElementById('btn-toggle-multi-select');
+  const barEl = document.getElementById('library-batch-bar');
+  const countEl = document.getElementById('batch-selected-count');
+  const tagBtn = document.getElementById('btn-batch-tag');
+  const moveSel = document.getElementById('batch-move-select');
+  const slBtn = document.getElementById('btn-batch-add-setlist');
+  const delBtn = document.getElementById('btn-batch-delete');
+
+  if (toggleBtn) {
+    const canShow =
+      state.activeFilter !== 'setlists' &&
+      !state.activeFilter.startsWith('setlist:') &&
+      (currentVisibleScoreIds.length > 0 || multiSelectMode);
+    toggleBtn.style.display = canShow ? 'inline-flex' : 'none';
+    toggleBtn.textContent = multiSelectMode ? 'Done' : 'Select';
+    toggleBtn.classList.toggle('mono-btn-solid', multiSelectMode);
+    toggleBtn.classList.toggle('mono-btn', !multiSelectMode);
+  }
+
+  if (!barEl) return;
+  if (!multiSelectMode) {
+    barEl.style.display = 'none';
+    return;
+  }
+
+  barEl.style.display = 'flex';
+  const count = selectedScoreIds.size;
+  if (countEl) countEl.textContent = `${count} selected`;
+
+  const disabled = count === 0;
+  if (tagBtn) tagBtn.disabled = disabled;
+  if (slBtn) slBtn.disabled = disabled;
+  if (delBtn) delBtn.disabled = disabled;
+  if (moveSel) {
+    moveSel.disabled = disabled;
+    let opts = `<option value="__prompt__" selected>Move to folder…</option><option value="">Uncategorized</option>`;
+    for (const f of state.folders) {
+      opts += `<option value="${f.id}">${escapeHtml(f.name)}</option>`;
+    }
+    moveSel.innerHTML = opts;
+    moveSel.value = '__prompt__';
+  }
+}
+
+function bindBatchBarEvents() {
+  if (batchBarBound) return;
+  batchBarBound = true;
+
+  document.getElementById('btn-toggle-multi-select')?.addEventListener('click', () => {
+    multiSelectMode = !multiSelectMode;
+    if (!multiSelectMode) selectedScoreIds.clear();
+    renderLibraryUI();
+  });
+
+  document.getElementById('btn-batch-select-all')?.addEventListener('click', () => {
+    currentVisibleScoreIds.forEach((id) => selectedScoreIds.add(id));
+    renderLibraryUI();
+  });
+
+  document.getElementById('btn-batch-select-none')?.addEventListener('click', () => {
+    selectedScoreIds.clear();
+    renderLibraryUI();
+  });
+
+  document.getElementById('btn-batch-tag')?.addEventListener('click', () => {
+    const targets = state.scores.filter((s) => selectedScoreIds.has(s.id));
+    if (targets.length) openBatchTagsModal(targets);
+  });
+
+  document.getElementById('batch-move-select')?.addEventListener('change', async (e) => {
+    const val = e.target.value;
+    if (val === '__prompt__') return;
+    const targetFolderId = val || null;
+    const targets = state.scores.filter((s) => selectedScoreIds.has(s.id));
+    if (!targets.length) return;
+
+    const now = Date.now();
+    let changed = 0;
+    for (const sc of targets) {
+      if ((sc.folderId || null) !== targetFolderId) {
+        sc.folderId = targetFolderId;
+        sc.updatedAt = now;
+        await dbPut('scores', sc);
+        changed++;
+      }
+    }
+    multiSelectMode = false;
+    selectedScoreIds.clear();
+    if (changed > 0) {
+      markBackupDirty(true);
+      await autoSyncDirectoryIfConnected();
+    }
+    if (refreshLibraryDataFn) await refreshLibraryDataFn();
+    else renderLibraryUI();
+    showToast(`Moved ${targets.length} ${targets.length === 1 ? 'score' : 'scores'}`);
+  });
+
+  document.getElementById('btn-batch-add-setlist')?.addEventListener('click', async () => {
+    const targets = state.scores.filter((s) => selectedScoreIds.has(s.id));
+    if (!targets.length) return;
+    multiSelectMode = false;
+    selectedScoreIds.clear();
+    renderLibraryUI();
+    await openSetlistEditorWithBatchScores(targets);
+  });
+
+  document.getElementById('btn-batch-delete')?.addEventListener('click', () => {
+    const targets = state.scores.filter((s) => selectedScoreIds.has(s.id));
+    if (!targets.length) return;
+    const count = targets.length;
+    openConfirmModal(
+      `Delete ${count} ${count === 1 ? 'Score' : 'Scores'}`,
+      `Remove ${count} selected ${count === 1 ? 'score' : 'scores'} from your browser library?`,
+      async () => {
+        const delIds = new Set(targets.map((s) => s.id));
+        const allAnns = await dbGetAll('annotations');
+        for (const sc of targets) {
+          await dbDelete('scores', sc.id);
+          state.pdfCache.delete(sc.id);
+          evictScoreFromPageRenderCache(sc.id);
+          if (state.currentScore && state.currentScore.id === sc.id) {
+            state.currentScore = null;
+            state.pdfDoc = null;
+          }
+        }
+        for (const ann of allAnns) {
+          if (ann && delIds.has(ann.scoreId)) {
+            await dbDelete('annotations', ann.key);
+          }
+        }
+        multiSelectMode = false;
+        selectedScoreIds.clear();
+        markBackupDirty(true);
+        await autoSyncDirectoryIfConnected();
+        if (refreshLibraryDataFn) await refreshLibraryDataFn();
+        showToast(`${count} ${count === 1 ? 'score' : 'scores'} deleted`);
+      }
+    );
+  });
+}
 
 function normalizeTagLabel(raw) {
   return String(raw || '').trim().replace(/^#+/, '').replace(/\s+/g, ' ').trim();
@@ -70,7 +246,11 @@ function renderTagsModalBody() {
   if (!assignedEl || !suggWrapEl || !suggEl) return;
 
   if (!draftTags.length) {
-    assignedEl.innerHTML = `<span class="text-xs" style="color: var(--text-muted)">No tags assigned yet.</span>`;
+    assignedEl.innerHTML = `<span class="text-xs" style="color: var(--text-muted)">${
+      isBatchTagsMode
+        ? 'Pick or type tags below to add to the selected scores.'
+        : 'No tags assigned yet.'
+    }</span>`;
   } else {
     assignedEl.innerHTML = draftTags
       .map(
@@ -139,8 +319,8 @@ function bindTagsModalEvents() {
   });
 
   saveBtn?.addEventListener('click', async () => {
-    const sc = state.scores.find((s) => s.id === activeTagsScoreId);
-    if (!sc) {
+    const targets = state.scores.filter((s) => activeTagsScoreIds.includes(s.id));
+    if (!targets.length) {
       closeAllModals();
       return;
     }
@@ -149,6 +329,50 @@ function bindTagsModalEvents() {
       input.value = '';
     }
 
+    if (isBatchTagsMode) {
+      if (draftTags.length) {
+        const now = Date.now();
+        let changedCount = 0;
+        for (const sc of targets) {
+          const existing = (sc.tags || []).map((t) => normalizeTagLabel(t)).filter(Boolean);
+          const seen = new Set(existing.map((t) => normalizeText(t)));
+          let addedHere = false;
+          for (const dt of draftTags) {
+            const norm = normalizeText(dt);
+            if (!seen.has(norm)) {
+              seen.add(norm);
+              existing.push(dt);
+              addedHere = true;
+            }
+          }
+          if (addedHere) {
+            sc.tags = existing;
+            sc.updatedAt = now;
+            await dbPut('scores', sc);
+            changedCount++;
+          }
+        }
+        multiSelectMode = false;
+        selectedScoreIds.clear();
+        if (changedCount > 0) {
+          markBackupDirty(true);
+          await autoSyncDirectoryIfConnected();
+        }
+        if (refreshLibraryDataFn) await refreshLibraryDataFn();
+        else renderLibraryUI();
+        showToast(
+          changedCount > 0
+            ? `Tags added to ${changedCount} ${changedCount === 1 ? 'score' : 'scores'}`
+            : 'Selected scores already have these tags'
+        );
+      }
+      activeTagsScoreIds = [];
+      isBatchTagsMode = false;
+      closeAllModals();
+      return;
+    }
+
+    const sc = targets[0];
     const prevNorm = JSON.stringify((sc.tags || []).map((t) => normalizeText(t)));
     const nextNorm = JSON.stringify(draftTags.map((t) => normalizeText(t)));
     const prevRaw = JSON.stringify(sc.tags || []);
@@ -165,13 +389,14 @@ function bindTagsModalEvents() {
       showToast(draftTags.length ? 'Tags saved' : 'Tags cleared');
     }
 
-    activeTagsScoreId = null;
+    activeTagsScoreIds = [];
     closeAllModals();
   });
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && modal && modal.style.display === 'block') {
-      activeTagsScoreId = null;
+      activeTagsScoreIds = [];
+      isBatchTagsMode = false;
       closeAllModals();
     }
   });
@@ -180,12 +405,36 @@ function bindTagsModalEvents() {
 function openScoreTagsModal(sc) {
   if (!sc) return;
   bindTagsModalEvents();
-  activeTagsScoreId = sc.id;
+  isBatchTagsMode = false;
+  activeTagsScoreIds = [sc.id];
   draftTags = (sc.tags || []).map((t) => normalizeTagLabel(t)).filter(Boolean);
 
   const titleEl = document.getElementById('tags-modal-score-title');
+  const saveBtn = document.getElementById('btn-tags-save');
   const input = document.getElementById('tags-modal-input');
   if (titleEl) titleEl.textContent = sc.title;
+  if (saveBtn) saveBtn.textContent = 'Save';
+  if (input) input.value = '';
+
+  renderTagsModalBody();
+  openModal('modal-tags');
+  if (!isIPadOS && input) {
+    setTimeout(() => input.focus(), 40);
+  }
+}
+
+function openBatchTagsModal(scoresList) {
+  if (!scoresList || !scoresList.length) return;
+  bindTagsModalEvents();
+  isBatchTagsMode = true;
+  activeTagsScoreIds = scoresList.map((s) => s.id);
+  draftTags = [];
+
+  const titleEl = document.getElementById('tags-modal-score-title');
+  const saveBtn = document.getElementById('btn-tags-save');
+  const input = document.getElementById('tags-modal-input');
+  if (titleEl) titleEl.textContent = `Add tags to ${scoresList.length} selected scores`;
+  if (saveBtn) saveBtn.textContent = 'Add Tags';
   if (input) input.value = '';
 
   renderTagsModalBody();
@@ -217,6 +466,18 @@ export function renderLibraryUI() {
     lastRenderedViewKey = viewKey;
     resetLibraryScrollTop();
   }
+
+  bindBatchBarEvents();
+  if (state.activeFilter !== lastMultiSelectFilter) {
+    lastMultiSelectFilter = state.activeFilter;
+    multiSelectMode = false;
+    selectedScoreIds.clear();
+  }
+  const existingScoreIds = new Set(state.scores.map((s) => s.id));
+  for (const sid of Array.from(selectedScoreIds)) {
+    if (!existingScoreIds.has(sid)) selectedScoreIds.delete(sid);
+  }
+
   const recentScores = state.scores
     .filter((s) => Number(s.lastOpenedAt) > 0)
     .sort((a, b) => (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0))
@@ -290,6 +551,7 @@ export function renderLibraryUI() {
     });
   }
   bindFolderDropTargets();
+
   const allTags = collectLibraryTags();
   const tagsSectionEl = document.getElementById('sidebar-tags-section');
   const tagsListEl = document.getElementById('custom-tags-list');
@@ -326,6 +588,8 @@ export function renderLibraryUI() {
   setlistActions.style.display = 'none';
 
   if (state.activeFilter === 'setlists') {
+    currentVisibleScoreIds = [];
+    syncBatchBarUI();
     titleEl.textContent = 'Concert Setlists';
     subEl.textContent = `${state.setlists.length} saved ${state.setlists.length === 1 ? 'setlist' : 'setlists'}`;
     setlistActions.style.display = 'flex';
@@ -340,6 +604,8 @@ export function renderLibraryUI() {
       renderLibraryUI();
       return;
     }
+    currentVisibleScoreIds = [];
+    syncBatchBarUI();
     titleEl.textContent = sl.name;
     subEl.textContent = `${countSetlistVirtualPages(sl)} total pages from ${(sl.items || []).length} sections`;
     renderSetlistDetailView(contentArea, sl);
@@ -385,13 +651,11 @@ export function renderLibraryUI() {
   }
 
   if (q) {
-    filtered = filtered.filter((s) => {
-      const folder = state.folders.find((f) => f.id === s.folderId);
-      const labelsText = Object.values(s.bookmarkLabels || {}).join(' ');
-      const tagsText = (s.tags || []).join(' ');
-      return normalizeText(`${s.title} ${s.fileName || ''} ${folder ? folder.name : ''} ${labelsText} ${tagsText}`).includes(q);
-    });
+    filtered = filtered.filter((s) => matchesScoreSearchQuery(s, q));
   }
+
+  currentVisibleScoreIds = filtered.map((s) => s.id);
+  syncBatchBarUI();
 
   subEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'score' : 'scores'}`;
 
@@ -452,14 +716,39 @@ function renderScoreCardsGrid(scoresList) {
       const bmCount = (sc.bookmarks || []).length;
       const labelsPreview = Object.values(sc.bookmarkLabels || {}).filter(Boolean).slice(0, 2).join(', ');
       const cleanTags = (sc.tags || []).map((t) => normalizeTagLabel(t)).filter(Boolean);
+      const isSelected = multiSelectMode && selectedScoreIds.has(sc.id);
       const tagsHtml = cleanTags.length
         ? `<div class="flex flex-wrap items-center gap-1 mt-2">${cleanTags
             .map((label) => {
               const norm = normalizeText(label);
-              return `<button type="button" data-filter-tag="${escapeHtml(norm)}" class="px-2 py-0.5 rounded-full text-[10px] font-semibold mono-subtle hover:opacity-80 transition">#${escapeHtml(label)}</button>`;
+              return multiSelectMode
+                ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold mono-subtle">#${escapeHtml(label)}</span>`
+                : `<button type="button" data-filter-tag="${escapeHtml(norm)}" class="px-2 py-0.5 rounded-full text-[10px] font-semibold mono-subtle hover:opacity-80 transition">#${escapeHtml(label)}</button>`;
             })
             .join('')}</div>`
         : '';
+
+      if (multiSelectMode) {
+        return `<article data-multi-card="${sc.id}" class="score-card rounded-xl border p-4 flex flex-col justify-between gap-3 cursor-pointer select-none transition" style="border-color: ${
+          isSelected ? 'var(--text-primary)' : 'var(--border-line)'
+        }; border-width: ${isSelected ? '2px' : '1px'}; background-color: ${
+          isSelected ? 'var(--bg-subtle)' : 'var(--bg-surface)'
+        };">
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex-1 min-w-0">
+          <h4 class="text-sm font-bold leading-snug line-clamp-2">${escapeHtml(sc.title)}</h4>
+          <div class="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]" style="color: var(--text-muted)">
+            <span>Last page ${sc.lastPage || 1}</span>${bmCount > 0 ? `<span>&bull; &#9733; ${bmCount}</span>` : ''}
+          </div>
+          ${tagsHtml}
+        </div>
+        <span data-multi-check class="w-6 h-6 rounded-full border flex items-center justify-center text-xs font-bold shrink-0 ${
+          isSelected ? 'mono-btn-solid' : 'mono-surface'
+        }">${isSelected ? '&#10003;' : ''}</span>
+      </div>
+    </article>`;
+      }
+
       return `<article draggable="true" data-drag-score="${sc.id}" class="score-card rounded-xl border p-4 flex flex-col justify-between gap-3 mono-surface transition hover:border-neutral-400">
       <div class="flex items-start justify-between gap-2">
         <div class="flex-1 min-w-0">
@@ -496,6 +785,29 @@ function renderScoreCardsGrid(scoresList) {
 }
 
 function bindScoreCardsEvents() {
+  if (multiSelectMode) {
+    document.querySelectorAll('[data-multi-card]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const sid = card.dataset.multiCard;
+        if (selectedScoreIds.has(sid)) selectedScoreIds.delete(sid);
+        else selectedScoreIds.add(sid);
+
+        const isSel = selectedScoreIds.has(sid);
+        card.style.borderColor = isSel ? 'var(--text-primary)' : 'var(--border-line)';
+        card.style.borderWidth = isSel ? '2px' : '1px';
+        card.style.backgroundColor = isSel ? 'var(--bg-subtle)' : 'var(--bg-surface)';
+        const checkEl = card.querySelector('[data-multi-check]');
+        if (checkEl) {
+          checkEl.innerHTML = isSel ? '&#10003;' : '';
+          checkEl.classList.toggle('mono-btn-solid', isSel);
+          checkEl.classList.toggle('mono-surface', !isSel);
+        }
+        syncBatchBarUI();
+      });
+    });
+    return;
+  }
+
   document.querySelectorAll('[data-filter-tag]').forEach((btn) =>
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
